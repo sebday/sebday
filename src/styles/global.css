@@ -1,0 +1,119 @@
+@import "tailwindcss";
+@import "./typography.css";
+@import "rehype-callouts/theme/obsidian";
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Callouts: use Shoelace vars (--sl-color-*), fix dark mode (obsidian theme uses .dark, we use [data-theme]) */
+[data-callout] {
+  --rc-color-light: var(--sl-color-accent);
+  --rc-color-dark: var(--sl-color-accent);
+}
+
+.callout {
+  mix-blend-mode: unset;
+  background-color: rgb(from var(--sl-color-accent) r g b / 0.1);
+  border-inline-start: 4px solid var(--sl-color-accent);
+}
+
+.callout-title {
+  color: var(--sl-color-accent);
+}
+
+[data-theme="dark"] .callout {
+  mix-blend-mode: unset;
+  background-color: rgb(from var(--sl-color-accent) r g b / 0.15);
+  border-inline-start-color: var(--sl-color-accent);
+}
+
+[data-theme="dark"] .callout-title {
+  color: var(--sl-color-accent);
+}
+
+.callout-content {
+  color: var(--sl-color-gray-1);
+}
+
+/* Shoelace vars – defaults when no override; use @/shoelace.css to theme */
+:root,
+html[data-theme="light"] {
+  --sl-color-gray-1: #282728;
+  --sl-color-gray-2: color-mix(in srgb, #282728 85%, #e6e6e6);
+  --sl-color-gray-3: color-mix(in srgb, #282728 70%, #e6e6e6);
+  --sl-color-gray-4: #e6e6e6;
+  --sl-color-gray-5: #ece9e9;
+  --sl-color-gray-6: #fdfdfd;
+  --sl-color-gray-7: color-mix(in srgb, #fdfdfd 90%, black);
+  --sl-color-accent: #006cac;
+  --sl-color-accent-low: color-mix(in srgb, #006cac 25%, #fdfdfd);
+  --sl-color-accent-high: color-mix(in srgb, #006cac 75%, #282728);
+  --sl-color-black: #282728;
+  --sl-color-white: #fdfdfd;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  /* dark palette from ~/.themes/current/colors.toml */
+  --sl-color-gray-1: #d6e2ee;
+  --sl-color-gray-2: color-mix(in srgb, #d6e2ee 85%, #1b2d40);
+  --sl-color-gray-3: color-mix(in srgb, #d6e2ee 70%, #1b2d40);
+  --sl-color-gray-4: #5e95bc;
+  --sl-color-gray-5: color-mix(in srgb, #304860 70%, #16242d);
+  --sl-color-gray-6: #16242d;
+  --sl-color-gray-7: color-mix(in srgb, #111c24 90%, black);
+  --sl-color-accent: #6fb8e3;
+  --sl-color-accent-low: color-mix(in srgb, #6fb8e3 25%, #16242d);
+  --sl-color-accent-high: color-mix(in srgb, #6fb8e3 75%, #d6e2ee);
+  --sl-color-black: #111c24;
+  --sl-color-white: #d6e2ee;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-app: var(--font-google-sans-code);
+  --color-background: var(--sl-color-gray-6);
+  --color-foreground: var(--sl-color-gray-1);
+  --color-accent: var(--sl-color-accent);
+  --color-muted: var(--sl-color-gray-4);
+  --color-border: var(--sl-color-gray-5);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-accent/75;
+    scrollbar-width: auto;
+    scrollbar-color: var(--color-muted) transparent;
+  }
+  html {
+    @apply overflow-y-scroll scroll-smooth;
+  }
+  body {
+    @apply flex min-h-svh flex-col bg-background font-app text-foreground selection:bg-accent/75 selection:text-background;
+  }
+  a,
+  button {
+    @apply outline-offset-1 outline-accent focus-visible:no-underline focus-visible:outline-2 focus-visible:outline-dashed;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@utility max-w-app {
+  @apply max-w-3xl;
+}
+
+@utility app-layout {
+  @apply mx-auto w-full max-w-app px-4;
+}
+
+.active-nav {
+  @apply underline decoration-wavy decoration-2 underline-offset-8;
+}
+
+/* Source: https://piccalil.li/blog/a-more-modern-css-reset/ */
+/* Anything that has been anchored to should have extra scroll margin */
+:target {
+  scroll-margin-block: 1rem;
+}
