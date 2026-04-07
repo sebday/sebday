@@ -53,6 +53,6 @@ alias lt='eza -alr --sort=mod --tree --level=1 --icons'
 ```
 
 `source ~/.zshrc` to reload the shell
-<img src="/images/blog/2024/08/2024-08-04-oh-my-zsh-1.png" alt="" loading="lazy" />I like having the path and time in a separate line above the prompt. And pokemon.<img src="/images/blog/2024/08/2024-08-04-oh-my-zsh-2.png" alt="" loading="lazy" />eza is a replacement for ls (exa is unmaintained)
+<img src="/images/blog/2024/08/04-oh-my-zsh-1.png" alt="" loading="lazy" />I like having the path and time in a separate line above the prompt. And pokemon.<img src="/images/blog/2024/08/04-oh-my-zsh-2.png" alt="" loading="lazy" />eza is a replacement for ls (exa is unmaintained)
 ### A great zsh theme that is not included in the bundle
-[GitHub - romkatv/powerlevel10k: A Zsh themeA Zsh theme. Contribute to romkatv/powerlevel10k development by creating an account on GitHub.![](https://github.githubassets.com/assets/pinned-octocat-093da3e6fa40.svg)GitHubromkatv![](https://opengraph.githubassets.com/234610113f59e8e669fecacca35b16ee5cdc9b615b13b00be6b942c05dcded57/romkatv/powerlevel10k)](https://github.com/romkatv/powerlevel10k)<img src="/images/blog/2024/08/2024-08-04-oh-my-zsh-3.png" alt="" loading="lazy" />
+[GitHub - romkatv/powerlevel10k: A Zsh themeA Zsh theme. Contribute to romkatv/powerlevel10k development by creating an account on GitHub.![](https://github.githubassets.com/assets/pinned-octocat-093da3e6fa40.svg)GitHubromkatv![](https://opengraph.githubassets.com/234610113f59e8e669fecacca35b16ee5cdc9b615b13b00be6b942c05dcded57/romkatv/powerlevel10k)](https://github.com/romkatv/powerlevel10k)<img src="/images/blog/2024/08/04-oh-my-zsh-3.png" alt="" loading="lazy" />

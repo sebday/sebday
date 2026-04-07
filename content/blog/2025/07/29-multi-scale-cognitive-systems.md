@@ -9,7 +9,7 @@ draft: false
 > "Just like when I talk to you, I don't worry about the electrical impulses in your brain"
 
 \- Dr Michael Levin
-<img src="/images/blog/2025/07/2025-07-29-multi-scale-cognitive-systems-1.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/2025-07-29-multi-scale-cognitive-systems-2.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/29-multi-scale-cognitive-systems-1.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/29-multi-scale-cognitive-systems-2.png" alt="" loading="lazy" />
 
 > Top down causation - the collection is working towards an anatomical goal and is able to not only instruct the cells what to do but pick different molecular accordance's to get the job done"
 

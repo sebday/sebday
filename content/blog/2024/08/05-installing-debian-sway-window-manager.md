@@ -44,7 +44,7 @@ sudo reboot
 `sudo apt install sway swaylock swayidle foot thunar imv` 
 
 `sudo reboot` and `sway --unsupported-gpu` and you should have working desktop to copy paste from
-<img src="/images/blog/2024/08/2024-08-05-installing-debian-sway-window-manager-1.jpg" alt="" loading="lazy" />Sway with three monitors and lots of tiles
+<img src="/images/blog/2024/08/05-installing-debian-sway-window-manager-1.jpg" alt="" loading="lazy" />Sway with three monitors and lots of tiles
 ### Simple Config
 
 Copy the default config `cp /etc/sway/config ~/.config/sway` and start customising. 
@@ -118,7 +118,7 @@ Later I wanted to change the font to increase the height to cover my waybar.
 `--dmenu='wmenu -i -f "JetBrainsMono Nerd Font, 13"'` sets the font
 
 This keeps the menu in the top bar. Two of many alternative menus are wofi or tofi which are a floating menu in the middle of the screen.
-<img src="/images/blog/2024/08/2024-08-05-installing-debian-sway-window-manager-2.png" alt="" loading="lazy" />A little search cursor showing in wmenu and a list of installed apps (not binaries)
+<img src="/images/blog/2024/08/05-installing-debian-sway-window-manager-2.png" alt="" loading="lazy" />A little search cursor showing in wmenu and a list of installed apps (not binaries)
 ### Lock screen
 
 Uncomment the *swayidle* section for automatic locking and screen timeout and add a bind for locking the screen.

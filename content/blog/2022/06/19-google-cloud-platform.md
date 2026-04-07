@@ -46,4 +46,4 @@ I set it to 50 users, which I think is silly for a little webserver, and I was s
 It's pretty amazing what you get for $17 a month now, but as with every server the bigger the better.
 
 On this e2-small instance I can have a Hugo, BookStack and Ghost instance running under minimal load with no issues. It does eat up most of the 2 gig ram.
-<img src="/images/blog/2022/02/2022-06-19-google-cloud-platform-1.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/19-google-cloud-platform-1.png" alt="" loading="lazy" />

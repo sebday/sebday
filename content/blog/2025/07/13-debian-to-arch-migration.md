@@ -59,7 +59,7 @@ Side effect - nvm really slows down opening a terminal! Ghostty is now loaded be
 ### Theme switcher
 
 Inspired by Omarchy, I was jealous there were hot swap themes available so I made my own version for the software I use. Expanded to use a local http server and a script plugin in the browser to theme website such as Soundcloud.
-<img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-1.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-2.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-3.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-4.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-5.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/13-debian-to-arch-migration-1.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/13-debian-to-arch-migration-2.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/13-debian-to-arch-migration-3.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/13-debian-to-arch-migration-4.png" alt="" loading="lazy" /><img src="/images/blog/2025/07/13-debian-to-arch-migration-5.png" alt="" loading="lazy" />
 ## Conclusion
 
 I'm used to a Debian netinst and building from there so I know my package list already and my dot files will migrate straight over. 
@@ -88,4 +88,4 @@ Much love to [Vaxry](https://blog.vaxry.net/) for making Hyprland.
 Not really anything of note in the cons list !
 
 ### Before and after
-<img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-6.png" alt="" loading="lazy" />Debian Sid July 2025<img src="/images/blog/2025/07/2025-07-13-debian-to-arch-migration-7.png" alt="" loading="lazy" />Many less packages, so there was lots I never got around to ripping out of Debian!
+<img src="/images/blog/2025/07/13-debian-to-arch-migration-6.png" alt="" loading="lazy" />Debian Sid July 2025<img src="/images/blog/2025/07/13-debian-to-arch-migration-7.png" alt="" loading="lazy" />Many less packages, so there was lots I never got around to ripping out of Debian!

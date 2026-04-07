@@ -10,17 +10,17 @@ draft: false
 
 \- Casey
 
-<img src="/images/blog/2025/05/2025-01-08-quotes-1.jpg" alt="" loading="lazy" />
+<img src="/images/blog/2025/05/08-quotes-1.jpg" alt="" loading="lazy" />
 > “What sickens me about left-wing people, especially the intellectuals, is their utter ignorance of the way things actually happen.”
 
 \- George Orwell
 
-<img src="/images/blog/2025/01/2025-01-08-quotes-2.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/01/08-quotes-2.png" alt="" loading="lazy" />
 > The reason to win the game is to be free of the game"
 
 \- Naval Ravikant
 
-<img src="/images/blog/2025/03/2025-01-08-quotes-3.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/03/08-quotes-3.png" alt="" loading="lazy" />
 
 - Read the same 100 books over and over
 - Celebrities are the most miserable people in the World

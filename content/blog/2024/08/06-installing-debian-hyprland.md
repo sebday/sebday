@@ -14,7 +14,7 @@ I didn't really like all the building and extras installed with Ja's script, so 
 This time I would use just packages in Sid and build up my own install.
 It seems the Hypr packages just came into Sid this August ❤️
 
-<img src="/images/blog/2024/08/2024-08-06-installing-debian-hyprland-1.png" alt="" loading="lazy" />
+<img src="/images/blog/2024/08/06-installing-debian-hyprland-1.png" alt="" loading="lazy" />
 
 I love my multi monitor setup, and have only just discovered the joys of a tiling wm 😄
 
@@ -107,7 +107,7 @@ Telegram and Whatsapp I prefer as "saved shortcuts" in Brave so they open in the
 I have really come round to Thunar for a file explorer, but as ever there are lots of choices. Not all good 😄 I like Dolphin but it needs 600+ KDE  packages which seems silly. I could use SDDM and maybe Kate as well which share packages but I don't really need them.
 
 ## One week later
-<img src="/images/blog/2024/08/2024-08-06-installing-debian-hyprland-1.png" alt="" loading="lazy" />
+<img src="/images/blog/2024/08/06-installing-debian-hyprland-1.png" alt="" loading="lazy" />
 Still hacking this badboy around getting everything just so. Clipboard history sorted, a different menu, wallpaper managers - I've tried loads of packages to see what I like.
 
 There is such a hacker scene around WM in Linux right now.
@@ -117,16 +117,16 @@ Almost time to dust off the old DeviantArt profile and post some unixporn 😆
 ## Two weeks later
 
 I bought a new Radeon card to go proper all in on Linux and boy is everything speedy :) I also added a fourth monitor 😄
-<img src="/images/blog/2024/08/2024-08-06-installing-debian-hyprland-2.png" alt="" loading="lazy" />*Custom Soundcloud (icons are fixed now)*
+<img src="/images/blog/2024/08/06-installing-debian-hyprland-2.png" alt="" loading="lazy" />*Custom Soundcloud (icons are fixed now)*
 
-<img src="/images/blog/2024/08/2024-08-06-installing-debian-hyprland-3.png" alt="" loading="lazy" />*Custom script to load a wallpaper folder in imv and set the wallpaper with a keybind*
+<img src="/images/blog/2024/08/06-installing-debian-hyprland-3.png" alt="" loading="lazy" />*Custom script to load a wallpaper folder in imv and set the wallpaper with a keybind*
 
 ## Three Weeks Later - HyprNord
 
 My [first rice](https://github.com/sebday/debian-hyprnord) in a while 😄 I made some custom dashboards in python so they can run in a terminal and spent a while theming Firefox dev tools and Soundcloud to the Nord colour scheme. I've totally got rid of Brave as it's performance is crap compared to Firefox. I'm running with no gaps or corners in "work mode" and it's very comfortable. Key binds are already second nature.
-<img src="/images/blog/2024/09/2024-08-06-installing-debian-hyprland-4.png" alt="" loading="lazy" />*hyprland with no gaps or corners*
+<img src="/images/blog/2024/09/06-installing-debian-hyprland-4.png" alt="" loading="lazy" />*hyprland with no gaps or corners*
 
-<img src="/images/blog/2024/08/2024-08-06-installing-debian-hyprland-5.png" alt="" loading="lazy" />*firefox dev mode nord style*
+<img src="/images/blog/2024/08/06-installing-debian-hyprland-5.png" alt="" loading="lazy" />*firefox dev mode nord style*
 ## Resources
 
 Colours: [https://www.nordtheme.com/](https://www.nordtheme.com/)

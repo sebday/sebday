@@ -35,7 +35,7 @@ I think it looks great, the UI is very simple to use, copy-paste works properly 
 I also really like the callouts (the blue info, red warning etc) and I found them one of those simple things that really help make your docs look good. Once I started using BookStack for work I actually enjoyed writing documentation.
 
 It's a very simple setup once you have a LAMP stack, but in the end it was never going to be pretty enough to be my website and falls slightly into my boring category. In a good "it just works" enterprise way.
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-1.png" alt="" loading="lazy" /><img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-2.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-1.png" alt="" loading="lazy" /><img src="/images/blog/2022/02/18-choosing-a-blog-2.png" alt="" loading="lazy" />
 ## Hugo
 
 [Hugo](https://gohugo.io/) is a static site generator and looks to be immensely powerful. 
@@ -49,17 +49,17 @@ I used the NorthendLabs-Light theme.
 ### The NorthendLabs Light theme
 
 [https://github.com/gethugothemes/northendlab-light](https://github.com/gethugothemes/northendlab-light)
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-3.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-3.png" alt="" loading="lazy" />
 And I also really like this theme.
 
 ### The Creative Portfolio theme:
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-4.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-4.png" alt="" loading="lazy" />
 However there is no CMS or editor for Hugo by default, so I ended up using [Forestry](https://forestry.io/) as a CMS. The theme I used came with a config for forestry so the setup was painless.
 
 ### Forestry CMS
 
 The Forestry CMS editor looks fine enough but is not what I want to use with a lack of copy-paste images and formatting needing to be done by hand.
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-5.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-5.png" alt="" loading="lazy" />
 I played with Hugo and Forestry for a day before moving on and deciding the editing experience was not as good as WordPress, so a fail.
 
 ## Ghost
@@ -67,17 +67,17 @@ I played with Hugo and Forestry for a day before moving on and deciding the edit
 Which brings me on to Ghost. Again super easy to install, and clearly the most polished of the lot. I mean I love BookStack but feels like, and is, a one-man project. This feels like they have investor money to spunk away while making no profits. (Neither is a bad thing)
 
 It even did a good job of creating nginx config files as part of the install process.
-<img src="/images/blog/2022/06/2022-06-18-choosing-a-blog-6.png" alt="" loading="lazy" />Ghost is a headless platform
+<img src="/images/blog/2022/06/18-choosing-a-blog-6.png" alt="" loading="lazy" />Ghost is a headless platform
 ### What a standard theme looks like:
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-7.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-7.png" alt="" loading="lazy" />
 The editor is very clean and nice to use. By default there is nothing on the screen but the below:
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-8.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-8.png" alt="" loading="lazy" />
 The editor used a context-sensitive pop-menu:
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-9.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-9.png" alt="" loading="lazy" />
 And copy-pasting works!
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-10.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-10.png" alt="" loading="lazy" />
 If you paste a link from a supported site you also automatically get a nice card like the GitHub link below. They now do cards for video, audio, Soundcloud and more.
-<img src="/images/blog/2022/02/2022-06-18-choosing-a-blog-11.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/02/18-choosing-a-blog-11.png" alt="" loading="lazy" />
 ## Disqus
 
 You can connect to Disqus pretty easily by following the [official Ghost guide](https://ghost.org/integrations/disqus/) and pasting a code block into a nice space they left in the default theme `content/themes/casper/post.hbs`

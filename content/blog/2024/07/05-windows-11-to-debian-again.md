@@ -16,7 +16,7 @@ Ah, it must be about time for my [yearly Linux install](__GHOST_URL__/debian-as-
 Last time I actually wrote down why I ended back on Windows again, and mainly it was Photoshop. There was a crappy bug in Google Ads as well... well fuck Adobe and their shite new licensing and fuck Microsoft with pushing Recall.
 
 Since I last installed Debian on my main machine I've moved office and added a 4k monitor to the centre of my sweet triple screen setup on Windows. 
-<img src="/images/blog/2024/07/2024-07-05-windows-11-to-debian-again-1.png" alt="" loading="lazy" />
+<img src="/images/blog/2024/07/05-windows-11-to-debian-again-1.png" alt="" loading="lazy" />
 I love Power Toys and FancyZones for splitting the screens into snap zones. WSL is great and I have a Debian dev environment, everything Just Works. *yawn*
 ## Comparison from last time
 
@@ -150,7 +150,7 @@ echo 'options nvidia NVreg_PreserveVideoMemoryAllocations=1' > /etc/modprobe.d/n
 ```
 
 ### Sunday Morning
-<img src="/images/blog/2024/07/2024-07-05-windows-11-to-debian-again-2.png" alt="" loading="lazy" />Lovely Plasma goodness
+<img src="/images/blog/2024/07/05-windows-11-to-debian-again-2.png" alt="" loading="lazy" />Lovely Plasma goodness
 Looking for a FancyZones replacement......WIN-T in KDE and it's already built in! 
 
 Now trying to get both cards working...
@@ -185,11 +185,11 @@ Now trying to get both cards working...
 ### Sunday Afternoon
 
 The two cards are killing me so I wiped everything and [installed KDE Neon](__GHOST_URL__/debian-vs-kde-neon/) on a lark. It has Plasma 6 rather than 5 that comes in nearly every other distro.
-<img src="/images/blog/2024/07/2024-07-05-windows-11-to-debian-again-3.png" alt="" loading="lazy" />My nice little Asus laptop
+<img src="/images/blog/2024/07/05-windows-11-to-debian-again-3.png" alt="" loading="lazy" />My nice little Asus laptop
 I am still on one card but I have Wayland and proper DPI settings on each monitor. There is a tiny bit of lag sometimes but it seems pretty stable on Plasma 6 and fixes a lot of issues I was having in KDE. I'll daily drive Neon for a bit to see how I get on.
 
 ### Monday & KDE Neon
-Requirements: Wayland, Nvidia drivers, three screens centre with different DPI<img src="/images/blog/2024/07/2024-07-05-windows-11-to-debian-again-4.webp" alt="" loading="lazy" />My triple screen desktop
+Requirements: Wayland, Nvidia drivers, three screens centre with different DPI<img src="/images/blog/2024/07/05-windows-11-to-debian-again-4.webp" alt="" loading="lazy" />My triple screen desktop
 Debian is The [Daddy](https://en.wikipedia.org/wiki/Category:Debian-based_distributions) and makes me feel warm and fuzzy to use the same desktop OS as on my servers. But my problems with Wayland & Nvidia were too much for a daily driver - KDE menus not drawing properly and fuzzy fonts everywhere. Sid did fix a bit. However I kept having display issues and so tried KDE Neon.
 
 Neon is based on Ubuntu which makes me feel a bit yucky but it does work very well with the latest version of KDE. I have a feeling that the font renderer is somehow better as well - but it's really subjective and a tiny difference.
@@ -266,7 +266,7 @@ I already run three screens with set tiles for most apps, ie everything already 
 I did a clean install of Debian with no desktop environment, upgraded to Sid and installed the [Nvidia drivers](https://wiki.debian.org/NvidiaGraphicsDrivers?ref=day.marketing#Wayland) and set nvidia.drm-modeset.  Then I used this wonderful [script](https://github.com/JaKooLit/Debian-Hyprland) to download, build and install Hyprland and a load of tools.
 
 Pretty amazingly it worked first time, and I rebooted into a themed SDDM and then into Hyprland with loads of preconfigured settings to work through.
-<img src="/images/blog/2024/08/2024-07-05-windows-11-to-debian-again-5.png" alt="" loading="lazy" />
+<img src="/images/blog/2024/08/05-windows-11-to-debian-again-5.png" alt="" loading="lazy" />
 Not only did it work, all my graphics issues in KDE disappeared ❤️ No crazy Brave display issues. Not sure if it was KDE thing or something else (maybe fonts?) but I'm still on Wayland with the Nvidia drivers so nothing has changed there.
 
 ### Saturday

@@ -23,9 +23,9 @@ I think of Cloudflare now doing nearly everything that sits infront of the serve
 ## Domains
 
 I now use Cloudflare to purchase domains, because they are cheaper than Namecheap, and all DNS is routed and managed through them anyway. I like having things in one place.
-<img src="/images/blog/2022/06/2022-06-20-why-i-use-cloudflare-1.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/06/20-why-i-use-cloudflare-1.png" alt="" loading="lazy" />
 ## DNS
-<img src="/images/blog/2022/06/2022-06-20-why-i-use-cloudflare-2.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/06/20-why-i-use-cloudflare-2.png" alt="" loading="lazy" />
 ## SSL
 
 Cloudflare provides SSL certificates and makes it easy to enforce SSL. You can generate the private and public keys with them, save them and then push them onto the server and reference them in your server config. I have started using just NGINX, moving away from Apache, so my config looks like:
@@ -53,11 +53,11 @@ server {
 I used to use two page rules in Cloudflare to force all traffic to www and https. 
 
 Now I just enable full (strict) in the SSL settings.
-<img src="/images/blog/2022/06/2022-06-20-why-i-use-cloudflare-3.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/06/20-why-i-use-cloudflare-3.png" alt="" loading="lazy" />
 ## Firewall
 
 You can set rules to lock down IP, bypass their cache, block or allow user agents etc all through their super simple dashboard.
-<img src="/images/blog/2022/06/2022-06-20-why-i-use-cloudflare-4.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/06/20-why-i-use-cloudflare-4.png" alt="" loading="lazy" />
 #### WAF
 
 You need a paid Cloudflare account for their WAF, but that seems fair considering all the above can be had for free (I even transferred domains to them, extending their life by a year for free)
@@ -73,9 +73,9 @@ If someone wants to scrape, flood, spam or DDOS your website Cloudflare has some
 Once you start scaling a web stack caching and site speed becomes even more important. For a $200 a month you can get their full caching services, minus some image optimisation that I think is better done on the server anyway.
 
 Setting up the multiple layers of caching on a webstack is complex. Cloudflare makes edge caching super ease and improves site speed.
-<img src="/images/blog/2022/06/2022-06-20-why-i-use-cloudflare-5.png" alt="" loading="lazy" />
+<img src="/images/blog/2022/06/20-why-i-use-cloudflare-5.png" alt="" loading="lazy" />
 ## Analytics
 
 You get excellent dashboards with traffic breakdowns:
-<img src="/images/blog/2022/06/2022-06-20-why-i-use-cloudflare-6.png" alt="" loading="lazy" />Conclusion
+<img src="/images/blog/2022/06/20-why-i-use-cloudflare-6.png" alt="" loading="lazy" />Conclusion
 Cloudflare provide some very important and useful services required to run a web server for free. Cloudfare + a cloud hosting provider is enough to get a full web stack with every feature you could need.
