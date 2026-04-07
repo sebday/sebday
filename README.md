@@ -2,10 +2,12 @@
 
 Astro Paper blog. Post markdown lives in `content/blog/` (synced from Obsidian via `client-docs` publish or manually from `~/onedrive/notes/blog/`). Static assets for posts use `public/images/blog/` → URLs `/images/blog/...`.
 
+This repo uses **npm** and **`package-lock.json`** only. Do not add `pnpm-lock.yaml` — Cloudflare Pages will run `pnpm install` (frozen) if that file exists and the lock can drift from `package.json`.
+
 ## Setup
 
 ```bash
-npm install
+npm ci   # or npm install
 ```
 
 ## Commands
@@ -29,6 +31,8 @@ rsync -a ~/onedrive/notes/images/blog/ ./public/images/blog/
 
 ## Cloudflare Pages
 
-- **Build command:** `npm install && npm run build` (or `npm ci && npm run build` if you commit lockfile)
+- **Build command:** `npm ci && npm run build` (requires committed `package-lock.json`)
 - **Output directory:** `dist`
-- **Root:** repository root
+- **Root:** repository root (empty in the dashboard)
+
+If the dashboard offers a package manager, pick **npm** or leave default after removing any stray `pnpm-lock.yaml`.
