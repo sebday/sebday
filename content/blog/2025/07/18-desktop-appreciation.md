@@ -38,6 +38,11 @@ AI code gen has kept me coming back and tweaking my desktop with:
 - Convert Omarchy themes 
 - Themed websites (Soundcloud, X etc)  
 
+
+## Artimis 
+
+<img src="/images/blog/2025/07/18-desktop-appreciation-1-v2.png" alt="" loading="lazy" />
+## 2026
 <img src="/images/blog/2025/07/18-desktop-appreciation-1.png" alt="" loading="lazy" />
 
 <img src="/images/blog/2025/07/18-desktop-appreciation-2.png" alt="" loading="lazy" />
