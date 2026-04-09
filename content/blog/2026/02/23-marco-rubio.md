@@ -14,7 +14,7 @@ featured: true
 > Marco Rubio realizing he now has to save Spurs from relegation
 
 <img src="/images/blog/2026/03/23-marco-rubio-1.png" alt="" loading="lazy" />
->Marco Rubio is ready to invade Iran and become the new Ruler of Persian Empire
+> Marco Rubio is ready to invade Iran and become the new Ruler of Persian Empire
 
 <img src="/images/blog/2026/02/23-marco-rubio-2.png" alt="" loading="lazy" />
 > Rubio finding out he needs to be the Shah of Iran in 72 hours
