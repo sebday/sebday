@@ -5,7 +5,7 @@ tags:
   - linux
 slug: 2025-07-13-debian-to-arch-migration
 draft: false
-featured: true
+featured: false
 ---
 
 I finally decided to try out Arch as I was bored of waiting for the Hyprlock and Hypridle packages to come into Debian Sid, and Hyprland has also been stuck on 0.42 vs 0.49 on Arch. 

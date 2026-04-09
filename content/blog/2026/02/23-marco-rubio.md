@@ -1,9 +1,10 @@
 ---
 title: Marco Rubio Memes
-date: 2026-02-23
+date: 2026-04-09
 tags:
   - fun
 draft: false
+featured: true
 ---
 <img src="/images/blog/2026/02/23-marco-rubio-1-v2.png" alt="" loading="lazy" />
 NASA says it will take a few hours to troubleshoot the Artemis toilet
