@@ -18,12 +18,10 @@ featured: true
 
 \- George Orwell
 
-
 <img src="/images/blog/2025/03/08-quotes-3.png" alt="" loading="lazy" />
 
 > The reason to win the game is to be free of the game"
 
 \- Naval Ravikant
-
 
 <img src="/images/blog/2026/04/2025-01-08-quotes-2.png" alt="" loading="lazy" />

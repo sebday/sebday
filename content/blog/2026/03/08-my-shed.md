@@ -4,7 +4,7 @@ date: 2026-03-08
 tags:
   - fun
 draft: false
-featured: false
+featured: true
 ---
 > I've always liked sheds. 
 
