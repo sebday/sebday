@@ -11,15 +11,17 @@ featured: true
 
 > "If you're heading towards a mountain and AI boosts your productivity, you will hit that mountain even faster."
 
-\- Casey
+\- Casey Muratori
 
 <img src="/images/blog/2025/01/08-quotes-2.png" alt="" loading="lazy" />
+
 > “What sickens me about left-wing people, especially the intellectuals, is their utter ignorance of the way things actually happen.”
 
 \- George Orwell
 
 
 <img src="/images/blog/2025/03/08-quotes-3.png" alt="" loading="lazy" />
+
 > The reason to win the game is to be free of the game"
 
 \- Naval Ravikant

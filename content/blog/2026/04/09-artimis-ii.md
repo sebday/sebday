@@ -1,0 +1,51 @@
+---
+title: Artimis II
+date: 2026-04-09
+tags:
+  - fun
+draft: false
+featured: false
+---
+
+Artemis II launched the first crewed mission to the moon in 50+ years on April 1st.
+
+## The Crew
+
+- **Reid Wiseman** - Commander
+- **Victor Glover** - Pilot  
+- **Christina Koch** - Mission Specialist
+- **Jeremy Hansen** - Mission Specialist (Canadian)
+
+10 day mission. Lunar flyby, not landing.
+
+## What Happened
+
+<img src="/images/blog/2026/04/09-artimis-ii-1.png" alt="" loading="lazy" />
+
+**The Nutella jar** - Floated through the cabin during a livestream right before breaking the Apollo 13 distance record. Nutella's social team had a field day.
+
+<img src="/images/blog/2026/04/09-artimis-ii-2.png" alt="" loading="lazy" />
+
+**Toilet mishap** - Burning smell, limited use, "space plumbing" memes everywhere.
+
+<img src="/images/blog/2026/04/09-artimis-ii-3.png" alt="" loading="lazy" />
+
+**Microsoft Outlook crashed** - Even in space, email is broken. Tech support memes followed.
+
+**Crater naming** - Jeremy Hansen proposed naming two new craters "Integrity" (after the Orion spacecraft) and one honoring the commander's late wife. 
+
+## Photos
+
+<img src="/images/blog/2026/04/09-artimis-ii-4.jpg" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-5.jpg" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-6.jpg" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-7.jpg" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-8.jpg" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-9.jpg" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-10.jpg" alt="" loading="lazy" />
