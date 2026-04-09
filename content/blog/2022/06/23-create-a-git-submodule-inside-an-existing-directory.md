@@ -3,7 +3,6 @@ title: Create a Git Submodule Inside an Existing Directory
 date: 2022-06-23
 tags:
   - devops
-slug: 2022-06-23-create-a-git-submodule-inside-an-existing-directory
 draft: false
 ---
 

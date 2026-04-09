@@ -3,7 +3,6 @@ title: Oh My Zsh
 date: 2024-08-04
 tags:
   - linux
-slug: 2024-08-04-oh-my-zsh
 draft: false
 ---
 

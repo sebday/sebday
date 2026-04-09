@@ -1,9 +1,8 @@
 ---
 title: Quotes
-date: 2026-04-09
+date: 2025-01-08
 tags:
   - fun
-slug: 2025-01-08-quotes
 draft: false
 featured: true
 ---

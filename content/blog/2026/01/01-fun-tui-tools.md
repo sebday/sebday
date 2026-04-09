@@ -3,7 +3,6 @@ title: Fun TUI tools
 date: 2026-01-01
 tags:
   - linux
-slug: 2026-01-01-fun-tui-tools
 draft: false
 ---
 ## lazygit

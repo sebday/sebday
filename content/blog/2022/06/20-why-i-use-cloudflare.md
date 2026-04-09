@@ -3,7 +3,6 @@ title: Why I Use Cloudflare For DNS, Firewall & More
 date: 2022-06-20
 tags:
   - devops
-slug: 2022-06-20-why-i-use-cloudflare
 draft: false
 ---
 

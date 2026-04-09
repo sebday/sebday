@@ -3,7 +3,6 @@ title: 10 Things I Love about KDE
 date: 2024-07-29
 tags:
   - linux
-slug: 2024-07-29-10-things-i-love-about-kde
 draft: false
 ---
 

@@ -3,7 +3,6 @@ title: Installing Hyprland on Debian
 date: 2024-08-06
 tags:
   - linux
-slug: 2024-08-06-installing-debian-hyprland
 draft: false
 featured: false
 ---

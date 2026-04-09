@@ -3,7 +3,6 @@ title: Programming Infographics
 date: 2025-07-05
 tags:
   - fun
-slug: 2025-07-05-programming-infographics
 draft: false
 ---
 

@@ -3,7 +3,6 @@ title: UK Music Creativity
 date: 2025-05-27
 tags:
   - fun
-slug: 2025-05-27-uk-music-creativity
 draft: false
 ---
 It made sad when I realised that the UK is no longer creating multiple new musical genres every decade.

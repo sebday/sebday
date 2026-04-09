@@ -3,7 +3,6 @@ title: Multi Scale Cognitive Systems
 date: 2025-07-29
 tags:
   - fun
-slug: 2025-07-29-multi-scale-cognitive-systems
 draft: false
 ---
 > "Just like when I talk to you, I don't worry about the electrical impulses in your brain"

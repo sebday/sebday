@@ -3,7 +3,6 @@ title: Debian to Arch migration
 date: 2025-07-13
 tags:
   - linux
-slug: 2025-07-13-debian-to-arch-migration
 draft: false
 featured: false
 ---

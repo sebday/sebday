@@ -3,7 +3,6 @@ title: Self Hosting a Blog - BookStack vs Hugo vs Ghost
 date: 2022-06-18
 tags:
   - devops
-slug: 2022-06-18-choosing-a-blog
 draft: false
 ---
 After years of not bothering with my own web presence, I wanted to start my own site to play with new web technologies and as a dev site.

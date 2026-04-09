@@ -3,7 +3,6 @@ title: Debian Sid as my Desktop
 date: 2023-02-24
 tags:
   - linux
-slug: 2023-02-24-debian-as-my-desktop
 draft: false
 ---
 I've toyed on and off with Linux as as my desktop OS since the early 2000's (yikes, getting old) but never managed to make it stick. Maybe once a year or so I install a version of Linux, then after a new months end up back on a fresh Windows install.

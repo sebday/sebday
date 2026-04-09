@@ -3,7 +3,6 @@ title: Debian Hyprland with Tokyo Night
 date: 2024-12-04
 tags:
   - linux
-slug: 2024-12-04-hyprland-with-tokyo-night
 draft: false
 ---
 

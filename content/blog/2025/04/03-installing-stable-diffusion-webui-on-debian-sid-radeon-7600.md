@@ -3,7 +3,6 @@ title: Installing Stable Diffusion WebUI on Debian Sid & Radeon 7600
 date: 2025-04-03
 tags:
   - linux
-slug: 2025-04-03-installing-stable-diffusion-webui-on-debian-sid-radeon-7600
 draft: false
 ---
 

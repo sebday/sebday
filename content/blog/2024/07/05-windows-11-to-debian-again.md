@@ -3,7 +3,6 @@ title: Windows 11 to Debian again
 date: 2024-07-05
 tags:
   - linux
-slug: 2024-07-05-windows-11-to-debian-again
 draft: false
 ---
 

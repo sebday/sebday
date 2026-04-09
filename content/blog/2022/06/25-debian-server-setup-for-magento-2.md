@@ -4,7 +4,6 @@ date: 2022-06-25
 tags:
   - devops
   - linux
-slug: 2022-06-25-debian-server-setup-for-magento-2
 draft: false
 ---
 Create a new GCP instance of e2-medium or larger size. When creating the instance I use standard Debian and open HTTPS and give it a static internal and external IP. For SSL I use Cloudflare or Letsencrypt.

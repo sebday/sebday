@@ -3,7 +3,6 @@ title: Expose Real IP Addresses in Cloudflare & Nginx
 date: 2022-06-28
 tags:
   - devops
-slug: 2022-06-28-expose-real-ip-addresses-in-cloudflare-nginx
 draft: false
 ---
 

@@ -1,9 +1,8 @@
 ---
 title: Installing Debian & Sway
-date: 2026-04-09
+date: 2024-08-05
 tags:
   - linux
-slug: 2024-08-05-installing-debian-sway-window-manager
 draft: false
 featured: false
 ---

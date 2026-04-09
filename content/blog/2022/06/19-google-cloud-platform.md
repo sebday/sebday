@@ -3,7 +3,6 @@ title: Which Google Cloud Platform Instance For a Small LEMP Stack
 date: 2022-06-19
 tags:
   - devops
-slug: 2022-06-19-google-cloud-platform
 draft: false
 ---
 

@@ -3,7 +3,6 @@ title: Desktop Appreciation
 date: 2025-07-18
 tags:
   - linux
-slug: 2025-07-18-desktop-appreciation
 draft: false
 featured: true
 ---
