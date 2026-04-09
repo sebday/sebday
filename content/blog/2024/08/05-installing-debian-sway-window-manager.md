@@ -1,10 +1,11 @@
 ---
 title: Installing Debian & Sway
-date: 2024-08-05
+date: 2026-04-09
 tags:
   - linux
 slug: 2024-08-05-installing-debian-sway-window-manager
 draft: false
+featured: false
 ---
 
 TLDR: Sway is ok but [Hyprland](__GHOST_URL__/2024-08-installing-debian-hyprland/) is better. Don't bother using sway.

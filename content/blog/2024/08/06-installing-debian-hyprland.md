@@ -5,7 +5,7 @@ tags:
   - linux
 slug: 2024-08-06-installing-debian-hyprland
 draft: false
-featured: true
+featured: false
 ---
 I tried Hyprland using the brilliant script from [JaKooLit](https://github.com/JaKooLit/Debian-Hyprland/blob/main/install-scripts/zsh.sh) and fell in love with the dynamic tiling. I've spent 20+ years testing Linux on the desktop and never stuck with it, but Hyprland really grabbed me like Fluxbox did many years ago.
 
