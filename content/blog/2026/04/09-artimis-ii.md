@@ -7,7 +7,7 @@ draft: false
 featured: false
 ---
 
-Artemis II launched the first crewed mission to the moon in 50+ years on April 1st.
+Artemis II launched the first crewed mission to the moon in 50+ years on April 1st. They sent four humans 452,000 km behind the moon and brought them back to splash down in the pre-calculated spot.
 
 ## The Crew
 
@@ -33,6 +33,25 @@ Artemis II launched the first crewed mission to the moon in 50+ years on April 1
 **Microsoft Outlook crashed** - Even in space, email is broken. Tech support memes followed.
 
 **Crater naming** - Jeremy Hansen proposed naming two new craters "Integrity" (after the Orion spacecraft) and one honoring the commander's late wife. 
+
+## Re-entry
+
+<img src="/images/blog/2026/04/09-artimis-ii-1.mp4" alt="" loading="lazy" />
+
+The ISS caught the re-entry.
+
+## Landing
+
+They landed on the 10th and spent 30+ min trying to get comms working.
+
+The problems on this mission were: 
+
+- Broken toilet 
+- Outlook not working 
+- Unable to pair a Bluetooth device 
+- Communication with a vessel that's 20m away
+
+<img src="/images/blog/2026/04/09-artimis-ii-2-v2.png" alt="" loading="lazy" />
 
 ## Photos
 
