@@ -6,9 +6,7 @@ tags:
 draft: false
 featured: true
 ---
-> I've always liked sheds. 
-
-There's an joke in the UK about older gentleman enjoying their sheds (and some amazing things have come out of uk sheds) and I've been a fan since I was young.
+There's an joke in the UK about older gentleman enjoying their sheds ( some amazing things have come out of uk sheds) and I've been a fan since I was young.
 
 It's partly that I like small spaces, and also having everything in it's place around me.
 
