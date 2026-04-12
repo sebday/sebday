@@ -36,7 +36,9 @@ Artemis II launched the first crewed mission to the moon in 50+ years on April 1
 
 ## Re-entry
 
-<img src="/images/blog/2026/04/09-artimis-ii-1.mp4" alt="" loading="lazy" />
+<img src="/images/blog/2026/04/09-artimis-ii-1-v2.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/04/09-artimis-ii-2-v3.png" alt="" loading="lazy" />
 
 The ISS caught the re-entry.
 
@@ -52,7 +54,7 @@ The problems on this mission were:
 - Communication with a vessel that's 20m away
 
 <img src="/images/blog/2026/04/09-artimis-ii-2-v2.png" alt="" loading="lazy" />
-
+<img src="/images/blog/2026/04/09-artimis-ii-3-v2.png" alt="" loading="lazy" />
 ## Photos
 
 <img src="/images/blog/2026/04/09-artimis-ii-4.jpg" alt="" loading="lazy" />

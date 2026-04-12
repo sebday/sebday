@@ -1,5 +1,5 @@
 ---
-title: My Shed
+title: Sheds
 date: 2026-03-08
 tags:
   - fun
@@ -8,11 +8,11 @@ featured: true
 ---
 > I've always liked sheds. 
 
-There's an joke in the UK about older gentleman enjoying their sheds (and some amazing things have come out of uk sheds) but I've been a fan since I was young.
+There's an joke in the UK about older gentleman enjoying their sheds (and some amazing things have come out of uk sheds) and I've been a fan since I was young.
 
-I think it's partly that I like small spaces, and also having everything in it's place around me and my computer.
+It's partly that I like small spaces, and also having everything in it's place around me.
 
-## 2000 My first shed 
+## 2000 First shed 
 
 At my mothers house in Ticknall, around 2004
 <img src="/images/blog/2026/03/03-08-my-shed-1.png" alt="" loading="lazy" />
