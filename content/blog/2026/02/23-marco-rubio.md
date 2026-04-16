@@ -6,6 +6,8 @@ tags:
 draft: false
 featured: true
 ---
+<img src="/images/blog/2026/02/23-marco-rubio-1-v4.png" alt="" loading="lazy" />
+
 <img src="/images/blog/2026/02/23-marco-rubio-1-v3.png" alt="" loading="lazy" />
 
 > Marco on standby for when Artemis 2 splashes down in the pacific later
