@@ -11,6 +11,10 @@ featured: false
 
 elephant + all official elephant providers
 
+<img src="/images/blog/2026/05/elephant-all-1.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2026/05/elephant-all-2.png" alt="" loading="lazy" />
+
 - `walker-launch` starts the Elephant user service/socket if needed before opening Walker.
 
 ---

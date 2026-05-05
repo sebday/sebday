@@ -11,7 +11,11 @@ featured: false
 
 GTK settings editor adapted to work on wlroots-based compositors
 
-- `themes-set-gtk.sh` / `themes-apply.sh` wire GTK 3/4 `settings.ini` and `gtk.css` symlinks from `~/.themes/current`; icon theme name comes from `icons.theme`.
+I generate a GTK theme from a `colors.toml` to match my theme
+
+<img src="/images/blog/2026/05/nwg-look-1.png" alt="" loading="lazy" />
+
+- `themes-set-gtk.sh` / `themes-apply.sh` wire GTK 3/4 `settings.ini` and `gtk.css` symlinks from `~/.themes/current`; icon theme name comes from `icons.theme`
 
 ---
 

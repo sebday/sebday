@@ -11,6 +11,8 @@ featured: false
 
 A Wayland native snapshot editing tool
 
+<img src="/images/blog/2026/05/swappy-1.png" alt="" loading="lazy" />
+
 ---
 
 ## Package details
