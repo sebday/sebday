@@ -4,10 +4,10 @@ date: 2026-05-05
 tags:
   - linux
 draft: false
-featured: false
+featured: true
 ---
 
-Arch Linux packages documented on this site — grouped like my install lists. Each item links to its package note.
+My favourite Arch Linux packages, chosen after hours of time well spent tinkering with [[18-desktop-appreciation|my desktop]].
 
 ## Base
 
