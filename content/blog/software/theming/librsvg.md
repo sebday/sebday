@@ -7,17 +7,17 @@ draft: false
 featured: false
 ---
 
-# librsvg
-
 [**librsvg**](https://archlinux.org/packages/extra/x86_64/librsvg/) on Arch Linux **official repositories**.
+
+SVG rendering library
+
+- Used when rendering or converting SVG assets for themes under `~/.themes` before GTK and icons pick them up.
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** SVG rendering library
 - **Upstream URL:** [wiki.gnome.org](https://wiki.gnome.org/Projects/LibRsvg)
 - **License(s):** LGPL-2.1-or-later
-- **Maintainers:** Jan Alexander Steffens, Fabian Bornschein
 

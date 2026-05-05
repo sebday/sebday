@@ -7,17 +7,15 @@ draft: false
 featured: false
 ---
 
-# rsync
-
 [**rsync**](https://archlinux.org/packages/extra/x86_64/rsync/) on Arch Linux **official repositories**.
+
+A fast and versatile file copying tool for remote and local files
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** A fast and versatile file copying tool for remote and local files
 - **Upstream URL:** [rsync.samba.org](https://rsync.samba.org/)
 - **License(s):** GPL-3.0-or-later
-- **Maintainers:** Christian Hesse, Jelle van der Waa, T.J. Townsend
 

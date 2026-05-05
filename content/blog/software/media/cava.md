@@ -7,17 +7,17 @@ draft: false
 featured: false
 ---
 
-# cava
-
 [**cava**](https://archlinux.org/packages/extra/x86_64/cava/) on Arch Linux **official repositories**.
+
+Console-based Audio Visualizer with support for multiple backends
+
+- `waybar-cava-sh` runs Cava with a small bar count and PulseAudio input, writing raw stream for Waybar.
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** Console-based Audio Visualizer with support for multiple backends
 - **Upstream URL:** [github.com](https://github.com/karlstav/cava)
 - **License(s):** MIT
-- **Maintainers:** Carl Smedstad
 

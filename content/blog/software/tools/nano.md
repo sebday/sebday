@@ -7,17 +7,15 @@ draft: false
 featured: false
 ---
 
-# nano
-
 [**nano**](https://archlinux.org/packages/core/x86_64/nano/) on Arch Linux **official repositories**.
+
+Pico editor clone with enhancements
 
 ---
 
 ## Package details
 
 - **Repository:** Core
-- **Description:** Pico editor clone with enhancements
 - **Upstream URL:** [nano-editor.org](https://www.nano-editor.org)
 - **License(s):** GPL-3.0-or-later
-- **Maintainers:** Andreas Radke
 

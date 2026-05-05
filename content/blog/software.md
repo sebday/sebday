@@ -9,25 +9,40 @@ featured: false
 
 Arch Linux packages documented on this site — grouped like my install lists. Each item links to its package note.
 
+## Base
+
+- [greetd](/software/base/greetd)
+- [plymouth](/software/base/plymouth)
+- [mkinitcpio](/software/base/mkinitcpio)
+
 ## Hyprland
 
 - [hyprland](/software/hyprland/hyprland)
 - [hyprland-protocols](/software/hyprland/hyprland-protocols)
 - [hyprwayland-scanner](/software/hyprland/hyprwayland-scanner)
 - [xorg-xwayland](/software/hyprland/xorg-xwayland)
-- [greetd](/software/hyprland/greetd)
-- [plymouth](/software/hyprland/plymouth)
-- [mkinitcpio](/software/hyprland/mkinitcpio)
 - [hyprlock](/software/hyprland/hyprlock)
 - [hypridle](/software/hyprland/hypridle)
 - [hyprpaper](/software/hyprland/hyprpaper)
 - [hyprshot](/software/hyprland/hyprshot)
-- [waybar](/software/hyprland/waybar)
-- [swappy](/software/hyprland/swappy)
-- [cliphist](/software/hyprland/cliphist)
-- [mako](/software/hyprland/mako)
-- [nwg-look](/software/hyprland/nwg-look)
-- [wf-recorder](/software/hyprland/wf-recorder)
+
+## Desktop
+
+- [nwg-look](/software/desktop/nwg-look)
+- [waybar](/software/desktop/waybar)
+- [mako](/software/desktop/mako)
+- [swappy](/software/desktop/swappy)
+- [cliphist](/software/desktop/cliphist)
+- [wf-recorder](/software/desktop/wf-recorder)
+- [walker](/software/desktop/walker)
+- [elephant-all](/software/desktop/elephant-all)
+
+## Theming
+
+- [darkhttpd](/software/theming/darkhttpd)
+- [sassc](/software/theming/sassc)
+- [librsvg](/software/theming/librsvg)
+- [bc](/software/theming/bc)
 
 ## Fonts
 
@@ -36,22 +51,23 @@ Arch Linux packages documented on this site — grouped like my install lists. E
 - [ttf-cascadia-mono-nerd](/software/fonts/ttf-cascadia-mono-nerd)
 - [vimix-cursors](/software/fonts/vimix-cursors)
 
-## Base
+## Tools
 
-- [nano](/software/base/nano)
-- [ghostty](/software/base/ghostty)
-- [git](/software/base/git)
-- [eza](/software/base/eza)
-- [fzf](/software/base/fzf)
-- [bat](/software/base/bat)
-- [ripgrep](/software/base/ripgrep)
-- [fd](/software/base/fd)
-- [ufw](/software/base/ufw)
-- [rsync](/software/base/rsync)
-- [btop](/software/base/btop)
-- [nvtop](/software/base/nvtop)
-- [fastfetch](/software/base/fastfetch)
-- [firefox](/software/base/firefox)
+- [nano](/software/tools/nano)
+- [ghostty](/software/tools/ghostty)
+- [git](/software/tools/git)
+- [eza](/software/tools/eza)
+- [fzf](/software/tools/fzf)
+- [bat](/software/tools/bat)
+- [ripgrep](/software/tools/ripgrep)
+- [fd](/software/tools/fd)
+- [ufw](/software/tools/ufw)
+- [rsync](/software/tools/rsync)
+- [btop](/software/tools/btop)
+- [nvtop](/software/tools/nvtop)
+- [fastfetch](/software/tools/fastfetch)
+- [firefox](/software/tools/firefox)
+- [brave-bin](/software/tools/brave-bin)
 
 ## File Management
 
@@ -67,6 +83,7 @@ Arch Linux packages documented on this site — grouped like my install lists. E
 - [gocryptfs](/software/file-management/gocryptfs)
 - [usbutils](/software/file-management/usbutils)
 - [caligula](/software/file-management/caligula)
+- [insync](/software/file-management/insync)
 
 ## Media
 
@@ -89,18 +106,6 @@ Arch Linux packages documented on this site — grouped like my install lists. E
 - [lazygit](/software/dev/lazygit)
 - [libyaml](/software/dev/libyaml)
 - [pass](/software/dev/pass)
-
-## Theming
-
-- [darkhttpd](/software/theming/darkhttpd)
-- [sassc](/software/theming/sassc)
-- [librsvg](/software/theming/librsvg)
-- [bc](/software/theming/bc)
-
-## AUR
-
-- [walker](/software/aur/walker)
-- [elephant-all](/software/aur/elephant-all)
-- [brave-bin](/software/aur/brave-bin)
-- [insync](/software/aur/insync)
+- [cursor](/software/dev/cursor)
+- [cursor-cli](/software/dev/cursor-cli)
 

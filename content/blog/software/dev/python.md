@@ -7,17 +7,17 @@ draft: false
 featured: false
 ---
 
-# python
-
 [**python**](https://archlinux.org/packages/core/x86_64/python/) on Arch Linux **official repositories**.
+
+The Python programming language
+
+- `waybar-shopify.py` is a custom Waybar module (JSON) that reads ecommerce SQLite KPIs and optional rsync remote data.
 
 ---
 
 ## Package details
 
 - **Repository:** Core
-- **Description:** The Python programming language
 - **Upstream URL:** [python.org](https://www.python.org/)
 - **License(s):** PSF-2.0
-- **Maintainers:** Jelle van der Waa
 

@@ -7,17 +7,15 @@ draft: false
 featured: false
 ---
 
-# mkinitcpio
-
 [**mkinitcpio**](https://archlinux.org/packages/core/any/mkinitcpio/) on Arch Linux **official repositories**.
+
+Modular initramfs image creation utility
 
 ---
 
 ## Package details
 
 - **Repository:** Core
-- **Description:** Modular initramfs image creation utility
 - **Upstream URL:** [gitlab.archlinux.org](https://gitlab.archlinux.org/archlinux/mkinitcpio/mkinitcpio)
 - **License(s):** GPL-2.0-only
-- **Maintainers:** Giancarlo Razzolini, Morten Linderud
 

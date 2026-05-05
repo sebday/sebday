@@ -7,17 +7,17 @@ draft: false
 featured: false
 ---
 
-# brave-bin
-
 [**brave-bin**](https://aur.archlinux.org/packages/brave-bin) on the **AUR** (Arch User Repository).
+
+Web browser that blocks ads and trackers by default (binary release)
+
+- `hypr-logout.sh` sends SIGTERM to Brave and waits before reboot or shutdown so the browser exits cleanly.
 
 ---
 
 ## Package details
 
 - **Repository:** AUR
-- **Description:** Web browser that blocks ads and trackers by default (binary release)
 - **Upstream URL:** [brave.com](https://brave.com)
 - **License(s):** BSD, custom:chromium, MPL2
-- **Maintainer:** brave
 

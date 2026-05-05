@@ -7,17 +7,15 @@ draft: false
 featured: false
 ---
 
-# pass
-
 [**pass**](https://archlinux.org/packages/extra/any/pass/) on Arch Linux **official repositories**.
+
+Stores, retrieves, generates, and synchronizes passwords securely
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** Stores, retrieves, generates, and synchronizes passwords securely
 - **Upstream URL:** [passwordstore.org](https://www.passwordstore.org/)
 - **License(s):** GPL2
-- **Maintainers:** Lukas Fleischer, George Rawlinson, Brett Cornwall
 

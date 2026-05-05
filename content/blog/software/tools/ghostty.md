@@ -7,17 +7,17 @@ draft: false
 featured: false
 ---
 
-# ghostty
-
 [**ghostty**](https://archlinux.org/packages/extra/x86_64/ghostty/) on Arch Linux **official repositories**.
+
+Fast, native, feature-rich terminal emulator pushing modern features
+
+- `themes-apply.sh` finds Ghostty windows via `hyprctl`, focuses each, and sends the reload shortcut so terminal colors track the theme.
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** Fast, native, feature-rich terminal emulator pushing modern features
 - **Upstream URL:** [github.com](https://github.com/ghostty-org/ghostty)
 - **License(s):** MIT
-- **Maintainers:** Caleb Maclennan, Orhun Parmaksız, Peter Jung
 

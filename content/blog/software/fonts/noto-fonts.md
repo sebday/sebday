@@ -7,17 +7,15 @@ draft: false
 featured: false
 ---
 
-# noto-fonts
-
 [**noto-fonts**](https://archlinux.org/packages/extra/any/noto-fonts/) on Arch Linux **official repositories**.
+
+Google Noto TTF fonts
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** Google Noto TTF fonts
 - **Upstream URL:** [fonts.google.com](https://fonts.google.com/noto)
 - **License(s):** OFL-1.1-no-RFN
-- **Maintainers:** Antonio Rojas
 

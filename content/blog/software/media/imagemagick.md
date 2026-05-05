@@ -7,17 +7,15 @@ draft: false
 featured: false
 ---
 
-# imagemagick
-
 [**imagemagick**](https://archlinux.org/packages/extra/x86_64/imagemagick/) on Arch Linux **official repositories**.
+
+An image viewing/manipulation program
 
 ---
 
 ## Package details
 
 - **Repository:** Extra
-- **Description:** An image viewing/manipulation program
 - **Upstream URL:** [imagemagick.org](https://www.imagemagick.org/)
 - **License(s):** ImageMagick
-- **Maintainers:** Antonio Rojas, Lukas Fleischer, George Rawlinson
 
