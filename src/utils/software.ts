@@ -15,6 +15,7 @@ const META_TAGS_LOWER = new Set([
 const FOLDER_SLUG_LABEL_OVERRIDES: Record<string, string> = {
   hyprland: "Hyprland",
   aur: "AUR",
+  desktop: "Desktop",
 };
 
 type BlogData = CollectionEntry<"blog">["data"] & {
@@ -23,13 +24,15 @@ type BlogData = CollectionEntry<"blog">["data"] & {
 
 /** Display order for `/software` groups (extra categories sort after these). */
 export const SOFTWARE_CATEGORY_ORDER: string[] = [
-  "Hyprland",
-  "Fonts",
   "Base",
+  "Hyprland",
+  "Desktop",
+  "Theming",
+  "Fonts",
+  "Tools",
   "File Management",
   "Media",
   "Dev",
-  "Theming",
   "AUR",
 ];
 
