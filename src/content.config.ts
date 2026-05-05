@@ -29,6 +29,8 @@ const blog = defineCollection({
         canonicalURL: z.string().optional(),
         hideEditPost: z.boolean().optional(),
         timezone: z.string().optional(),
+        /** Software section: grouping label (e.g. Hyprland, Base). Not a tag. */
+        softwareCategory: z.string().optional(),
       })
       .transform((data) => {
         const pubDatetime = data.pubDatetime

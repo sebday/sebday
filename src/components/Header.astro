@@ -15,8 +15,8 @@ const currentPath =
   pathname.endsWith("/") && pathname !== "/" ? pathname.slice(0, -1) : pathname;
 
 const isActive = (path: string) => {
-  const currentPathArray = currentPath.split("/").filter(p => p.trim());
-  const pathArray = path.split("/").filter(p => p.trim());
+  const currentPathArray = currentPath.split("/").filter(Boolean);
+  const pathArray = path.split("/").filter(Boolean);
 
   return currentPath === path || currentPathArray[0] === pathArray[0];
 };
@@ -74,6 +74,14 @@ const isActive = (path: string) => {
         <li class="col-span-2">
           <a href="/posts" class:list={{ "active-nav": isActive("/posts") }}>
             Posts
+          </a>
+        </li>
+        <li class="col-span-2">
+          <a
+            href="/software"
+            class:list={{ "active-nav": isActive("/software") }}
+          >
+            Software
           </a>
         </li>
         <li class="col-span-2">

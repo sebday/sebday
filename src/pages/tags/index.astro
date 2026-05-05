@@ -7,8 +7,9 @@ import Header from "@/components/Header.astro";
 import Footer from "@/components/Footer.astro";
 import getUniqueTags from "@/utils/getUniqueTags";
 import { SITE } from "@/config";
+import { blogPostsOnly } from "@/utils/software";
 
-const posts = await getCollection("blog");
+const posts = blogPostsOnly(await getCollection("blog"));
 
 let tags = getUniqueTags(posts);
 ---

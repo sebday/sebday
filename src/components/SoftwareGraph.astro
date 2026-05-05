@@ -1,0 +1,154 @@
+---
+import type { CollectionEntry } from "astro:content";
+import {
+  SOFTWARE_GRAPH_EDGES,
+  compareSoftwareCategories,
+  softwareCategoryLabel,
+} from "@/utils/software";
+import { getPath } from "@/utils/getPath";
+
+type Pkg = {
+  key: string;
+  label: string;
+  href: string;
+  cx: number;
+  cy: number;
+};
+
+type Props = {
+  packages: CollectionEntry<"blog">[];
+};
+
+const { packages } = Astro.props;
+
+const colW = 200;
+const rowH = 52;
+const pad = 24;
+const headerH = 44;
+
+const byCat = new Map<string, CollectionEntry<"blog">[]>();
+for (const p of packages) {
+  const cat = softwareCategoryLabel(p);
+  const arr = byCat.get(cat) ?? [];
+  arr.push(p);
+  byCat.set(cat, arr);
+}
+
+const categories = [...byCat.keys()].sort(compareSoftwareCategories);
+
+const positions = new Map<string, { cx: number; cy: number }>();
+const nodes: Pkg[] = [];
+
+let maxRows = 0;
+categories.forEach((cat, ci) => {
+  const group = byCat.get(cat) ?? [];
+  maxRows = Math.max(maxRows, group.length);
+  group.forEach((post, ri) => {
+    const key = post.data.title.trim().toLowerCase();
+    const cx = pad + ci * colW + colW / 2;
+    const cy = pad + headerH + ri * rowH + rowH / 2;
+    positions.set(key, { cx, cy });
+    nodes.push({
+      key,
+      label: post.data.title,
+      href: getPath(post),
+      cx,
+      cy,
+    });
+  });
+});
+
+const width = Math.max(320, pad * 2 + categories.length * colW);
+const height = Math.max(
+  220,
+  pad * 2 + headerH + maxRows * rowH + 24
+);
+
+const keySet = new Set(nodes.map(n => n.key));
+const edges = SOFTWARE_GRAPH_EDGES.filter(
+  ([a, b]) => keySet.has(a) && keySet.has(b)
+);
+---
+
+<div
+  class="not-prose mt-10 w-full overflow-x-auto rounded-lg border border-border bg-muted/30 p-4"
+>
+  <p class="mb-4 text-sm text-foreground/80">
+    Curated links between packages in this stack (edges only when both ends are
+    listed here).
+  </p>
+  <svg
+    viewBox={`0 0 ${width} ${height}`}
+    class="mx-auto h-auto w-full max-w-app text-foreground"
+    role="img"
+    aria-label="Software stack relationships diagram"
+  >
+    <defs>
+      <marker
+        id="software-arrow"
+        markerWidth="8"
+        markerHeight="8"
+        refX="7"
+        refY="4"
+        orient="auto"
+      >
+        <polygon points="0 0, 8 4, 0 8" class="fill-accent/80" />
+      </marker>
+    </defs>
+
+    {
+      edges.map(([from, to]) => {
+        const a = positions.get(from);
+        const b = positions.get(to);
+        if (!a || !b) return null;
+        return (
+          <line
+            x1={a.cx}
+            y1={a.cy}
+            x2={b.cx}
+            y2={b.cy}
+            class="stroke-accent/40"
+            stroke-width="2"
+            marker-end="url(#software-arrow)"
+          />
+        );
+      })
+    }
+
+    {
+      categories.map((cat, ci) => (
+        <text
+          x={pad + ci * colW + colW / 2}
+          y={pad + 22}
+          text-anchor="middle"
+          class="fill-foreground text-sm font-semibold"
+        >
+          {cat}
+        </text>
+      ))
+    }
+
+    {
+      nodes.map(n => (
+        <g class="text-foreground">
+          <a href={n.href} class="group">
+            <circle
+              cx={n.cx}
+              cy={n.cy}
+              r="12"
+              class="fill-background stroke-accent/70 stroke-[2] transition group-hover:stroke-accent"
+            />
+            <text
+              x={n.cx}
+              y={n.cy + 28}
+              text-anchor="middle"
+              class="fill-foreground text-[10px] font-medium"
+            >
+              {n.label.length > 18 ? `${n.label.slice(0, 17)}…` : n.label}
+            </text>
+          </a>
+        </g>
+      ))
+    }
+  </svg>
+</div>
