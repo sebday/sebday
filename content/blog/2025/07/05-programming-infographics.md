@@ -23,4 +23,4 @@ loading="lazy" />
 loading="lazy" />
 <img src="/images/blog/2025/08/05-programming-infographics-9.png" alt="" 
 loading="lazy" />
-
+<img src="/images/blog/2025/07/05-programming-infographics-1.png" alt="" loading="lazy" />
