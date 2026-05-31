@@ -22,7 +22,7 @@ Wayland matures significantly. Major distros push it harder as the default. I sw
 Hyprland explodes on Reddit Unixporn with hundreds of posts of riced out Waifu desktops.
 ### 2024
 
-Started in 2015, Microsoft were full steam ahead pushing Windows further away from the "perfect" XP into a bloated, ad-infested mess. 
+Started a decage over, Microsoft were full steam ahead pushing Windows further away from the "perfect" XP into a bloated, ad-infested mess. 
 
 Desktop market share sees solid growth (hitting ~4%+ in some metrics)
 ### 2025 
