@@ -6,7 +6,6 @@ tags:
 draft: false
 featured: false
 ---
-
 <img src="/images/blog/2022/06/2022-06-about-1.jpg" alt="" loading="lazy" />
 
 > [!note] dev, linux tinkerer, shed enthusiast
@@ -14,9 +13,10 @@ featured: false
 I was given an Amiga A600 at aged 8 by my awesome [Uncle Tim](https://www.bcu.ac.uk/conservatoire/about-us/birmingham-conservatoire-tutors-and-staff/timothy-english). I've not stopped messing with computers in the 35+ years since.
 
 I was lucky to grow up in what has to be the golden age of tech - born pre-internet but immersed in it as a teenager. I was excited 
-as tech bounded on every year - I never had the best (I remember being very jealous remember the kid in my village with an A1200) but I did get cool hand me downs like Psion 3 I learnt basic on.
+as tech bounded on every year - I never had the best (I remember being very jealous of the kid in my village with an A1200) but I did get cool hand me downs like the [Psion 3a](https://en.wikipedia.org/wiki/File:Psion_Series_3a.jpg), which I learnt basic on.
 
-- Aged 8 gifted a Amiga A600 after my fathers death and became obsessed 
+- Aged 8 gifted a Amiga A600 after my fathers death and became obsessed
+- Aged 10 gifted Psion 3a
 - Aged 12 bought an HTML book while on holiday in wales
 - Aged 13 bought my first PC
 - Aged 16 installed slackware linux
@@ -27,9 +27,11 @@ as tech bounded on every year - I never had the best (I remember being very jeal
 - Aged 23 started working at SGS and [managed the site](https://day.marketing/assets/img/portfolio/sgs-2009-640w.webp) among many roles
 - Aged 24 got properly into adwords as a revenue source
 - Aged 26 built a Magento 1 site that did over £100m turnover
-- Aged 33 networked 77,000 sqft new build office & warehouse 
+- Aged 29 met my wife
+- Aged 33 networked a 77,000 sqft new build office & warehouse
+- Aged 34 ran a team of 5 managing IT & marketing
 - Aged 39 left SGS to start my own business
-- Aged 42 full ricer hyprland arch desktop
+- Aged 42 full ricer hyprland arch desktop quad monitor battlestation
 
 ## Where I've worked
 
@@ -39,7 +41,6 @@ as tech bounded on every year - I never had the best (I remember being very jeal
 ## What I enjoy
 
 - Linux 
-- Any tech
 - [Drum & Bass](https://soundcloud.com/seb-day/sets/drum-bass), [Dubstep](https://soundcloud.com/seb-day/sets/dubstep)
 - Motorsport
 - [[08-ai|Sheds]]
