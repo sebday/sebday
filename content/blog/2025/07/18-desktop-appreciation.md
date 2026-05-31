@@ -41,6 +41,7 @@ AI code gen has kept me coming back and tweaking my desktop with:
 ## Artimis 
 
 <img src="/images/blog/2025/07/18-desktop-appreciation-1-v2.png" alt="" loading="lazy" />
+
 ## 2026
 <img src="/images/blog/2025/07/18-desktop-appreciation-1.png" alt="" loading="lazy" />
 
@@ -76,26 +77,8 @@ My favourite theme (Dracula) from the seven in my custom switcher
 <img src="/images/blog/2025/08/18-desktop-appreciation-1.png" alt="" loading="lazy" />
 
 <img src="/images/blog/2025/08/18-desktop-appreciation-2.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/08/18-desktop-appreciation-3.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/08/18-desktop-appreciation-4.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/08/18-desktop-appreciation-5.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/08/18-desktop-appreciation-6.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/08/18-desktop-appreciation-7.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/08/18-desktop-appreciation-8.png" alt="" loading="lazy" />
-
+And some Nord
 <img src="/images/blog/2025/07/18-desktop-appreciation-15.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/07/18-desktop-appreciation-16.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/07/18-desktop-appreciation-17.png" alt="" loading="lazy" />
-
-<img src="/images/blog/2025/07/18-desktop-appreciation-18.png" alt="" loading="lazy" />
 
 <img src="/images/blog/2025/07/18-desktop-appreciation-20.png" alt="" loading="lazy" />
 
