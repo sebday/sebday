@@ -28,10 +28,13 @@ as tech bounded on every year - I never had the best (I remember being very jeal
 - Aged 24 got properly into adwords as a revenue source
 - Aged 26 built a Magento 1 site that did over £100m turnover
 - Aged 29 met my wife
+- Aged 30 ran a team of 5 managing IT & marketing
+- Aged 31 implemented ERP
 - Aged 33 networked a 77,000 sqft new build office & warehouse
-- Aged 34 ran a team of 5 managing IT & marketing
+- Aged 38 assisted in acquisition of SGS by Storskogen
 - Aged 39 left SGS to start my own business
-- Aged 42 full ricer hyprland arch desktop quad monitor battlestation
+- Aged 40 ran a toy business for my wife
+- Aged 42 full ricer hyprland arch desktop quad monitor battle station (hey, just what I wanted aged 8)
 
 ## Where I've worked
 
