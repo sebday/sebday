@@ -43,33 +43,42 @@ AI code gen has kept me coming back and tweaking my desktop with:
 <img src="/images/blog/2025/07/18-desktop-appreciation-1-v2.png" alt="" loading="lazy" />
 
 ## 2026
-<img src="/images/blog/2025/07/18-desktop-appreciation-1.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-2.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-1-v3.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-3.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-2-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-4.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-3-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-5.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-4-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-6.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-5-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-7.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-6-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-8.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-7-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-9.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-8-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-10.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-9-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-11.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-10-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-12.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-11-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-13.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-12-v2.png" alt="" loading="lazy" />
 
-<img src="/images/blog/2025/07/18-desktop-appreciation-14.png" alt="" loading="lazy" />
+<img src="/images/blog/2025/07/18-desktop-appreciation-13-v2.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2025/07/18-desktop-appreciation-14-v2.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2025/07/18-desktop-appreciation-15-v2.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2025/07/18-desktop-appreciation-16.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2025/07/18-desktop-appreciation-17.png" alt="" loading="lazy" />
+
+<img src="/images/blog/2025/07/18-desktop-appreciation-18.png" alt="" loading="lazy" />
 
 ## 2025 Linux
 
