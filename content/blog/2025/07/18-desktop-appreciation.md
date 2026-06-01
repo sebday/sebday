@@ -79,7 +79,7 @@ AI code gen has kept me coming back and tweaking my desktop with:
 <img src="/images/blog/2025/07/18-desktop-appreciation-17.png" alt="" loading="lazy" />
 
 <img src="/images/blog/2025/07/18-desktop-appreciation-18.png" alt="" loading="lazy" />
-
+3
 ## 2025 Linux
 
 My favourite theme (Dracula) from the seven in my custom switcher
