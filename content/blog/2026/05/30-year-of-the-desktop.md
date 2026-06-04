@@ -39,7 +39,7 @@ Trash on TheStandUp talks about switching to Hyprland and falling in love, spend
 Microsoft continues shooting their own feet"..intentionally bricking all Office for Mac 2019/2021 installations"
 
 <img src="/images/blog/2026/05/30-year-of-the-desktop-1.png" alt="" loading="lazy" />
-### Thoughts
+### More
 
 Devs and geeks push computing trends. Back in 2008 Chrome became the dominant browser because it was fast and had better DevTools than Firefox. Geeks started using it, and then installed it on every PC they came across. Because we hated Microsoft, but were forced to use it.
 
