@@ -8,9 +8,9 @@ featured: false
 ---
 <img src="/images/blog/2022/06/2022-06-about-1.jpg" alt="" loading="lazy" />
 
-> [!note] dev, linux tinkerer, shed enthusiast
-
 I was given an Amiga A600 at aged 8 by my awesome [Uncle Tim](https://www.bcu.ac.uk/conservatoire/about-us/birmingham-conservatoire-tutors-and-staff/timothy-english). I've not stopped messing with computers in the 35+ years since.
+
+I also love drum & bass, dubstep, motocross, reading, physics, space and dogs.
 
 I was lucky to grow up in what has to be the golden age of tech - born pre-internet but immersed in it as a teenager. I was excited 
 as tech bounded on every year - I never had the best (I remember being very jealous of the kid in my village with an A1200) but I did get cool hand me downs like the [Psion 3a](https://en.wikipedia.org/wiki/File:Psion_Series_3a.jpg), which I learnt basic on.
@@ -42,12 +42,13 @@ as tech bounded on every year - I never had the best (I remember being very jeal
 - 4 years working for myself at [[https://day.marketing|Day Marketing]]
 
 ## What I enjoy
-
-- Linux 
+ 
+- Reading (Sir Terry Pratchett and Iain M Banks are favourites)
 - [Drum & Bass](https://soundcloud.com/seb-day/sets/drum-bass), [Dubstep](https://soundcloud.com/seb-day/sets/dubstep)
 - Motorsport
 - [[08-ai|Sheds]]
 - Dogs
+- Linux
 - Big racks
 
 <img src="/images/blog/2022/06/2022-06-about-2.jpg" alt="" loading="lazy" />
