@@ -2,7 +2,10 @@
   <div class="monitor-1084__shell">
     <div class="monitor-1084__brand">COMMODORE 1084S</div>
     <div class="monitor-1084__screen-wrap">
-      <div id="amiga-screen" class="monitor-1084__screen" aria-label="Amiga display"></div>
+      <div class="monitor-1084__menu-rail" aria-label="Emulator controls"></div>
+      <div class="monitor-1084__screen-inset">
+        <div id="amiga-screen" class="monitor-1084__screen" aria-label="Amiga display"></div>
+      </div>
     </div>
     <div
       class="monitor-1084__grille"
@@ -54,8 +57,28 @@
     border-radius: 0.15rem;
     padding: 0.45rem;
     box-shadow: inset 0 0 18px rgb(0 0 0 / 0.8);
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .monitor-1084__menu-rail {
+    height: 2.75rem;
+    min-height: 2.75rem;
+    margin-bottom: 0.35rem;
+    border-radius: 0.1rem 0.1rem 0 0;
+    background: linear-gradient(180deg, #3a3a3a 0%, #2a2a2a 100%);
+    overflow: hidden;
+    position: relative;
+    z-index: 2;
+  }
+
+  .monitor-1084__screen-inset {
+    position: relative;
     aspect-ratio: 4 / 3;
     width: 100%;
+    background: #000;
+    overflow: hidden;
   }
 
   .monitor-1084__screen {
@@ -66,23 +89,26 @@
     overflow: hidden;
   }
 
-  /* player replaces #amiga-screen with #player_container inside screen-wrap */
-  .monitor-1084__screen-wrap :global(#player_container) {
+  /* Pull iframe up so vAmigaWeb navbar sits in menu-rail, canvas in inset */
+  .monitor-1084__screen-inset :global(#player_container) {
+    position: absolute;
+    top: -2.75rem;
+    left: 0;
     width: 100%;
-    height: 100%;
+    height: calc(100% + 2.75rem);
     background: #000;
     display: block;
   }
 
-  .monitor-1084__screen-wrap :global(#vAmigaWeb) {
+  .monitor-1084__screen-inset :global(#vAmigaWeb) {
     border: none;
     display: block;
     width: 100%;
     height: 100% !important;
   }
 
-  /* Hide vAmigaWeb player toolbar — top menu appears on click inside the iframe */
-  .monitor-1084__screen-wrap :global(#player_container > div) {
+  /* Hide vAmigaWeb player toolbar below the screen */
+  .monitor-1084__screen-inset :global(#player_container > div) {
     display: none !important;
   }
 

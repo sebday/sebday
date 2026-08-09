@@ -1,0 +1,49 @@
+/* sebday.dev embed: menu on bezel rail, canvas full screen inset */
+
+#navbar {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 2.75rem !important;
+  min-height: 2.75rem !important;
+  max-height: 2.75rem !important;
+  opacity: 0.96;
+  overflow: hidden;
+  border-radius: 0.1rem 0.1rem 0 0;
+}
+
+#button_show_menu {
+  position: absolute !important;
+  top: 0.3rem !important;
+  left: 0.25rem !important;
+  z-index: 300 !important;
+}
+
+#navgrid .left > *,
+#navgrid .right > * {
+  height: 2.25rem !important;
+}
+
+#navgrid .left > * {
+  min-width: 2.25rem !important;
+}
+
+#div_canvas {
+  position: absolute !important;
+  top: 2.75rem !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: calc(100% - 2.75rem) !important;
+  box-sizing: border-box !important;
+}
+
+#div_canvas,
+#div_canvas #canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+body {
+  overflow: hidden !important;
+}

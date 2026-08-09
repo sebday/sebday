@@ -10,12 +10,24 @@ function asset(path: string): string {
   return base ? `${base}/${clean}` : `/amiga/${clean}`;
 }
 
+const embedCssLoader = `
+  (function(){
+    if(document.getElementById('sebday-embed-css')) return;
+    const l=document.createElement('link');
+    l.id='sebday-embed-css';
+    l.rel='stylesheet';
+    l.href='/amiga/sebday-embed.css';
+    document.head.appendChild(l);
+  })();
+`;
+
 export const AMIGA = {
   kickstartUrl: asset("roms/kick31.rom"),
   hdfUrl: asset("disk/classicwb.hdf"),
   hdfName: "classicwb.hdf",
   bootJsonUrl: asset("disk/boot.json"),
   startupScriptHdf: `
+    ${embedCssLoader}
     wasm_configure('CHIP_RAM','2048');
     wasm_configure('FAST_RAM','8192');
     wasm_configure('AGNUS_REVISION','AGA');
@@ -33,6 +45,7 @@ export const AMIGA = {
     };
   `,
   startupScriptZip: `
+    ${embedCssLoader}
     wasm_configure('CHIP_RAM','2048');
     wasm_configure('FAST_RAM','8192');
     wasm_configure('AGNUS_REVISION','ECS_2MB');
