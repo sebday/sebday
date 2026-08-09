@@ -54,31 +54,35 @@
     border-radius: 0.15rem;
     padding: 0.45rem;
     box-shadow: inset 0 0 18px rgb(0 0 0 / 0.8);
+    aspect-ratio: 4 / 3;
+    width: 100%;
   }
 
   .monitor-1084__screen {
     position: relative;
-    aspect-ratio: 4 / 3;
     width: 100%;
+    height: 100%;
     background: #000;
     overflow: hidden;
   }
 
-  .monitor-1084__screen :global(#player_container) {
+  /* player replaces #amiga-screen with #player_container inside screen-wrap */
+  .monitor-1084__screen-wrap :global(#player_container) {
     width: 100%;
     height: 100%;
     background: #000;
+    display: block;
   }
 
-  .monitor-1084__screen :global(#vAmigaWeb) {
+  .monitor-1084__screen-wrap :global(#vAmigaWeb) {
     border: none;
     display: block;
     width: 100%;
     height: 100% !important;
   }
 
-  /* Hide vAmigaWeb player toolbar — only the picture shows in the bezel */
-  .monitor-1084__screen :global(#player_container > div) {
+  /* Hide vAmigaWeb player toolbar — top menu appears on click inside the iframe */
+  .monitor-1084__screen-wrap :global(#player_container > div) {
     display: none !important;
   }
 
