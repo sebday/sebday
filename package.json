@@ -11,7 +11,11 @@
     "astro": "astro",
     "format:check": "prettier --check .",
     "format": "prettier --write .",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "postinstall": "node scripts/sync-vamigaweb.mjs",
+    "amiga:prepare": "node scripts/prepare-amiga-assets.mjs",
+    "amiga:install": "node scripts/install-classicwb.mjs",
+    "amiga:games": "node scripts/install-amiga-games.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.6.0",

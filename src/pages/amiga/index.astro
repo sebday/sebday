@@ -1,0 +1,149 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import Header from "@/components/Header.astro";
+import Footer from "@/components/Footer.astro";
+import Amiga1084 from "@/components/Amiga1084.astro";
+import { AMIGA } from "@/amiga";
+import { SITE } from "@/config";
+
+const pageTitle = `Amiga | ${SITE.title}`;
+---
+
+<Layout title={pageTitle} description="Amiga 1200 with Workbench in a Commodore 1084 monitor.">
+  <Header />
+  <main id="main-content" class="amiga-page">
+    <Amiga1084 />
+    <p class="amiga-page__hint">
+      Click inside the screen to use the Amiga mouse. Degalaga is on DF1.
+    </p>
+  </main>
+  <Footer />
+</Layout>
+
+<script
+  is:inline
+  define:vars={{
+    kickstartUrl: AMIGA.kickstartUrl,
+    zipUrl: AMIGA.zipUrl,
+    zipName: AMIGA.zipName,
+    startupScriptHdf: AMIGA.startupScriptHdf,
+    startupScriptZip: AMIGA.startupScriptZip,
+  }}
+>
+  function loadPlayerScript() {
+    return new Promise((resolve, reject) => {
+      if (window.vAmigaWeb_player) {
+        resolve();
+        return;
+      }
+      const existing = document.querySelector('script[data-amiga-player]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', reject, { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = '/vamigaweb/js/vAmigaWeb_player.js';
+      script.dataset.amigaPlayer = 'true';
+      script.onload = () => resolve();
+      script.onerror = reject;
+      document.head.appendChild(script);
+    });
+  }
+
+  async function getBootMode() {
+    try {
+      const res = await fetch('/amiga/disk/boot.json', { cache: 'no-store' });
+      if (!res.ok) return 'zip';
+      const data = await res.json();
+      return data.mode === 'hdf' ? 'hdf' : 'zip';
+    } catch {
+      return 'zip';
+    }
+  }
+
+  function tearDownAmiga() {
+    const screen = document.getElementById('amiga-screen');
+    if (!screen) return;
+    screen.innerHTML = '';
+  }
+
+  async function initAmiga() {
+    if (window.location.pathname.replace(/\/$/, '') !== '/amiga') return;
+    if (document.getElementById('vAmigaWeb')) return;
+
+    const screen = document.getElementById('amiga-screen');
+    if (!screen) return;
+
+    try {
+      await loadPlayerScript();
+    } catch {
+      screen.innerHTML =
+        '<p style="color:#ccc;padding:1rem;font-size:0.75rem">Emulator failed to load. Run npm ci to sync vAmigaWeb.</p>';
+      return;
+    }
+
+    const mode = await getBootMode();
+    const startupScript =
+      mode === 'hdf' ? startupScriptHdf : startupScriptZip;
+
+    window.vAmigaWeb_player.vAmigaWeb_url = '/vamigaweb/';
+    window.vAmigaWeb_player.samesite_file = {
+      kickstart_rom_url: kickstartUrl,
+      url: zipUrl,
+      name: zipName,
+    };
+
+    const config = {
+      AROS: false,
+      wait_for_kickstart_injection: true,
+      navbar: false,
+      wide: true,
+      border: false,
+      port2: true,
+      touch: true,
+      startup_script: startupScript,
+    };
+
+    window.vAmigaWeb_player.load(
+      screen,
+      encodeURIComponent(JSON.stringify(config)),
+    );
+  }
+
+  function onPageLoad() {
+    if (window.location.pathname.replace(/\/$/, '') === '/amiga') {
+      initAmiga();
+    } else {
+      tearDownAmiga();
+    }
+  }
+
+  document.addEventListener('astro:page-load', onPageLoad);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', onPageLoad);
+  } else {
+    onPageLoad();
+  }
+</script>
+
+<style>
+  .amiga-page {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem 1rem 2.5rem;
+    background: #111;
+    min-height: 60vh;
+  }
+
+  .amiga-page__hint {
+    margin-top: 1rem;
+    font-size: 0.75rem;
+    color: #888;
+    text-align: center;
+    max-width: 28rem;
+  }
+</style>

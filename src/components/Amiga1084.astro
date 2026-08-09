@@ -1,0 +1,111 @@
+<div class="monitor-1084">
+  <div class="monitor-1084__shell">
+    <div class="monitor-1084__brand">COMMODORE 1084S</div>
+    <div class="monitor-1084__screen-wrap">
+      <div id="amiga-screen" class="monitor-1084__screen" aria-label="Amiga display"></div>
+    </div>
+    <div class="monitor-1084__grille" aria-hidden="true"></div>
+    <div class="monitor-1084__power" aria-hidden="true">
+      <span class="monitor-1084__led"></span>
+      <span class="monitor-1084__power-label">POWER</span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .monitor-1084 {
+    width: 100%;
+    max-width: 42rem;
+    margin-inline: auto;
+  }
+
+  .monitor-1084__shell {
+    background: linear-gradient(145deg, #d4cfc4 0%, #b8b2a6 45%, #a39d92 100%);
+    border: 3px solid #8a847a;
+    border-radius: 0.35rem;
+    padding: 1.25rem 1.1rem 1rem;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.35),
+      0 12px 28px rgb(0 0 0 / 0.45);
+  }
+
+  .monitor-1084__brand {
+    font-size: 0.65rem;
+    letter-spacing: 0.12em;
+    color: #5c5850;
+    text-align: center;
+    margin-bottom: 0.65rem;
+    font-weight: 600;
+  }
+
+  .monitor-1084__screen-wrap {
+    background: #1a1a1a;
+    border: 4px solid #2a2a2a;
+    border-radius: 0.15rem;
+    padding: 0.45rem;
+    box-shadow: inset 0 0 18px rgb(0 0 0 / 0.8);
+  }
+
+  .monitor-1084__screen {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    width: 100%;
+    background: #000;
+    overflow: hidden;
+  }
+
+  .monitor-1084__screen :global(#player_container) {
+    width: 100%;
+    height: 100%;
+    background: #000;
+  }
+
+  .monitor-1084__screen :global(#vAmigaWeb) {
+    border: none;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Hide vAmigaWeb player toolbar — only the picture shows in the bezel */
+  .monitor-1084__screen :global(#player_container > div) {
+    display: none !important;
+  }
+
+  .monitor-1084__grille {
+    margin-top: 0.75rem;
+    height: 0.55rem;
+    border-radius: 0.1rem;
+    background: repeating-linear-gradient(
+      90deg,
+      #9a9488 0,
+      #9a9488 2px,
+      #7a746a 2px,
+      #7a746a 4px
+    );
+    opacity: 0.85;
+  }
+
+  .monitor-1084__power {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    margin-top: 0.55rem;
+  }
+
+  .monitor-1084__led {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: #3dd44a;
+    box-shadow: 0 0 6px #3dd44a;
+  }
+
+  .monitor-1084__power-label {
+    font-size: 0.55rem;
+    letter-spacing: 0.08em;
+    color: #5c5850;
+    font-weight: 600;
+  }
+</style>

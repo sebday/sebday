@@ -5,3 +5,6 @@ dist/
 .env
 .env.*
 public/pagefind
+public/amiga/roms/
+public/amiga/disk/
+public/vamigaweb/

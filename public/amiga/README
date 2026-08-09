@@ -1,0 +1,23 @@
+# Amiga emulator assets
+
+Licensed ROM and disk images are **not** committed to git. Run `npm run amiga:prepare` to copy files from your local downloads and build the boot zip.
+
+## Source paths (defaults in `scripts/prepare-amiga-assets.mjs`)
+
+| Asset | Default source |
+|-------|----------------|
+| Kickstart 3.1 | `~/downloads/ksroms/kick31.rom` |
+| Workbench 3.1 | `~/downloads/Amiga/WB31/wbench31.adf` |
+| Degalaga | `~/downloads/Amiga/Games/degalaga/Degalaga.adf` |
+
+## ClassicWB HDF (optional, preferred)
+
+After you install ClassicWB, see [`scripts/CLASSICWB.md`](../../scripts/CLASSICWB.md) in the repo.
+
+Until `classicwb.hdf` exists, the page boots Workbench from `wbench31.adf` with Degalaga on DF1.
+
+## Deploy
+
+Ensure `public/amiga/roms/kick31.rom` and `public/amiga/disk/amiga.zip` exist on the host before deploy (Cloudflare Pages build runs `amiga:prepare` if source files are present on the build machine).
+
+Only host software you legally own.
