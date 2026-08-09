@@ -4,8 +4,4 @@ dist/
 .astro/
 .env
 .env.*
-!.env.production
 public/pagefind
-public/amiga/roms/
-public/amiga/disk/
-public/vamigaweb/

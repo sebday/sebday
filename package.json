@@ -11,13 +11,7 @@
     "astro": "astro",
     "format:check": "prettier --check .",
     "format": "prettier --write .",
-    "lint": "eslint .",
-    "postinstall": "node scripts/sync-vamigaweb.mjs",
-    "amiga:prepare": "node scripts/prepare-amiga-assets.mjs",
-    "amiga:install": "node scripts/install-classicwb.mjs",
-    "amiga:games": "node scripts/install-amiga-games.mjs",
-    "amiga:upload-r2": "node scripts/upload-amiga-r2.mjs",
-    "amiga:setup-r2": "node scripts/setup-amiga-r2.mjs"
+    "lint": "eslint ."
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.6.0",
@@ -26,10 +20,10 @@
     "astro": "^5.16.6",
     "dayjs": "^1.11.19",
     "lodash.kebabcase": "^4.1.1",
+    "rehype-callouts": "^2.1.2",
     "remark-collapse": "^0.1.2",
     "remark-toc": "^9.0.0",
     "remark-wiki-link": "^2.0.1",
-    "rehype-callouts": "^2.1.2",
     "satori": "^0.18.3",
     "sharp": "^0.34.5",
     "slugify": "^1.6.6",
