@@ -19,11 +19,26 @@ export const AMIGA = {
     wasm_configure('CHIP_RAM','2048');
     wasm_configure('FAST_RAM','8192');
     hd_mount_list=['classicwb.hdf'];
-    df_mount_list=['Degalaga.adf'];
+    wasm_configure('WARP_MODE','WARP_ALWAYS');
+    on_hdr_step=(drive_number,cylinder)=>{
+      on_power_led_dim=()=>{
+        wasm_configure('WARP_MODE','WARP_NEVER');
+        on_power_led_dim=()=>{};
+      };
+      on_hdr_step=()=>{};
+    };
   `,
   startupScriptZip: `
     wasm_configure('CHIP_RAM','2048');
     wasm_configure('FAST_RAM','8192');
-    df_mount_list=['wbench31.adf','Degalaga.adf'];
+    df_mount_list=['wbench31.adf'];
+    wasm_configure('WARP_MODE','WARP_ALWAYS');
+    on_hdr_step=(drive_number,cylinder)=>{
+      on_power_led_dim=()=>{
+        wasm_configure('WARP_MODE','WARP_NEVER');
+        on_power_led_dim=()=>{};
+      };
+      on_hdr_step=()=>{};
+    };
   `,
 } as const;
