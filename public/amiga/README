@@ -18,6 +18,6 @@ Until `classicwb.hdf` exists, the page boots Workbench from `wbench31.adf` with 
 
 ## Deploy
 
-Ensure `public/amiga/roms/kick31.rom` and `public/amiga/disk/amiga.zip` exist on the host before deploy (Cloudflare Pages build runs `amiga:prepare` if source files are present on the build machine).
+Ensure `public/amiga/roms/kick31.rom` and `public/amiga/disk/classicwb.hdf` exist before deploy. Production serves them from R2 at `amiga-assets.sebday.dev`.
 
 Only host software you legally own.

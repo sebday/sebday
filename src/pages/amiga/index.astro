@@ -24,14 +24,14 @@ const pageTitle = `Amiga | ${SITE.title}`;
   is:inline
   define:vars={{
     kickstartUrl: AMIGA.kickstartUrl,
-    zipUrl: AMIGA.zipUrl,
-    zipName: AMIGA.zipName,
+    hdfUrl: AMIGA.hdfUrl,
+    hdfName: AMIGA.hdfName,
     bootJsonUrl: AMIGA.bootJsonUrl,
     startupScriptHdf: AMIGA.startupScriptHdf,
     startupScriptZip: AMIGA.startupScriptZip,
   }}
 >
-  const LOAD_WEIGHTS = { script: 0.03, rom: 0.02, zip: 0.9, boot: 0.05 };
+  const LOAD_WEIGHTS = { script: 0.03, rom: 0.02, hdf: 0.9, boot: 0.05 };
 
   function setLoading(active) {
     const monitor = document.getElementById('monitor-1084');
@@ -156,20 +156,51 @@ const pageTitle = `Amiga | ${SITE.title}`;
     });
     bump(LOAD_WEIGHTS.rom);
 
-    const zipBin = await fetchBytes(zipUrl, (part) => {
+    const hdfBin = await fetchBytes(hdfUrl, (part) => {
       setLoadProgress(
         LOAD_WEIGHTS.script +
           LOAD_WEIGHTS.rom +
-          LOAD_WEIGHTS.zip * part,
+          LOAD_WEIGHTS.hdf * part,
       );
     });
-    bump(LOAD_WEIGHTS.zip);
+    bump(LOAD_WEIGHTS.hdf);
 
     setLoadProgress(
-      LOAD_WEIGHTS.script + LOAD_WEIGHTS.rom + LOAD_WEIGHTS.zip,
+      LOAD_WEIGHTS.script + LOAD_WEIGHTS.rom + LOAD_WEIGHTS.hdf,
     );
 
-    return { kickstartRom, zipBin };
+    return { kickstartRom, hdfBin };
+  }
+
+  function scheduleHdBootReset() {
+    const iframe = document.getElementById('vAmigaWeb');
+    if (!iframe?.contentWindow) return;
+
+    const rebootScript = `
+      (function waitForHd() {
+        if (typeof wasm_has_disk !== 'function') {
+          setTimeout(waitForHd, 200);
+          return;
+        }
+        if (!wasm_has_disk('dh0')) {
+          setTimeout(waitForHd, 200);
+          return;
+        }
+        try {
+          wasm_reset();
+          setTimeout(function () {
+            try { wasm_run(); running = true; } catch (e) {}
+          }, 150);
+        } catch (e) { console.error(e); }
+      })();
+    `;
+
+    setTimeout(() => {
+      iframe.contentWindow?.postMessage(
+        { cmd: 'script', script: rebootScript },
+        '*',
+      );
+    }, 400);
   }
 
   async function initAmiga() {
@@ -182,7 +213,7 @@ const pageTitle = `Amiga | ${SITE.title}`;
 
     amigaInitPromise = (async () => {
       try {
-        const { kickstartRom, zipBin } = await preloadAssets();
+        const { kickstartRom, hdfBin } = await preloadAssets();
 
         if (window.location.pathname.replace(/\/$/, '') !== '/amiga') return;
         const screenNow = document.getElementById('amiga-screen');
@@ -195,8 +226,8 @@ const pageTitle = `Amiga | ${SITE.title}`;
         window.vAmigaWeb_player.vAmigaWeb_url = '/vamigaweb/';
         window.vAmigaWeb_player.samesite_file = {
           kickstart_rom: kickstartRom,
-          bin: zipBin,
-          name: zipName,
+          bin: hdfBin,
+          name: hdfName,
         };
 
         const config = {
@@ -207,6 +238,7 @@ const pageTitle = `Amiga | ${SITE.title}`;
           border: false,
           port2: true,
           touch: true,
+          dialog_on_disk: false,
           startup_script: startupScript,
         };
 
@@ -214,6 +246,10 @@ const pageTitle = `Amiga | ${SITE.title}`;
           screenNow,
           encodeURIComponent(JSON.stringify(config)),
         );
+
+        if (mode === 'hdf') {
+          scheduleHdBootReset();
+        }
 
         bumpBootProgress();
       } catch {
@@ -234,7 +270,7 @@ const pageTitle = `Amiga | ${SITE.title}`;
     setLoadProgress(
       LOAD_WEIGHTS.script +
         LOAD_WEIGHTS.rom +
-        LOAD_WEIGHTS.zip +
+        LOAD_WEIGHTS.hdf +
         LOAD_WEIGHTS.boot,
     );
 

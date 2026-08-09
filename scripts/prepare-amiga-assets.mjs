@@ -124,18 +124,7 @@ if (hasHdf) {
     data: await readFileBytes(HDF_DEST),
   });
 }
-if (hasWbench) {
-  zipEntries.push({
-    name: "wbench31.adf",
-    data: await readFileBytes(SOURCES.wbench),
-  });
-}
-if (hasDegalaga) {
-  zipEntries.push({
-    name: "Degalaga.adf",
-    data: await readFileBytes(SOURCES.degalaga),
-  });
-}
+// Games and Workbench live on classicwb.hdf — do not bundle loose ADFs in the zip.
 
 if (zipEntries.length === 0) {
   console.error("prepare-amiga-assets: no disk images found — cannot build amiga.zip");

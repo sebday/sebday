@@ -12,12 +12,16 @@ function asset(path: string): string {
 
 export const AMIGA = {
   kickstartUrl: asset("roms/kick31.rom"),
-  zipUrl: asset("disk/amiga.zip"),
-  zipName: "amiga.zip",
+  hdfUrl: asset("disk/classicwb.hdf"),
+  hdfName: "classicwb.hdf",
   bootJsonUrl: asset("disk/boot.json"),
   startupScriptHdf: `
     wasm_configure('CHIP_RAM','2048');
     wasm_configure('FAST_RAM','8192');
+    wasm_configure('AGNUS_REVISION','AGA');
+    wasm_configure('DENISE_REVISION','AGA');
+    wasm_configure('CPU_REVISION','2');
+    wasm_configure('floppy_drive_count','0');
     hd_mount_list=['classicwb.hdf'];
     wasm_configure('WARP_MODE','WARP_ALWAYS');
     on_hdr_step=(drive_number,cylinder)=>{
@@ -31,6 +35,9 @@ export const AMIGA = {
   startupScriptZip: `
     wasm_configure('CHIP_RAM','2048');
     wasm_configure('FAST_RAM','8192');
+    wasm_configure('AGNUS_REVISION','ECS_2MB');
+    wasm_configure('DENISE_REVISION','ECS');
+    wasm_configure('CPU_REVISION','0');
     df_mount_list=['wbench31.adf'];
     wasm_configure('WARP_MODE','WARP_ALWAYS');
     on_hdr_step=(drive_number,cylinder)=>{

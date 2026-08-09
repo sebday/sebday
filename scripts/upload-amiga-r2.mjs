@@ -29,9 +29,9 @@ const UPLOADS = [
     contentType: "application/octet-stream",
   },
   {
-    key: "disk/amiga.zip",
-    file: join(ROOT, "public/amiga/disk/amiga.zip"),
-    contentType: "application/zip",
+    key: "disk/classicwb.hdf",
+    file: join(ROOT, "public/amiga/disk/classicwb.hdf"),
+    contentType: "application/octet-stream",
   },
 ];
 
