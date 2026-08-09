@@ -26,6 +26,7 @@ const pageTitle = `Amiga | ${SITE.title}`;
     kickstartUrl: AMIGA.kickstartUrl,
     zipUrl: AMIGA.zipUrl,
     zipName: AMIGA.zipName,
+    bootJsonUrl: AMIGA.bootJsonUrl,
     startupScriptHdf: AMIGA.startupScriptHdf,
     startupScriptZip: AMIGA.startupScriptZip,
   }}
@@ -53,7 +54,7 @@ const pageTitle = `Amiga | ${SITE.title}`;
 
   async function getBootMode() {
     try {
-      const res = await fetch('/amiga/disk/boot.json', { cache: 'no-store' });
+      const res = await fetch(bootJsonUrl, { cache: 'no-store' });
       if (!res.ok) return 'zip';
       const data = await res.json();
       return data.mode === 'hdf' ? 'hdf' : 'zip';

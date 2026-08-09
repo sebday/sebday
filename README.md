@@ -40,3 +40,16 @@ rsync -a ~/onedrive/notes/images/blog/ ./public/images/blog/
 | **Root** | repository root (empty in the dashboard) |
 
 Use **npm** (or default install) after removing any stray **`pnpm-lock.yaml`**.
+
+### Amiga assets (R2)
+
+Large emulator files (~200 MB) live in R2 bucket `sebday-amiga`, served at `https://amiga-assets.sebday.dev`. Production builds read `PUBLIC_AMIGA_ASSETS_URL` from [.env.production](.env.production).
+
+After updating games or the HDF locally:
+
+```bash
+npm run amiga:games      # refresh classicwb.hdf
+npm run amiga:setup-r2   # upload to R2 + CORS + custom domain
+```
+
+First-time bucket setup is included in `amiga:setup-r2` (bucket must exist: `wrangler r2 bucket create sebday-amiga`).

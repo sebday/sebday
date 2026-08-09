@@ -119,6 +119,11 @@ export default defineConfig({
         context: "client",
         optional: true,
       }),
+      PUBLIC_AMIGA_ASSETS_URL: envField.string({
+        access: "public",
+        context: "client",
+        optional: true,
+      }),
     },
   },
   experimental: {

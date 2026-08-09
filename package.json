@@ -15,7 +15,9 @@
     "postinstall": "node scripts/sync-vamigaweb.mjs",
     "amiga:prepare": "node scripts/prepare-amiga-assets.mjs",
     "amiga:install": "node scripts/install-classicwb.mjs",
-    "amiga:games": "node scripts/install-amiga-games.mjs"
+    "amiga:games": "node scripts/install-amiga-games.mjs",
+    "amiga:upload-r2": "node scripts/upload-amiga-r2.mjs",
+    "amiga:setup-r2": "node scripts/setup-amiga-r2.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.6.0",
@@ -48,6 +50,7 @@
     "prettier-plugin-astro": "^0.14.1",
     "prettier-plugin-tailwindcss": "^0.7.2",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.51.0"
+    "typescript-eslint": "^8.51.0",
+    "wrangler": "^4.120.0"
   }
 }

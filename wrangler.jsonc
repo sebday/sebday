@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "sebday-blog",
+  "compatibility_date": "2026-08-09",
+  "r2_buckets": [
+    {
+      "binding": "AMIGA_ASSETS",
+      "bucket_name": "sebday-amiga"
+    }
+  ]
+}
