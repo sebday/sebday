@@ -74,7 +74,13 @@ I stay in the agent. The files appear in Neovim. No focus stealing, no new windo
 
 ---
 
-the demo data in the shopify evo panel is not showing data for all the fields - create a demo.json with everything in it for a full demo dash
+add a tag icon for tag mamangement?
 
-next in the evo player should always work - 
+temp view for clicking artist name, genre tag or year tag on now playing to show all under that tag
 
+scrobber integration https://www.last.fm/user/distortedmind
+
+in the filesystem or playlist view the taskbar can have a albumart on the left between the timestamp and buttons and a progress bar on the right between the buttons and timestamp
+
+
+now playing notifications
