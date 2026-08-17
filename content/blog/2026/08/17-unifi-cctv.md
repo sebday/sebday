@@ -10,11 +10,13 @@ status: basket
 
 ## Overview
 
-Replace Google Home / Nest cameras with a local **UniFi Protect** setup.
+I want to replace Google Home / Nest cameras with a local **UniFi Protect** setup. Im bored of paying Google for shit cameras that don't record 24/7.
 
-Four **G5 Turret Ultra** cameras, **USW-16-POE** + **UNVR** in the utility-room rack, and a home-run **Cat6** star topology back to the patch panel and switch.
+Currently I'm using **Brave → home.google.com** for the existing Nest feeds with CSS to strip controls, so I do have a nice tile for each camera in Hyprland.
 
-Keep using **Brave → home.google.com** for the existing Nest feeds until this is installed.
+My solution is Four **G5 Turret Ultra** cameras, **USW-16-POE** + **UNVR** in the utility-room rack, and a home-run **Cat6** star topology back to the patch panel and switch for under £1000 (I have drives knocking about).
+
+I'll probably then stream through MPV.
 
 ## Site layout
 
