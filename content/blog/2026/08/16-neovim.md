@@ -72,30 +72,5 @@ First version used `--remote-tab-silent`. That creates Vim tabpages, one per fil
 I stay in the agent. The files appear in Neovim. No focus stealing, no new window.
 
 
----
-
-- [ ] add a tag icon and for tag manangement?
-- [ ] temp view for clicking artist name, genre tag or year tag on now playing to show all under that tag
-- [ ] scrobber integration https://www.last.fm/user/distortedmind
-- [ ] in the controls bar add a progress bar between the next and shuffle buttons, filling available width
-- [ ] now playing notifications
-- [ ] the playerctl play-pause and next prev key bindings are not working
-- [ ] cache the current playlist for faster track swaps? it is good now tbf apart from the waveform
-- [ ] add a search icon in the menu bar, that replaces the tabs with a search bar
 
 
-on evoshell reload the now playing on the evo player is very slow to load. so are the playlist tabs in the menu bar
-
-are there any design elements in evoshell we can pull into tokens, like the font tokens?
-
-can we pull and live view data into the shopify panel?
-
-in the evo system panel if the load is high force the hover popup open with a warning
-
-the github popup only does 30day history i think so my streak is capped?
-
-evo shell add a pin icon i nthe bottom right of the hoverpopups- a hoverpopup pins it turns it into a normal hypr window in floating mode. or keep maybe as floating quickshell panel?
-
-click a 30 day revenue bar in the shopify evoshell panel creates a note in obsidian in the correct TGS or DIY folder in the correct month folder, 
-
-add a drawer icon to open our evo panel sidebar in the settings mode and evo bar icon for power menu

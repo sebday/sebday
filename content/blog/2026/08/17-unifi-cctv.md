@@ -73,8 +73,6 @@ cameras → patch panel → USW-16-POE → UNVR (+ HDDs)
 
 ### Rack termination (utility room)
 
-<img src="images/2026-08-17-unifi-cctv-rack-wiring.svg" alt="Rack wiring: cameras to patch panel, USW-16-POE, UNVR, and LAN uplink" loading="lazy" />
-
 - Label both ends of every cable: `cam1-front`, `cam2-rear`, etc.
 - Leave **0.5–1 m service loop** in rack and **drip loop** on outdoor entries.
 - Terminate camera end with **weatherproof gland box** or UniFi mounting base; rack end on patch panel.
