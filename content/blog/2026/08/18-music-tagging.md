@@ -1,8 +1,9 @@
 ---
 title: Music tagging in 2026
 date: 2026-08-18
-tags: []
-draft: true
+tags:
+  - linux
+draft: false
 featured: false
 ---
 I gave up with my personal music library about 10 years ago and mainly stream from Soundcloud. I've even themed the web client numerous times over the years so it looks decent and fits my system theme. So I've not really ripped any music or listened to my offline collection in a decade or more.
