@@ -3,7 +3,7 @@ import { z } from "astro/zod";
 import { glob } from "astro/loaders";
 import { SITE } from "@/config";
 
-/** Synced from canonical vault (e.g. publish copies ~/OneDrive/Notes/blog → content/blog) */
+/** Synced from canonical vault (e.g. publish copies ~/onedrive/notes/blog → content/blog) */
 export const BLOG_PATH = "content/blog";
 
 const blog = defineCollection({

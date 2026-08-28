@@ -2,7 +2,7 @@
 import type { CollectionEntry } from "astro:content";
 import { slugifyStr } from "@/utils/slugify";
 import { getPath } from "@/utils/getPath";
-import { getFirstImage } from "@/utils/getFirstImage";
+import { getFirstMedia } from "@/utils/getFirstImage";
 import Datetime from "./Datetime.astro";
 
 type Props = {
@@ -14,10 +14,16 @@ const { variant: Heading = "h2", showImage = false, data, body } = Astro.props;
 
 const { title, description, ...props } = data;
 
-const firstImage = showImage && body ? getFirstImage(body) : undefined;
-const imageUrl = firstImage
-  ? (firstImage.startsWith("http") ? firstImage : firstImage.startsWith("/") ? firstImage : `/${firstImage}`)
+const firstMedia = showImage && body ? getFirstMedia(body) : undefined;
+const mediaUrl = firstMedia
+  ? (firstMedia.src.startsWith("http")
+      ? firstMedia.src
+      : firstMedia.src.startsWith("/")
+        ? firstMedia.src
+        : `/${firstMedia.src}`)
   : undefined;
+const mediaClass =
+  "mb-3 w-full rounded-lg border border-border object-cover aspect-video";
 ---
 
 <li class="my-6">
@@ -29,13 +35,19 @@ const imageUrl = firstImage
       "focus-visible:no-underline focus-visible:underline-offset-0",
     ]}
   >
-    {imageUrl && (
-      <img
-        src={imageUrl}
-        alt=""
-        class="mb-3 w-full rounded-lg border border-border object-cover aspect-video"
-        loading="lazy"
+    {mediaUrl && firstMedia?.kind === "video" && (
+      <video
+        src={mediaUrl}
+        class={mediaClass}
+        muted
+        autoplay
+        loop
+        playsinline
+        preload="metadata"
       />
+    )}
+    {mediaUrl && firstMedia?.kind === "image" && (
+      <img src={mediaUrl} alt="" class={mediaClass} loading="lazy" />
     )}
     <span class="inline-block text-lg font-medium text-accent">
       <Heading

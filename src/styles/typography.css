@@ -43,8 +43,13 @@
       @apply border-border;
     }
 
-    img {
+    img,
+    video {
       @apply mx-auto border border-border;
+    }
+
+    video {
+      @apply h-auto w-full;
     }
 
     figcaption {

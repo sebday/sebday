@@ -6,7 +6,7 @@ tags:
 draft: false
 featured: true
 ---
-<img src="/images/blog/2026/08/25-omarchy-1.mp4" alt="" loading="lazy" />
+82452<video src="/images/blog/2026/08/25-omarchy-1.mp4" controls playsinline preload="metadata"></video>
 
 If not the year of the Linux Desktop, then maybe it's the year of the Desktop Ricers. This screenshot was from 22 years ago, when transparent terminals were the new hotness (and I was very proud of my dual processor Athlon MP).
 
