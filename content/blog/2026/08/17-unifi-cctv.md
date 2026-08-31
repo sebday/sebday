@@ -2,9 +2,7 @@
 title: UniFi CCTV — potential wiring and system
 date: 2026-08-17
 tags:
-  - diy
-  - cctv
-  - networking
+  - fun
 status: basket
 ---
 
