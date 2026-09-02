@@ -18,3 +18,14 @@ I've been so impressed with DHH pushing Linux through Omarchy. When he raised $1
 
 <img src="/images/blog/2026/08/25-omarchy-1.png" alt="" loading="lazy" />
 
+## 1 week on Omarchy
+
+The community is fun
+
+Plugins are awesome. Once you start you cant stop
+
+"its just a set of dot files" Yes. 
+ - Did you build a full notification system with history?
+ - Can you easily add web app to tile without browser bars
+ - Ignore all the hardware stuff because it doesnt apply to you. But us fanboys report that laptop battery life is exceptional, and many Macs are covered now.
+	
