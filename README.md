@@ -22,7 +22,7 @@ npm ci   # or npm install
 
 ## Sync from the vault
 
-**Option A — via client-docs publish** (same machine): in the **client-docs** repo, `npm run publish` runs image cleanup + changelog index on `~/onedrive/notes`, syncs DIY/TGS into that repo, then — if **`BLOG_REPO`** points at this directory (default `~/projects/sebday`, see `client-docs/scripts/publish.sh`) — rsyncs **`blog/`** and **`images/blog/`** from the vault into **`content/blog/`** and **`public/images/blog/`** here and commits/pushes.
+**Option A — via ecommerce-docs publish** (same machine): in the **ecommerce-docs** repo, `npm run publish` runs image cleanup + changelog index on `~/onedrive/notes`, syncs DIY/TGS into that repo, then — if **`BLOG_REPO`** points at this directory (default `~/projects/sebday`, see `ecommerce-docs/scripts/publish.sh`) — rsyncs **`blog/`** and **`images/blog/`** from the vault into **`content/blog/`** and **`public/images/blog/`** here and commits/pushes.
 
 **Option B — manual:**
 
