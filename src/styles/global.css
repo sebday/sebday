@@ -2,9 +2,6 @@
 @import "./typography.css";
 @import "rehype-callouts/theme/obsidian";
 
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
-
-/* Callouts: use Shoelace vars (--sl-color-*), fix dark mode (obsidian theme uses .dark, we use [data-theme]) */
 [data-callout] {
   --rc-color-light: var(--sl-color-accent);
   --rc-color-dark: var(--sl-color-accent);
@@ -12,7 +9,7 @@
 
 .callout {
   mix-blend-mode: unset;
-  background-color: rgb(from var(--sl-color-accent) r g b / 0.1);
+  background-color: rgb(from var(--sl-color-accent) r g b / 0.15);
   border-inline-start: 4px solid var(--sl-color-accent);
 }
 
@@ -20,42 +17,11 @@
   color: var(--sl-color-accent);
 }
 
-[data-theme="dark"] .callout {
-  mix-blend-mode: unset;
-  background-color: rgb(from var(--sl-color-accent) r g b / 0.15);
-  border-inline-start-color: var(--sl-color-accent);
-}
-
-[data-theme="dark"] .callout-title {
-  color: var(--sl-color-accent);
-}
-
 .callout-content {
   color: var(--sl-color-gray-1);
 }
 
-/* Shoelace vars – defaults when no override; use @/shoelace.css to theme */
-:root,
-html[data-theme="light"] {
-  --sl-color-gray-1: #282728;
-  --sl-color-gray-2: color-mix(in srgb, #282728 85%, #e6e6e6);
-  --sl-color-gray-3: color-mix(in srgb, #282728 70%, #e6e6e6);
-  --sl-color-gray-4: #e6e6e6;
-  --sl-color-gray-5: #ece9e9;
-  --sl-color-gray-6: #fdfdfd;
-  --sl-color-gray-7: color-mix(in srgb, #fdfdfd 90%, black);
-  --sl-color-accent: #006cac;
-  --sl-color-accent-low: color-mix(in srgb, #006cac 25%, #fdfdfd);
-  --sl-color-accent-high: color-mix(in srgb, #006cac 75%, #282728);
-  --sl-color-black: #282728;
-  --sl-color-white: #fdfdfd;
-  --hypr-border-active: #006cac;
-  --hypr-border-inactive: rgb(40 39 40 / 0.4);
-  color-scheme: light;
-}
-
-html[data-theme="dark"] {
-  /* Tokyo Night, from the live Omarchy theme */
+:root {
   --sl-color-gray-1: #c0caf5;
   --sl-color-gray-2: #a9b1d6;
   --sl-color-gray-3: #565f89;
@@ -149,15 +115,6 @@ html.has-wallpaper body {
 
 html.has-wallpaper #top-nav-wrap {
   background-color: rgb(from var(--color-background) r g b / 0.88);
-}
-
-html[data-theme="light"].has-wallpaper body {
-  background-image:
-    linear-gradient(
-      rgb(from var(--color-background) r g b / 0.9),
-      rgb(from var(--color-background) r g b / 0.9)
-    ),
-    var(--wallpaper);
 }
 
 html.has-wallpaper body::after {

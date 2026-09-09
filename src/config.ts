@@ -5,7 +5,6 @@ export const SITE = {
   desc: "A blog about techie stuff",
   title: "Sebastien Day",
   ogImage: "astropaper-og.jpg",
-  lightAndDarkMode: true,
   postPerIndex: 4,
   postPerPage: 8,
   scheduledPostMargin: 15 * 60 * 1000, // 15 minutes

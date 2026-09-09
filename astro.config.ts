@@ -87,8 +87,7 @@ export default defineConfig({
     rehypePlugins: [rehypeCallouts],
     shikiConfig: {
       // For more themes, visit https://shiki.style/themes
-      themes: { light: "min-light", dark: "night-owl" },
-      defaultColor: false,
+      theme: "night-owl",
       wrap: false,
       transformers: [
         transformerFileName({ style: "v2", hideDot: false }),
