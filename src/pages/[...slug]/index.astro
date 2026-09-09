@@ -11,10 +11,12 @@ type Props = {
 
 export async function getStaticPaths() {
   const posts = await getCollection("blog", ({ data }) => !data.draft);
-  const postResult = posts.map(post => ({
-    params: { slug: toShortSlug(post.id) },
-    props: { post },
-  }));
+  const postResult = posts
+    .filter(post => post.id !== "about")
+    .map(post => ({
+      params: { slug: toShortSlug(post.id) },
+      props: { post },
+    }));
 
   return postResult;
 }

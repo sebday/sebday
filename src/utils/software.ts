@@ -51,10 +51,14 @@ export function isSoftwareHubPost(post: { id: string }): boolean {
   return post.id === SOFTWARE_HUB_ID;
 }
 
-/** Blog posts only — excludes package posts under `software/…`, and the hub note `software`. */
+export function isAboutPost(post: { id: string }): boolean {
+  return post.id === "about";
+}
+
+/** Blog posts only — excludes package posts under `software/…`, the hub note `software`, and /about. */
 export function blogPostsOnly<T extends { id: string }>(posts: T[]): T[] {
   return posts.filter(
-    p => !isSoftwareId(p.id) && !isSoftwareHubPost(p)
+    p => !isSoftwareId(p.id) && !isSoftwareHubPost(p) && !isAboutPost(p)
   );
 }
 

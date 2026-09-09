@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { getCollection, type CollectionEntry } from "astro:content";
 import { generateOgImageForPost } from "@/utils/generateOgImages";
 import { SITE } from "@/config";
-import { isSoftwareId } from "@/utils/software";
+import { isAboutPost, isSoftwareId } from "@/utils/software";
 
 export async function getStaticPaths() {
   if (!SITE.dynamicOgImage) {
@@ -12,7 +12,7 @@ export async function getStaticPaths() {
   const posts = await getCollection("blog").then(p =>
     p.filter(
       ({ data, id }) =>
-        !data.draft && !data.ogImage && !isSoftwareId(id)
+        !data.draft && !data.ogImage && !isSoftwareId(id) && !isAboutPost({ id })
     )
   );
 
