@@ -1,5 +1,5 @@
 ---
-import { HISTORY, historySpan } from "@/data/about";
+import { HISTORY, historyHref, historySpan } from "@/data/about";
 
 const span = historySpan(HISTORY);
 
@@ -20,6 +20,7 @@ function ageLabel(age: number): string {
     {
       HISTORY.map(entry => {
         const age = ageLabel(entry.age);
+        const href = historyHref(entry);
         return (
           <li
             class:list={[
@@ -33,9 +34,9 @@ function ageLabel(age: number): string {
               <span class="about-log-tick"></span>
             </span>
             {
-              entry.href ? (
+              href ? (
                 <a
-                  href={entry.href}
+                  href={href}
                   class="about-log-text underline decoration-dashed underline-offset-4 hover:text-accent"
                   rel="noreferrer"
                   target="_blank"

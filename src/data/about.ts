@@ -88,6 +88,12 @@ export const HISTORY = [
   },
 ] as const satisfies readonly HistoryEntry[];
 
+export function historyHref(
+  entry: (typeof HISTORY)[number],
+): string | undefined {
+  return "href" in entry ? entry.href : undefined;
+}
+
 export const HEROES = [
   "Casey Muratori",
   "DHH",
