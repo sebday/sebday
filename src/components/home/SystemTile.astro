@@ -7,7 +7,7 @@ const snapshot = parseFastfetchSnapshot(snapshotJson);
 const rows = snapshot ? fastfetchRows(snapshot) : [];
 ---
 
-<Tile kicker="Machine" class="sm:col-span-2">
+<Tile kicker="Machine" class="sm:col-span-2 lg:row-span-2">
   {
     rows.length > 0 ? (
       <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">

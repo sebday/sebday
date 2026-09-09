@@ -1,0 +1,99 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import Header from "@/components/Header.astro";
+import Footer from "@/components/Footer.astro";
+import Tile from "@/components/home/Tile.astro";
+import { HOME, SITE } from "@/config";
+---
+
+<Layout
+  title={`Weather | ${SITE.title}`}
+  description="Pixel rain radar over Derby."
+>
+  <Header />
+  <main
+    id="main-content"
+    data-layout="weather"
+    class="app-layout-wide pt-6 pb-10"
+    data-weather-page
+    data-lat={String(HOME.latitude)}
+    data-lon={String(HOME.longitude)}
+  >
+    <section
+      class="grid grid-cols-1 gap-[5px] sm:grid-cols-2 lg:grid-cols-4"
+      aria-label="Derby weather"
+    >
+      <Tile kicker="radar" class="min-h-[28rem] overflow-hidden sm:col-span-2 lg:col-span-3 lg:row-span-3">
+        <div
+          class="-m-4 flex min-h-0 h-full flex-1 flex-col"
+          data-weather-radar
+          data-lat={String(HOME.latitude)}
+          data-lon={String(HOME.longitude)}
+        >
+          <canvas
+            data-radar-canvas
+            class="min-h-0 w-full flex-1 object-contain"
+            tabindex="0"
+            aria-label="Pixel rain radar centred on Derby"
+          ></canvas>
+          <div
+            class="flex items-center justify-between gap-3 border-t-2 border-[var(--hypr-border-inactive)] px-3 py-2 font-pixel text-xs"
+          >
+            <p data-radar-status class="text-foreground/80">LOADING</p>
+            <div class="flex gap-2">
+              <button
+                type="button"
+                data-radar-play
+                class="hover:text-accent"
+              >
+                play
+              </button>
+              <span class="text-foreground/60">space [ ]</span>
+            </div>
+          </div>
+        </div>
+      </Tile>
+
+      <Tile kicker="now" class="min-h-40">
+        <p class="text-3xl font-semibold" data-wx-temp>…</p>
+        <p class="mt-1 text-sm text-foreground/60" data-wx-desc></p>
+        <p class="mt-auto pt-3 text-xs text-foreground/60" data-wx-feels>
+          {HOME.label}
+        </p>
+      </Tile>
+
+      <Tile kicker="wind" class="min-h-40">
+        <p class="text-3xl font-semibold" data-wx-wind>…</p>
+        <p class="mt-auto pt-3 text-xs text-foreground/60">10m wind</p>
+      </Tile>
+
+      <Tile kicker="rain" class="min-h-40">
+        <p class="text-3xl font-semibold" data-wx-precip>…</p>
+        <p class="mt-1 text-sm text-foreground/60" data-wx-humidity></p>
+        <p class="mt-auto pt-3 text-xs text-foreground/60">last hour / humidity</p>
+      </Tile>
+
+      <Tile kicker="hours" class="sm:col-span-2 lg:col-span-4">
+        <ul
+          data-wx-hours
+          class="flex gap-3 overflow-x-auto"
+        >
+          <li class="text-sm text-foreground/60">Loading</li>
+        </ul>
+      </Tile>
+    </section>
+    <p class="mt-4 font-pixel text-xs text-foreground/60">
+      RainViewer composite, Open-Meteo. Pixel treatment after
+      <a
+        href="https://github.com/wesleygrimes/omastorm"
+        class="underline decoration-dashed underline-offset-4 hover:text-accent"
+        >omastorm</a
+      >.
+    </p>
+  </main>
+  <Footer />
+</Layout>
+
+<script>
+  import "@/scripts/weatherRadar";
+</script>

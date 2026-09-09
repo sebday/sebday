@@ -9,12 +9,13 @@ type Props = {
 } & HTMLAttributes<"footer">;
 
 const { noMarginTop = false, class: className, ...attrs } = Astro.props;
-const isHome = Astro.url.pathname === "/";
+const path = Astro.url.pathname.replace(/\/$/, "") || "/";
+const wide = path === "/" || path === "/weather";
 ---
 
 <footer
   class:list={[
-    isHome ? "app-layout-wide" : "app-layout",
+    wide ? "app-layout-wide" : "app-layout",
     { "mt-auto": !noMarginTop },
     className,
   ]}

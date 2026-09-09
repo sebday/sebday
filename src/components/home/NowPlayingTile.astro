@@ -8,7 +8,7 @@ const endpoint = (PUBLIC_NOW_URL ?? NOW_PLAYING_URL).replace(/\/+$/, "");
 
 <Tile kicker="now" class="sm:col-span-2">
   <div
-    class="flex min-h-0 flex-1 items-start gap-3"
+    class="-m-4 flex min-h-0 flex-1 items-stretch"
     data-home-now
     data-now-url={endpoint}
     aria-live="polite"
@@ -16,9 +16,9 @@ const endpoint = (PUBLIC_NOW_URL ?? NOW_PLAYING_URL).replace(/\/+$/, "");
     <img
       data-now-art
       alt=""
-      class="hidden size-16 shrink-0 border-2 border-[var(--hypr-border-inactive)] object-cover"
+      class="hidden h-full w-auto shrink-0 aspect-square object-cover [contain:size]"
     />
-    <div class="min-w-0">
+    <div class="flex min-w-0 flex-col justify-center p-4">
       <p class="text-sm text-foreground/60" data-now-status>
         {endpoint ? "Loading" : "Now playing isn't hooked up yet"}
       </p>

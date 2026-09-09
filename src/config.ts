@@ -22,11 +22,11 @@ export const SITE = {
   timezone: "Europe/London",
 } as const;
 
-/** Weather tile. Label stays generic until a town is set. */
+/** Weather tile and /weather radar. Derby city centre. */
 export const HOME = {
-  label: "UK",
-  latitude: 54.0037,
-  longitude: -2.5479,
+  label: "Derby",
+  latitude: 52.9225,
+  longitude: -1.4746,
 } as const;
 
 export const GITHUB_USER = "sebday" as const;

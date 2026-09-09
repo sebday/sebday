@@ -32,7 +32,9 @@ const isActive = (path: string) => {
 
 <header
   class:list={[
-    currentPath === "/" ? "app-layout-wide" : "app-layout",
+    currentPath === "/" || currentPath === "/weather"
+      ? "app-layout-wide"
+      : "app-layout",
     "flex flex-col items-center justify-between sm:flex-row",
   ]}
 >
@@ -78,6 +80,11 @@ const isActive = (path: string) => {
         <li class="col-span-2">
           <a href="/posts" class:list={{ "active-nav": isActive("/posts") }}>
             ./posts
+          </a>
+        </li>
+        <li class="col-span-2">
+          <a href="/weather" class:list={{ "active-nav": isActive("/weather") }}>
+            ./weather
           </a>
         </li>
         <li class="col-span-2">

@@ -1,3 +1,17 @@
+import {
+  formatTemp,
+  isRecord,
+  readJson,
+  weatherLabel,
+} from "@/utils/weather";
+import {
+  cellTooltip,
+  contributionLevel,
+  contributionsUrl,
+  last30FromCounts,
+  parseContributions,
+} from "@/utils/githubContrib";
+
 function textTarget(root: Element, selector: string): HTMLElement | undefined {
   const el = root.querySelector(selector);
   if (el instanceof HTMLElement) return el;
@@ -7,39 +21,6 @@ function textTarget(root: Element, selector: string): HTMLElement | undefined {
 function setText(root: Element, selector: string, value: string) {
   const el = textTarget(root, selector);
   if (el) el.textContent = value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-async function readJson(res: Response): Promise<unknown> {
-  try {
-    return await res.json();
-  } catch {
-    return undefined;
-  }
-}
-
-function weatherLabel(code: number): string {
-  if (code === 0) return "Clear";
-  if (code === 1) return "Mainly clear";
-  if (code === 2) return "Partly cloudy";
-  if (code === 3) return "Overcast";
-  if (code === 45 || code === 48) return "Fog";
-  if (code >= 51 && code <= 57) return "Drizzle";
-  if (code >= 61 && code <= 67) return "Rain";
-  if (code >= 71 && code <= 77) return "Snow";
-  if (code >= 80 && code <= 82) return "Showers";
-  if (code === 85 || code === 86) return "Snow showers";
-  if (code >= 95 && code <= 99) return "Thunder";
-  return "Unknown";
-}
-
-function formatTemp(value: number): string {
-  const rounded = Math.round(value * 10) / 10;
-  const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-  return `${text}°C`;
 }
 
 async function loadWeather() {
@@ -178,6 +159,30 @@ function relativeTime(iso: string): string {
   return rtf.format(Math.round(deltaSec / (86400 * 30)), "month");
 }
 
+async function loadGithubDots() {
+  const root = document.querySelector("[data-home-github]");
+  if (!(root instanceof HTMLElement)) return;
+  const user = root.dataset.user;
+  const track = textTarget(root, "[data-github-dots]");
+  if (!user || !track) return;
+
+  try {
+    const res = await fetch(contributionsUrl(user));
+    const data = await readJson(res);
+    if (!res.ok) throw new Error("bad contrib payload");
+    const days = last30FromCounts(parseContributions(data));
+    track.replaceChildren();
+    for (const day of days) {
+      const cell = document.createElement("span");
+      cell.dataset.ghLevel = String(contributionLevel(day.count));
+      cell.title = cellTooltip(day.date, day.count);
+      track.append(cell);
+    }
+  } catch {
+    track.replaceChildren();
+  }
+}
+
 async function loadGithub() {
   const root = document.querySelector("[data-home-github]");
   if (!(root instanceof HTMLElement)) return;
@@ -268,6 +273,7 @@ function bootHomeTiles() {
   void loadWeather();
   void loadNowPlaying();
   void loadGithub();
+  void loadGithubDots();
 }
 
 document.addEventListener("astro:page-load", bootHomeTiles);
