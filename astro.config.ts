@@ -119,6 +119,11 @@ export default defineConfig({
         context: "client",
         optional: true,
       }),
+      PUBLIC_NOW_URL: envField.string({
+        access: "public",
+        context: "client",
+        optional: true,
+      }),
     },
   },
   experimental: {
@@ -131,6 +136,14 @@ export default defineConfig({
         fallbacks: ["monospace"],
         weights: [300, 400, 500, 600, 700],
         styles: ["normal", "italic"],
+      },
+      {
+        name: "Pixelify Sans",
+        cssVariable: "--font-pixelify-sans",
+        provider: fontProviders.google(),
+        fallbacks: ["monospace"],
+        weights: [400, 500, 600, 700],
+        styles: ["normal"],
       },
     ],
   },

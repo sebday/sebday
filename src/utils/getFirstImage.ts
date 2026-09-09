@@ -20,3 +20,8 @@ export function getFirstImage(body: string): string | undefined {
   if (media?.kind === "image") return media.src;
   return undefined;
 }
+
+export function resolveMediaUrl(src: string): string {
+  if (src.startsWith("http") || src.startsWith("/")) return src;
+  return `/${src}`;
+}

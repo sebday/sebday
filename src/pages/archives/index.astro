@@ -61,7 +61,7 @@ const months = [
                     <span class="font-bold">{months[Number(month) - 1]}</span>
                     <sup class="text-xs">{monthGroup.length}</sup>
                   </div>
-                  <ul>
+                  <ul class="grid list-none flex-1 grid-cols-1 gap-[5px] p-0">
                     {monthGroup
                       .sort(
                         (a, b) =>

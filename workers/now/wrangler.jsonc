@@ -1,0 +1,22 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "sebday-now",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-08",
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "head_sampling_rate": 1
+    }
+  },
+  "secrets": {
+    "required": ["PUBLISH_TOKEN"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "NOW",
+      "id": "0c9daad6b1bf44b3bbc98de6bb3872f7",
+      "preview_id": "46817da624454df3947e936679351b74"
+    }
+  ]
+}

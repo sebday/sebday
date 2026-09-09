@@ -49,28 +49,33 @@ html[data-theme="light"] {
   --sl-color-accent-high: color-mix(in srgb, #006cac 75%, #282728);
   --sl-color-black: #282728;
   --sl-color-white: #fdfdfd;
+  --hypr-border-active: #006cac;
+  --hypr-border-inactive: rgb(40 39 40 / 0.4);
   color-scheme: light;
 }
 
 html[data-theme="dark"] {
-  /* dark palette from ~/.themes/current/colors.toml */
-  --sl-color-gray-1: #d6e2ee;
-  --sl-color-gray-2: color-mix(in srgb, #d6e2ee 85%, #1b2d40);
-  --sl-color-gray-3: color-mix(in srgb, #d6e2ee 70%, #1b2d40);
-  --sl-color-gray-4: #5e95bc;
-  --sl-color-gray-5: color-mix(in srgb, #304860 70%, #16242d);
-  --sl-color-gray-6: #16242d;
-  --sl-color-gray-7: color-mix(in srgb, #111c24 90%, black);
-  --sl-color-accent: #6fb8e3;
-  --sl-color-accent-low: color-mix(in srgb, #6fb8e3 25%, #16242d);
-  --sl-color-accent-high: color-mix(in srgb, #6fb8e3 75%, #d6e2ee);
-  --sl-color-black: #111c24;
-  --sl-color-white: #d6e2ee;
+  /* Tokyo Night, from the live Omarchy theme */
+  --sl-color-gray-1: #c0caf5;
+  --sl-color-gray-2: #a9b1d6;
+  --sl-color-gray-3: #565f89;
+  --sl-color-gray-4: #414868;
+  --sl-color-gray-5: #24283b;
+  --sl-color-gray-6: #1a1b26;
+  --sl-color-gray-7: #13141c;
+  --sl-color-accent: #7aa2f7;
+  --sl-color-accent-low: color-mix(in srgb, #7aa2f7 25%, #1a1b26);
+  --sl-color-accent-high: color-mix(in srgb, #7aa2f7 75%, #c0caf5);
+  --sl-color-black: #0e0e14;
+  --sl-color-white: #c0caf5;
+  --hypr-border-active: #7aa2f7;
+  --hypr-border-inactive: #595959aa;
   color-scheme: dark;
 }
 
 @theme inline {
   --font-app: var(--font-google-sans-code);
+  --font-pixel: var(--font-pixelify-sans);
   --color-background: var(--sl-color-gray-6);
   --color-foreground: var(--sl-color-gray-1);
   --color-accent: var(--sl-color-accent);
@@ -100,16 +105,110 @@ html[data-theme="dark"] {
   }
 }
 
+@utility font-pixel {
+  font-family: var(--font-pixel), var(--font-app), monospace;
+}
+
 @utility max-w-app {
   @apply max-w-3xl;
+}
+
+@utility max-w-home {
+  @apply max-w-6xl;
 }
 
 @utility app-layout {
   @apply mx-auto w-full max-w-app px-4;
 }
 
+@utility app-layout-wide {
+  @apply mx-auto w-full max-w-home px-4;
+}
+
 .active-nav {
-  @apply underline decoration-wavy decoration-2 underline-offset-8;
+  @apply bg-accent px-1 text-background no-underline;
+}
+
+html.has-wallpaper body {
+  background-image:
+    linear-gradient(
+      rgb(from var(--color-background) r g b / 0.82),
+      rgb(from var(--color-background) r g b / 0.82)
+    ),
+    var(--wallpaper);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+@media (min-width: 640px) {
+  html.has-wallpaper body {
+    background-attachment: fixed;
+  }
+}
+
+html.has-wallpaper #top-nav-wrap {
+  background-color: rgb(from var(--color-background) r g b / 0.88);
+}
+
+html[data-theme="light"].has-wallpaper body {
+  background-image:
+    linear-gradient(
+      rgb(from var(--color-background) r g b / 0.9),
+      rgb(from var(--color-background) r g b / 0.9)
+    ),
+    var(--wallpaper);
+}
+
+html.has-wallpaper body::after {
+  content: "";
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 0.14) 0,
+    rgb(0 0 0 / 0.14) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+.cursor-blink {
+  display: inline-block;
+  width: 0.55ch;
+  height: 0.9em;
+  margin-inline-start: 0.12em;
+  background: var(--color-accent);
+  vertical-align: -0.05em;
+  animation: cursor-blink 1.1s steps(1, end) infinite;
+}
+
+@keyframes cursor-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.tile {
+  border: 2px solid var(--hypr-border-inactive);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.tile:hover,
+.tile:focus-visible {
+  border-color: var(--hypr-border-active);
+}
+
+.tile-chrome {
+  border-bottom: 2px solid var(--hypr-border-inactive);
+}
+
+.tile:hover .tile-chrome,
+.tile:focus-visible .tile-chrome {
+  border-bottom-color: var(--hypr-border-active);
 }
 
 /* Source: https://piccalil.li/blog/a-more-modern-css-reset/ */

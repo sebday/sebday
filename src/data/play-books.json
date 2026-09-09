@@ -1,0 +1,717 @@
+{
+  "capturedAt": "2026-09-09",
+  "books": [
+    {
+      "id": "eW03qncnuW0C",
+      "title": "Soul Music",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=eW03qncnuW0C",
+      "cover": "https://play.google.com/books/content/images/frontcover/eW03qncnuW0C?w=300&usc=0"
+    },
+    {
+      "id": "h3WhZFz4jY0C",
+      "title": "Men At Arms",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=h3WhZFz4jY0C",
+      "cover": "https://play.google.com/books/content/images/frontcover/h3WhZFz4jY0C?w=300&usc=0"
+    },
+    {
+      "id": "XQ8MctA_1xQC",
+      "title": "Lords And Ladies",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=XQ8MctA_1xQC",
+      "cover": "https://play.google.com/books/content/images/frontcover/XQ8MctA_1xQC?w=300&usc=0"
+    },
+    {
+      "id": "UKpGXd6yfDwC",
+      "title": "Small Gods",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=UKpGXd6yfDwC",
+      "cover": "https://play.google.com/books/content/images/frontcover/UKpGXd6yfDwC?w=300&usc=0"
+    },
+    {
+      "id": "j_zZglvepsEC",
+      "title": "Witches Abroad",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=j_zZglvepsEC",
+      "cover": "https://play.google.com/books/content/images/frontcover/j_zZglvepsEC?w=300&usc=0"
+    },
+    {
+      "id": "QfVWlm_LkLUC",
+      "title": "Reaper Man",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=QfVWlm_LkLUC",
+      "cover": "https://play.google.com/books/content/images/frontcover/QfVWlm_LkLUC?w=300&usc=0"
+    },
+    {
+      "id": "Xp0uGQnOoPEC",
+      "title": "Eric",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=Xp0uGQnOoPEC",
+      "cover": "https://play.google.com/books/content/images/frontcover/Xp0uGQnOoPEC?w=300&usc=0"
+    },
+    {
+      "id": "Bh9VrfptqScC",
+      "title": "Guards! Guards!",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=Bh9VrfptqScC",
+      "cover": "https://play.google.com/books/content/images/frontcover/Bh9VrfptqScC?w=300&usc=0"
+    },
+    {
+      "id": "2tsZcSauKZUC",
+      "title": "Pyramids",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=2tsZcSauKZUC",
+      "cover": "https://play.google.com/books/content/images/frontcover/2tsZcSauKZUC?w=300&usc=0"
+    },
+    {
+      "id": "t4Djt1RPNiYC",
+      "title": "Wyrd Sisters",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=t4Djt1RPNiYC",
+      "cover": "https://play.google.com/books/content/images/frontcover/t4Djt1RPNiYC?w=300&usc=0"
+    },
+    {
+      "id": "GNWnE4Amt8AC",
+      "title": "Sourcery",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=GNWnE4Amt8AC",
+      "cover": "https://play.google.com/books/content/images/frontcover/GNWnE4Amt8AC?w=300&usc=0"
+    },
+    {
+      "id": "cWQMHeN8DGcC",
+      "title": "Aurora Rising",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=cWQMHeN8DGcC",
+      "cover": "https://play.google.com/books/content/images/frontcover/cWQMHeN8DGcC?w=300&usc=0"
+    },
+    {
+      "id": "_-uuunK09EcC",
+      "title": "House of Suns",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=_-uuunK09EcC",
+      "cover": "https://play.google.com/books/content/images/frontcover/_-uuunK09EcC?w=300&usc=0"
+    },
+    {
+      "id": "R0Aw51Xmci4C",
+      "title": "Mort",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=R0Aw51Xmci4C",
+      "cover": "https://play.google.com/books/content/images/frontcover/R0Aw51Xmci4C?w=300&usc=0"
+    },
+    {
+      "id": "R7NQxS2dq2sC",
+      "title": "Equal Rites",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=R7NQxS2dq2sC",
+      "cover": "https://play.google.com/books/content/images/frontcover/R7NQxS2dq2sC?w=300&usc=0"
+    },
+    {
+      "id": "ofUlEQAAQBAJ",
+      "title": "The Revelation Space Collection Volume 2",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=ofUlEQAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/ofUlEQAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "xNAfEQAAQBAJ",
+      "title": "The Revelation Space Collection Volume 1",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=xNAfEQAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/xNAfEQAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "2VX6CBcWn_gC",
+      "title": "The Light Fantastic",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=2VX6CBcWn_gC",
+      "cover": "https://play.google.com/books/content/images/frontcover/2VX6CBcWn_gC?w=300&usc=0"
+    },
+    {
+      "id": "ID07FerN_h0C",
+      "title": "The Colour Of Magic",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=ID07FerN_h0C",
+      "cover": "https://play.google.com/books/content/images/frontcover/ID07FerN_h0C?w=300&usc=0"
+    },
+    {
+      "id": "ti3Qbej5wg4C",
+      "title": "Interesting Times",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=ti3Qbej5wg4C",
+      "cover": "https://play.google.com/books/content/images/frontcover/ti3Qbej5wg4C?w=300&usc=0"
+    },
+    {
+      "id": "8E7XoKuYabQC",
+      "title": "Carpe Jugulum",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=8E7XoKuYabQC",
+      "cover": "https://play.google.com/books/content/images/frontcover/8E7XoKuYabQC?w=300&usc=0"
+    },
+    {
+      "id": "u8GGpHHG_kkC",
+      "title": "Pushing Ice",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=u8GGpHHG_kkC",
+      "cover": "https://play.google.com/books/content/images/frontcover/u8GGpHHG_kkC?w=300&usc=0"
+    },
+    {
+      "id": "8QCRffdz99oC",
+      "title": "Life, the Universe and Everything",
+      "author": "Douglas Adams",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=8QCRffdz99oC",
+      "cover": "https://play.google.com/books/content/images/frontcover/8QCRffdz99oC?w=300&usc=0"
+    },
+    {
+      "id": "zq6R7xXqNt0C",
+      "title": "So Long, and Thanks for All the Fish",
+      "author": "Douglas Adams",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=zq6R7xXqNt0C",
+      "cover": "https://play.google.com/books/content/images/frontcover/zq6R7xXqNt0C?w=300&usc=0"
+    },
+    {
+      "id": "eBd08nr5J8wC",
+      "title": "Mostly Harmless",
+      "author": "Douglas Adams",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=eBd08nr5J8wC",
+      "cover": "https://play.google.com/books/content/images/frontcover/eBd08nr5J8wC?w=300&usc=0"
+    },
+    {
+      "id": "7jeN2dXmoKwC",
+      "title": "Galactic North",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=7jeN2dXmoKwC",
+      "cover": "https://play.google.com/books/content/images/frontcover/7jeN2dXmoKwC?w=300&usc=0"
+    },
+    {
+      "id": "YKHJ6WQKD3YC",
+      "title": "The Restaurant at the End of the Universe",
+      "author": "Douglas Adams",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=YKHJ6WQKD3YC",
+      "cover": "https://play.google.com/books/content/images/frontcover/YKHJ6WQKD3YC?w=300&usc=0"
+    },
+    {
+      "id": "vi2KCwAAQBAJ",
+      "title": "Neuromancer",
+      "author": "William Gibson",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=vi2KCwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/vi2KCwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "DmUr6q1EDYMC",
+      "title": "The Hitchhiker's Guide to the Galaxy",
+      "author": "Douglas Adams",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=DmUr6q1EDYMC",
+      "cover": "https://play.google.com/books/content/images/frontcover/DmUr6q1EDYMC?w=300&usc=0"
+    },
+    {
+      "id": "9ndjSWfED7UC",
+      "title": "The Rise of Endymion",
+      "author": "Dan Simmons",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=9ndjSWfED7UC",
+      "cover": "https://play.google.com/books/content/images/frontcover/9ndjSWfED7UC?w=300&usc=0"
+    },
+    {
+      "id": "zjeciCBlC5wC",
+      "title": "Endymion",
+      "author": "Dan Simmons",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=zjeciCBlC5wC",
+      "cover": "https://play.google.com/books/content/images/frontcover/zjeciCBlC5wC?w=300&usc=0"
+    },
+    {
+      "id": "OwFWHk4qn90C",
+      "title": "Excession",
+      "author": "Iain M. Banks",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=OwFWHk4qn90C",
+      "cover": "https://play.google.com/books/content/images/frontcover/OwFWHk4qn90C?w=300&usc=0"
+    },
+    {
+      "id": "hqhB3tkUSaoC",
+      "title": "The Player Of Games",
+      "author": "Iain M. Banks",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=hqhB3tkUSaoC",
+      "cover": "https://play.google.com/books/content/images/frontcover/hqhB3tkUSaoC?w=300&usc=0"
+    },
+    {
+      "id": "RsypMPS9_AEC",
+      "title": "Ignition of Hydrogen-oxygen Rocket Combustor with Chlorine Trifluoride and Triethylaluminum",
+      "author": "John W. Gregory and David M. Straight",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=RsypMPS9_AEC",
+      "cover": "https://play.google.com/books/content/images/frontcover/RsypMPS9_AEC?w=300&usc=0"
+    },
+    {
+      "id": "oj97XQiEIYMC",
+      "title": "Consider Phlebas",
+      "author": "Iain M. Banks",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=oj97XQiEIYMC",
+      "cover": "https://play.google.com/books/content/images/frontcover/oj97XQiEIYMC?w=300&usc=0"
+    },
+    {
+      "id": "8rYWwklG2NMC",
+      "title": "The Fall of Hyperion",
+      "author": "Dan Simmons",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=8rYWwklG2NMC",
+      "cover": "https://play.google.com/books/content/images/frontcover/8rYWwklG2NMC?w=300&usc=0"
+    },
+    {
+      "id": "TOMDq0vqXIQC",
+      "title": "Hyperion",
+      "author": "Dan Simmons",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=TOMDq0vqXIQC",
+      "cover": "https://play.google.com/books/content/images/frontcover/TOMDq0vqXIQC?w=300&usc=0"
+    },
+    {
+      "id": "7DXx-7zdmFoC",
+      "title": "Night Watch",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=7DXx-7zdmFoC",
+      "cover": "https://play.google.com/books/content/images/frontcover/7DXx-7zdmFoC?w=300&usc=0"
+    },
+    {
+      "id": "7NljCAAAQBAJ",
+      "title": "The Last Hero",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=7NljCAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/7NljCAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "c2jVtMNLEZUC",
+      "title": "Thief Of Time",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=c2jVtMNLEZUC",
+      "cover": "https://play.google.com/books/content/images/frontcover/c2jVtMNLEZUC?w=300&usc=0"
+    },
+    {
+      "id": "56D8mDfygkwC",
+      "title": "The Fifth Elephant",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=56D8mDfygkwC",
+      "cover": "https://play.google.com/books/content/images/frontcover/56D8mDfygkwC?w=300&usc=0"
+    },
+    {
+      "id": "WzUFi46vNHwC",
+      "title": "The Truth",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=WzUFi46vNHwC",
+      "cover": "https://play.google.com/books/content/images/frontcover/WzUFi46vNHwC?w=300&usc=0"
+    },
+    {
+      "id": "bEEav9b0-_cC",
+      "title": "The Last Continent",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=bEEav9b0-_cC",
+      "cover": "https://play.google.com/books/content/images/frontcover/bEEav9b0-_cC?w=300&usc=0"
+    },
+    {
+      "id": "zS8cmTMu2hMC",
+      "title": "Jingo",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=zS8cmTMu2hMC",
+      "cover": "https://play.google.com/books/content/images/frontcover/zS8cmTMu2hMC?w=300&usc=0"
+    },
+    {
+      "id": "KoaYoRNAowwC",
+      "title": "Hogfather",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=KoaYoRNAowwC",
+      "cover": "https://play.google.com/books/content/images/frontcover/KoaYoRNAowwC?w=300&usc=0"
+    },
+    {
+      "id": "9ZBSe9XFqAwC",
+      "title": "Feet Of Clay",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=9ZBSe9XFqAwC",
+      "cover": "https://play.google.com/books/content/images/frontcover/9ZBSe9XFqAwC?w=300&usc=0"
+    },
+    {
+      "id": "wewEIa4Q3rUC",
+      "title": "Maskerade",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=wewEIa4Q3rUC",
+      "cover": "https://play.google.com/books/content/images/frontcover/wewEIa4Q3rUC?w=300&usc=0"
+    },
+    {
+      "id": "gDnb8AlIMAUC",
+      "title": "Moving Pictures",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=gDnb8AlIMAUC",
+      "cover": "https://play.google.com/books/content/images/frontcover/gDnb8AlIMAUC?w=300&usc=0"
+    },
+    {
+      "id": "wwYfCgAAQBAJ",
+      "title": "The Lathe Of Heaven",
+      "author": "Ursula K. Le Guin",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=wwYfCgAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/wwYfCgAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "uQosEAAAQBAJ",
+      "title": "The Chronicles of Amber",
+      "author": "Roger Zelazny",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=uQosEAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/uQosEAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "c2gTJBbHo9sC",
+      "title": "Bravo Two Zero",
+      "author": "Andy McNab",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=c2gTJBbHo9sC",
+      "cover": "https://play.google.com/books/content/images/frontcover/c2gTJBbHo9sC?w=300&usc=0"
+    },
+    {
+      "id": "-iB-1sc02DgC",
+      "title": "Leviathan Wakes",
+      "author": "James S. A. Corey",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=-iB-1sc02DgC",
+      "cover": "https://play.google.com/books/content/images/frontcover/-iB-1sc02DgC?w=300&usc=0"
+    },
+    {
+      "id": "L_2dBAAAQBAJ",
+      "title": "Mammoth Books presents Merlin's Gun",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=L_2dBAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/L_2dBAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "sQFhTYF6pDcC",
+      "title": "Revelation Space",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=sQFhTYF6pDcC",
+      "cover": "https://play.google.com/books/content/images/frontcover/sQFhTYF6pDcC?w=300&usc=0"
+    },
+    {
+      "id": "ZioKDAAAQBAJ",
+      "title": "Revenger",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=ZioKDAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/ZioKDAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "MDveDQAAQBAJ",
+      "title": "The Left Hand of Darkness",
+      "author": "Ursula K. Le Guin",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=MDveDQAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/MDveDQAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "wIWsc8eJh1oC",
+      "title": "Childhood's End",
+      "author": "Arthur C. Clarke",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=wIWsc8eJh1oC",
+      "cover": "https://play.google.com/books/content/images/frontcover/wIWsc8eJh1oC?w=300&usc=0"
+    },
+    {
+      "id": "zGZ-3fHu8N0C",
+      "title": "Rendezvous With Rama",
+      "author": "Arthur C. Clarke",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=zGZ-3fHu8N0C",
+      "cover": "https://play.google.com/books/content/images/frontcover/zGZ-3fHu8N0C?w=300&usc=0"
+    },
+    {
+      "id": "1t895-0kOhkC",
+      "title": "Ubik",
+      "author": "Philip K Dick",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=1t895-0kOhkC",
+      "cover": "https://play.google.com/books/content/images/frontcover/1t895-0kOhkC?w=300&usc=0"
+    },
+    {
+      "id": "EVEyCwAAQBAJ",
+      "title": "Beyond the Aquila Rift",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=EVEyCwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/EVEyCwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "0Np5BkpG0eoC",
+      "title": "I Am Legend",
+      "author": "Richard Matheson",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=0Np5BkpG0eoC",
+      "cover": "https://play.google.com/books/content/images/frontcover/0Np5BkpG0eoC?w=300&usc=0"
+    },
+    {
+      "id": "KHsHltMFsRAC",
+      "title": "The Forever War",
+      "author": "Joe Haldeman",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=KHsHltMFsRAC",
+      "cover": "https://play.google.com/books/content/images/frontcover/KHsHltMFsRAC?w=300&usc=0"
+    },
+    {
+      "id": "hZtODwAAQBAJ",
+      "title": "Foundation (The Foundation Trilogy, Book 1)",
+      "author": "Isaac Asimov",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=hZtODwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/hZtODwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "uRjpxtbshBYC",
+      "title": "A Fire Upon the Deep",
+      "author": "Vernor Vinge",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=uRjpxtbshBYC",
+      "cover": "https://play.google.com/books/content/images/frontcover/uRjpxtbshBYC?w=300&usc=0"
+    },
+    {
+      "id": "AfTLDwAAQBAJ",
+      "title": "Artemis",
+      "author": "Andy Weir",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=AfTLDwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/AfTLDwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "zvKpCwAAQBAJ",
+      "title": "China Mountain Zhang",
+      "author": "Maureen F. McHugh",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=zvKpCwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/zvKpCwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "FZOdS_02yacC",
+      "title": "Dune: The Gateway Collection",
+      "author": "Frank Herbert",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=FZOdS_02yacC",
+      "cover": "https://play.google.com/books/content/images/frontcover/FZOdS_02yacC?w=300&usc=0"
+    },
+    {
+      "id": "S0tUEAAAQBAJ",
+      "title": "Eversion",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=S0tUEAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/S0tUEAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "3odaBAAAQBAJ",
+      "title": "The Variable Man",
+      "author": "Philip K. Dick",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=3odaBAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/3odaBAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "PuzsBAAAQBAJ",
+      "title": "Starship Troopers",
+      "author": "Robert A. Heinlein",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=PuzsBAAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/PuzsBAAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "oGeiDwAAQBAJ",
+      "title": "Leviathan Falls",
+      "author": "James S. A. Corey",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=oGeiDwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/oGeiDwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "YH8IDgAAQBAJ",
+      "title": "Ghost in the Shell Standalone Complex Volume 1",
+      "author": "Yu Kinutani",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=YH8IDgAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/YH8IDgAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "9l_lY5ORNGEC",
+      "title": "Raising Steam",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=9l_lY5ORNGEC",
+      "cover": "https://play.google.com/books/content/images/frontcover/9l_lY5ORNGEC?w=300&usc=0"
+    },
+    {
+      "id": "t221UAD56RIC",
+      "title": "Snuff",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=t221UAD56RIC",
+      "cover": "https://play.google.com/books/content/images/frontcover/t221UAD56RIC?w=300&usc=0"
+    },
+    {
+      "id": "kVq6qQF-k_sC",
+      "title": "Unseen Academicals",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=kVq6qQF-k_sC",
+      "cover": "https://play.google.com/books/content/images/frontcover/kVq6qQF-k_sC?w=300&usc=0"
+    },
+    {
+      "id": "dHYl6B5EbLIC",
+      "title": "Making Money",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=dHYl6B5EbLIC",
+      "cover": "https://play.google.com/books/content/images/frontcover/dHYl6B5EbLIC?w=300&usc=0"
+    },
+    {
+      "id": "F9DoYCGIvzkC",
+      "title": "Thud!",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=F9DoYCGIvzkC",
+      "cover": "https://play.google.com/books/content/images/frontcover/F9DoYCGIvzkC?w=300&usc=0"
+    },
+    {
+      "id": "fEZ0Y-U5jC8C",
+      "title": "Going Postal",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=fEZ0Y-U5jC8C",
+      "cover": "https://play.google.com/books/content/images/frontcover/fEZ0Y-U5jC8C?w=300&usc=0"
+    },
+    {
+      "id": "0XDFdQwoHegC",
+      "title": "Monstrous Regiment",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=0XDFdQwoHegC",
+      "cover": "https://play.google.com/books/content/images/frontcover/0XDFdQwoHegC?w=300&usc=0"
+    },
+    {
+      "id": "18rlBwAAQBAJ",
+      "title": "The Shepherd's Crown",
+      "author": "Terry Pratchett",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=18rlBwAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/18rlBwAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "HJtYCAAAAEAJ",
+      "title": "Magento 2 Development Cookbook",
+      "author": "",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=HJtYCAAAAEAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/HJtYCAAAAEAJ?w=300&usc=0"
+    },
+    {
+      "id": "vAlemDjVmZoC",
+      "title": "Absolution Gap",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=vAlemDjVmZoC",
+      "cover": "https://play.google.com/books/content/images/frontcover/vAlemDjVmZoC?w=300&usc=0"
+    },
+    {
+      "id": "k-dt7S3NaUIC",
+      "title": "Redemption Ark",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=k-dt7S3NaUIC",
+      "cover": "https://play.google.com/books/content/images/frontcover/k-dt7S3NaUIC?w=300&usc=0"
+    },
+    {
+      "id": "L1P_PuoKY4gC",
+      "title": "Chasm City",
+      "author": "Alastair Reynolds",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=L1P_PuoKY4gC",
+      "cover": "https://play.google.com/books/content/images/frontcover/L1P_PuoKY4gC?w=300&usc=0"
+    },
+    {
+      "id": "vr_RAgAAQBAJ",
+      "title": "The Little Book of Market Wizards",
+      "author": "Jack D. Schwager",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=vr_RAgAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/vr_RAgAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "OS7EAgAAQBAJ",
+      "title": "Titans",
+      "author": "Edward W. Robertson",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=OS7EAgAAQBAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/OS7EAgAAQBAJ?w=300&usc=0"
+    },
+    {
+      "id": "Y7sOAAAAIAAJ",
+      "title": "Alice's Adventures in Wonderland",
+      "author": "Lewis Carroll",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=Y7sOAAAAIAAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/Y7sOAAAAIAAJ?w=300&usc=0"
+    },
+    {
+      "id": "KW0YAAAAYAAJ",
+      "title": "The Three Musketeers",
+      "author": "Alexandre Dumas",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=KW0YAAAAYAAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/KW0YAAAAYAAJ?w=300&usc=0"
+    },
+    {
+      "id": "3dwNAAAAQAAJ",
+      "title": "Treasure Island",
+      "author": "Robert Louis Stevenson",
+      "kind": "ebook",
+      "href": "https://play.google.com/books/reader?id=3dwNAAAAQAAJ",
+      "cover": "https://play.google.com/books/content/images/frontcover/3dwNAAAAQAAJ?w=300&usc=0"
+    }
+  ]
+}

@@ -2,8 +2,9 @@
 import type { CollectionEntry } from "astro:content";
 import { slugifyStr } from "@/utils/slugify";
 import { getPath } from "@/utils/getPath";
-import { getFirstMedia } from "@/utils/getFirstImage";
+import { getFirstMedia, resolveMediaUrl } from "@/utils/getFirstImage";
 import Datetime from "./Datetime.astro";
+import Tile from "@/components/home/Tile.astro";
 
 type Props = {
   variant?: "h2" | "h3";
@@ -13,42 +14,34 @@ type Props = {
 const { variant: Heading = "h2", showImage = false, data, body } = Astro.props;
 
 const { title, description, ...props } = data;
+const kicker = data.pubDatetime.toISOString().slice(0, 10);
 
 const firstMedia = showImage && body ? getFirstMedia(body) : undefined;
-const mediaUrl = firstMedia
-  ? (firstMedia.src.startsWith("http")
-      ? firstMedia.src
-      : firstMedia.src.startsWith("/")
-        ? firstMedia.src
-        : `/${firstMedia.src}`)
-  : undefined;
+const mediaUrl = firstMedia ? resolveMediaUrl(firstMedia.src) : undefined;
 const mediaClass =
-  "mb-3 w-full rounded-lg border border-border object-cover aspect-video";
+  "mb-3 w-full border-2 border-[var(--hypr-border-inactive)] object-cover aspect-video max-h-40";
 ---
 
-<li class="my-6">
-  <a
-    href={getPath(Astro.props)}
-    class:list={[
-      "block",
-      "decoration-dashed underline-offset-4 hover:underline",
-      "focus-visible:no-underline focus-visible:underline-offset-0",
-    ]}
-  >
-    {mediaUrl && firstMedia?.kind === "video" && (
-      <video
-        src={mediaUrl}
-        class={mediaClass}
-        muted
-        autoplay
-        loop
-        playsinline
-        preload="metadata"
-      />
-    )}
-    {mediaUrl && firstMedia?.kind === "image" && (
-      <img src={mediaUrl} alt="" class={mediaClass} loading="lazy" />
-    )}
+<li>
+  <Tile href={getPath(Astro.props)} kicker={kicker}>
+    {
+      mediaUrl && firstMedia?.kind === "video" && (
+        <video
+          src={mediaUrl}
+          class={mediaClass}
+          muted
+          autoplay
+          loop
+          playsinline
+          preload="metadata"
+        />
+      )
+    }
+    {
+      mediaUrl && firstMedia?.kind === "image" && (
+        <img src={mediaUrl} alt="" class={mediaClass} loading="lazy" />
+      )
+    }
     <span class="inline-block text-lg font-medium text-accent">
       <Heading
         style={{ viewTransitionName: slugifyStr(title.replaceAll(".", "-")) }}
@@ -56,7 +49,7 @@ const mediaClass =
         {title}
       </Heading>
     </span>
-  </a>
-  <Datetime {...props} />
-  <p>{description}</p>
+    <Datetime class="mt-1" {...props} />
+    {description && <p class="mt-2 text-sm text-foreground/80">{description}</p>}
+  </Tile>
 </li>

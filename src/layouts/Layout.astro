@@ -3,6 +3,8 @@ import { Font } from "astro:assets";
 import { ClientRouter } from "astro:transitions";
 import { PUBLIC_GOOGLE_SITE_VERIFICATION } from "astro:env/client";
 import { SITE } from "@/config";
+import wallpaperJson from "@/data/wallpaper.json";
+import { parseWallpaperSnapshot } from "@/utils/wallpaper";
 import "@/styles/global.css";
 
 type Props = {
@@ -30,6 +32,10 @@ const {
 } = Astro.props;
 
 const socialImageURL = new URL(ogImage, Astro.url);
+const wallpaper = parseWallpaperSnapshot(wallpaperJson);
+const wallpaperStyle = wallpaper
+  ? `--wallpaper: url("${wallpaper.src}")`
+  : undefined;
 
 const structuredData = {
   "@context": "https://schema.org",
@@ -52,7 +58,8 @@ const structuredData = {
 <html
   dir={SITE.dir}
   lang=`${SITE.lang ?? "en"}`
-  class={`${scrollSmooth && "scroll-smooth"}`}
+  class:list={[scrollSmooth && "scroll-smooth", wallpaper && "has-wallpaper"]}
+  style={wallpaperStyle}
 >
   <head>
     <meta charset="UTF-8" />
@@ -64,6 +71,10 @@ const structuredData = {
     <!-- Load Font -->
     <Font
       cssVariable="--font-google-sans-code"
+      preload={[{ subset: "latin", weight: 400, style: "normal" }]}
+    />
+    <Font
+      cssVariable="--font-pixelify-sans"
       preload={[{ subset: "latin", weight: 400, style: "normal" }]}
     />
 

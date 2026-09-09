@@ -1,0 +1,12 @@
+---
+import { SITE } from "@/config";
+import Tile from "./Tile.astro";
+---
+
+<Tile kicker="Time" class="min-h-40">
+  <div class="flex flex-1 flex-col" data-home-clock data-tz={SITE.timezone}>
+    <p class="text-3xl font-semibold tabular-nums" data-clock-time>…</p>
+    <p class="mt-1 text-sm text-foreground/60" data-clock-date></p>
+    <p class="mt-auto pt-3 text-xs text-foreground/60">{SITE.timezone}</p>
+  </div>
+</Tile>

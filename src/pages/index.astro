@@ -1,80 +1,70 @@
 ---
 import { getCollection } from "astro:content";
 import Layout from "@/layouts/Layout.astro";
-import Header from "@/components/Header.astro";
-import Footer from "@/components/Footer.astro";
-import Socials from "@/components/Socials.astro";
-import LinkButton from "@/components/LinkButton.astro";
-import Card from "@/components/Card.astro";
+import IntroTile from "@/components/home/IntroTile.astro";
+import PostTile from "@/components/home/PostTile.astro";
+import WeatherTile from "@/components/home/WeatherTile.astro";
+import TimeTile from "@/components/home/TimeTile.astro";
+import NowPlayingTile from "@/components/home/NowPlayingTile.astro";
+import GithubTile from "@/components/home/GithubTile.astro";
+import SystemTile from "@/components/home/SystemTile.astro";
+import SocialsTile from "@/components/home/SocialsTile.astro";
+import BooksTile from "@/components/home/BooksTile.astro";
+import InterestsTile from "@/components/home/InterestsTile.astro";
 import getSortedPosts from "@/utils/getSortedPosts";
 import { blogPostsOnly } from "@/utils/software";
-import IconArrowRight from "@/assets/icons/IconArrowRight.svg";
-import { SITE } from "@/config";
-import { SOCIALS } from "@/constants";
 
 const posts = await getCollection("blog");
-
 const sortedPosts = getSortedPosts(blogPostsOnly(posts));
-const featuredPosts = sortedPosts.filter(({ data }) => data.featured);
-const recentPosts = sortedPosts.filter(({ data }) => !data.featured);
+const latestPost = sortedPosts[0];
+const extraPost = sortedPosts[1];
 ---
 
 <Layout>
-  <Header />
-  <main id="main-content" data-layout="index" class="app-layout">
-    <section id="hero" class:list={["pt-8 pb-6", "border-b border-border"]}>
-      <h1 class="my-4 inline-block text-4xl font-bold sm:my-8 sm:text-5xl">
-        Seb
-      </h1>
-      <p class="my-2 max-w-2xl">
-        Dev and Linux tinkerer. I've been ricing desktops since the Amiga days — bbLean, Blackbox, KDE, 
-        and now <a href="/2025/07/13-debian-to-arch-migration/" class="underline decoration-dashed underline-offset-4 hover:text-accent">Hyprland on Arch</a>. 
-        Work in web and Shopify. Interested in AI, cognitive science, and whatever is on my mind.
-      </p>
-      <ul class="mt-8 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
-        {featuredPosts.map(post => (
-          <Card variant="h3" showImage {...post} />
-        ))}
-      </ul>
+  <main
+    id="main-content"
+    data-layout="index"
+    class="app-layout-wide pt-6 pb-10"
+  >
+    <section
+      class="grid grid-cols-1 gap-[5px] sm:grid-cols-2 lg:grid-cols-4"
+      aria-label="Home"
+    >
+      <IntroTile />
       {
-        SOCIALS.length > 0 && (
-          <div class="mt-8 flex max-sm:flex-col sm:items-center">
-            <div class="me-2 mb-1 whitespace-nowrap sm:mb-0">Social Links:</div>
-            <Socials />
-          </div>
+        latestPost && (
+          <PostTile
+            post={latestPost}
+            kicker="Latest"
+            class="sm:col-span-2"
+            showImage
+          />
         )
       }
+      <WeatherTile />
+      <TimeTile />
+      <NowPlayingTile />
+      <BooksTile />
+      <GithubTile />
+      <SystemTile />
+      <SocialsTile />
+      {
+        extraPost && (
+          <PostTile post={extraPost} kicker="Also" class="lg:col-span-1" />
+        )
+      }
+      <InterestsTile />
     </section>
-
-    {
-      recentPosts.length > 0 && (
-        <section id="recent-posts" class="pt-12 pb-6">
-          <h2 class="text-2xl font-semibold tracking-wide">Recent Posts</h2>
-          <ul>
-            {recentPosts.map(
-              (data, index) =>
-                index < SITE.postPerIndex && <Card variant="h3" {...data} />
-            )}
-          </ul>
-        </section>
-      )
-    }
-
-    <div class="my-8 text-center">
-      <LinkButton href="/posts/">
-        All Posts
-        <IconArrowRight class="inline-block rtl:-rotate-180" />
-      </LinkButton>
-    </div>
   </main>
-  <Footer />
 </Layout>
 
 <script>
+  import "@/scripts/homeTiles";
+
   document.addEventListener("astro:page-load", () => {
-    const indexLayout = (document.querySelector("#main-content") as HTMLElement)
-      ?.dataset?.layout;
-    if (indexLayout) {
+    const indexLayout = document.querySelector("#main-content");
+    if (!(indexLayout instanceof HTMLElement)) return;
+    if (indexLayout.dataset.layout) {
       sessionStorage.setItem("backUrl", "/");
     }
   });

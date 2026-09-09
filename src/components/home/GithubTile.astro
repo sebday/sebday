@@ -1,0 +1,16 @@
+---
+import { GITHUB_USER } from "@/config";
+import Tile from "./Tile.astro";
+---
+
+<Tile
+  kicker="GitHub"
+  href={`https://github.com/${GITHUB_USER}`}
+  class="sm:col-span-2"
+>
+  <div data-home-github data-user={GITHUB_USER} aria-live="polite">
+    <ul class="space-y-2 text-sm" data-github-list>
+      <li class="text-foreground/60">Loading</li>
+    </ul>
+  </div>
+</Tile>

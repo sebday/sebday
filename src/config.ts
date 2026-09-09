@@ -21,3 +21,14 @@ export const SITE = {
   lang: "en",
   timezone: "Europe/London",
 } as const;
+
+/** Weather tile. Label stays generic until a town is set. */
+export const HOME = {
+  label: "UK",
+  latitude: 54.0037,
+  longitude: -2.5479,
+} as const;
+
+export const GITHUB_USER = "sebday" as const;
+
+export const NOW_PLAYING_URL = "https://sebday-now.daymarketing.workers.dev";

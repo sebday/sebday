@@ -1,0 +1,32 @@
+---
+import snapshotJson from "@/data/fastfetch.json";
+import { fastfetchRows, parseFastfetchSnapshot } from "@/utils/fastfetch";
+import Tile from "./Tile.astro";
+
+const snapshot = parseFastfetchSnapshot(snapshotJson);
+const rows = snapshot ? fastfetchRows(snapshot) : [];
+---
+
+<Tile kicker="Machine" class="sm:col-span-2">
+  {
+    rows.length > 0 ? (
+      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        {rows.map(row => (
+          <>
+            <dt class="font-pixel text-foreground/60">{row.key.toLowerCase()}</dt>
+            <dd class="min-w-0 truncate">{row.value}</dd>
+          </>
+        ))}
+      </dl>
+    ) : (
+      <p class="text-sm text-foreground/60">No snapshot yet</p>
+    )
+  }
+  {
+    snapshot && (
+      <p class="mt-auto pt-3 font-pixel text-xs text-foreground/60">
+        fastfetch {snapshot.capturedAt}
+      </p>
+    )
+  }
+</Tile>

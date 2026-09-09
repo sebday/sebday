@@ -1,0 +1,26 @@
+---
+type Props = {
+  class?: string;
+  href?: string;
+  kicker: string;
+};
+
+const { class: className, href, kicker } = Astro.props;
+const Tag = href ? "a" : "div";
+const label = kicker.toLowerCase();
+---
+
+<Tag
+  href={href}
+  class:list={["tile flex min-h-36 flex-col bg-background/85", className]}
+>
+  <p
+    class="tile-chrome flex items-center gap-2 px-3 py-1.5 font-pixel text-sm leading-none"
+  >
+    <span class="size-2 shrink-0 bg-accent" aria-hidden="true"></span>
+    <span>[{label}]</span>
+  </p>
+  <div class="flex min-h-0 flex-1 flex-col p-4">
+    <slot />
+  </div>
+</Tag>
