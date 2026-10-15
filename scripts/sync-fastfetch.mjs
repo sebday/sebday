@@ -134,13 +134,17 @@ function packagesFromFastfetch(result) {
 function osLine() {
   const version = run("omarchy-version", []);
   const channel = run("omarchy-version-channel", []);
-  if (!version) return "";
-  const short = version.match(/^\d+\.\d+\.\d+/)?.[0] ?? version;
-  return channel ? `Omarchy ${short} (${channel})` : `Omarchy ${short}`;
+  if (version) {
+    const short = version.match(/^\d+\.\d+\.\d+/)?.[0] ?? version;
+    return channel ? `Omarchy ${short} (${channel})` : `Omarchy ${short}`;
+  }
+  return run("fastfetch-hyprdots", ["os"]);
 }
 
 function themeLine() {
-  return run("omarchy-theme-current", []);
+  return (
+    run("omarchy-theme-current", []) || run("fastfetch-hyprdots", ["theme"])
+  );
 }
 
 function packagesLine(fallback) {
