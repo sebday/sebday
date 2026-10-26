@@ -2,6 +2,11 @@ const NOW_KEY = "now";
 const ART_KEY = "art";
 const ART_TYPE_KEY = "art_type";
 const MAX_ART_BYTES = 2 * 1024 * 1024;
+const CACHE_MS = 60_000;
+const MIN_CACHE_MS = 10_000;
+// The homepage shows "Playing" only while updated_at is under 90s old, so a
+// playing record is re-read before it would look stale.
+const LIVE_MS = 80_000;
 const ALLOWED_ORIGINS = new Set([
   "https://sebday.dev",
   "https://www.sebday.dev",
@@ -21,6 +26,12 @@ type NowRecord = {
   updated_at: string;
   has_art: boolean;
 };
+
+type Art = { bytes: ArrayBuffer | null; type: string | null; track: string };
+
+// Per isolate: each one reads KV at most about once a minute, however many visitors it serves.
+let nowCache: { record: NowRecord | undefined; until: number } | undefined;
+let artCache: { art: Art; until: number } | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -138,6 +149,11 @@ async function putNow(request: Request, env: Env): Promise<Response> {
   if (!record.has_art) {
     await Promise.all([env.NOW.delete(ART_KEY), env.NOW.delete(ART_TYPE_KEY)]);
   }
+  const at = Date.now();
+  nowCache = { record, until: nowExpiry(record, at) };
+  if (!record.has_art) {
+    artCache = { art: { bytes: null, type: null, track: trackKey(record) }, until: at + CACHE_MS };
+  }
   return json(request, { ok: true });
 }
 
@@ -160,27 +176,65 @@ async function putArt(request: Request, env: Env): Promise<Response> {
     env.NOW.put(ART_KEY, bytes),
     env.NOW.put(ART_TYPE_KEY, type.split(";")[0] ?? "image/jpeg"),
   ]);
+  artCache = undefined;
   return json(request, { ok: true });
 }
 
+function trackKey(record: NowRecord | undefined): string {
+  return record ? `${record.title}\0${record.artist}` : "";
+}
+
+function nowExpiry(record: NowRecord | undefined, at: number): number {
+  let ttl = CACHE_MS;
+  if (record?.state === "playing") {
+    const age = at - Date.parse(record.updated_at);
+    if (Number.isFinite(age) && age < LIVE_MS) {
+      ttl = Math.min(ttl, Math.max(MIN_CACHE_MS, LIVE_MS - age));
+    }
+  }
+  return at + ttl;
+}
+
+function browserCache(until: number): string {
+  const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  return `public, max-age=${seconds}`;
+}
+
+async function currentNow(env: Env): Promise<{ record: NowRecord | undefined; until: number }> {
+  if (nowCache && Date.now() < nowCache.until) return nowCache;
+  const record = parseNow(await env.NOW.get(NOW_KEY, { type: "json" }));
+  nowCache = { record, until: nowExpiry(record, Date.now()) };
+  return nowCache;
+}
+
 async function getNow(request: Request, env: Env): Promise<Response> {
-  const value = await env.NOW.get(NOW_KEY, { type: "json" });
-  const record = parseNow(value);
-  if (!record) return json(request, { state: "stopped" }, 200, "public, max-age=10");
-  return json(request, record, 200, "public, max-age=10");
+  const { record, until } = await currentNow(env);
+  return json(request, record ?? { state: "stopped" }, 200, browserCache(until));
 }
 
 async function getArt(request: Request, env: Env): Promise<Response> {
-  const [bytes, type] = await Promise.all([
-    env.NOW.get(ART_KEY, { type: "arrayBuffer" }),
-    env.NOW.get(ART_TYPE_KEY),
-  ]);
-  if (!bytes) return empty(request, 204);
+  const track = nowCache ? trackKey(nowCache.record) : undefined;
+  const fresh =
+    artCache &&
+    Date.now() < artCache.until &&
+    (track === undefined || artCache.art.track === track);
+  if (!fresh) {
+    const [bytes, type] = await Promise.all([
+      env.NOW.get(ART_KEY, { type: "arrayBuffer" }),
+      env.NOW.get(ART_TYPE_KEY),
+    ]);
+    artCache = {
+      art: { bytes, type, track: track ?? "" },
+      until: Date.now() + CACHE_MS,
+    };
+  }
+  const { art, until } = artCache!;
+  if (!art.bytes) return empty(request, 204);
 
   const headers = corsHeaders(request);
-  headers.set("Content-Type", type || "image/jpeg");
-  headers.set("Cache-Control", "public, max-age=30");
-  return new Response(bytes, { status: 200, headers });
+  headers.set("Content-Type", art.type || "image/jpeg");
+  headers.set("Cache-Control", browserCache(until));
+  return new Response(art.bytes.slice(0), { status: 200, headers });
 }
 
 export default {
