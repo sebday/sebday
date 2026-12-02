@@ -8,8 +8,6 @@ featured: false
 description: Gradient palettes saved from a few posts on X.
 ---
 
-Saved a stack of gradient palettes off X. Putting them here so I can find them again.
-
 <style>
 .palette-row { display: flex; gap: 0.35rem; overflow-x: auto; margin: 0.75rem 0 1.75rem; padding-bottom: 0.25rem; }
 .palette-row img { margin: 0 !important; border: 0 !important; height: 20rem !important; width: auto !important; max-width: none !important; }
@@ -34,7 +32,7 @@ Saved a stack of gradient palettes off X. Putting them here so I can find them a
 
 ## Altitude
 
-[yasirahmadnoori](https://x.com/yasirahmadnoori/status/2128046718034084282). One climb, ten skies.
+[yasirahmadnoori](https://x.com/yasirahmadnoori/status/2128046718034084282). Altitudes.
 
 <div class="palette-row">
   <img src="/images/blog/2026/11/02-palettes-altitude-01.jpg" alt="Altitude 01" width="819" height="4096" />
@@ -51,7 +49,7 @@ Saved a stack of gradient palettes off X. Putting them here so I can find them a
 
 ## Ocean
 
-[ercankeskinx](https://x.com/ercankeskinx/status/2127777840619987154). One dive, ten blues.
+[ercankeskinx](https://x.com/ercankeskinx/status/2127777840619987154). Blues.
 
 <div class="palette-row">
   <img src="/images/blog/2026/11/02-palettes-ocean-01.jpg" alt="Ocean 01" width="720" height="3600" />
@@ -68,7 +66,7 @@ Saved a stack of gradient palettes off X. Putting them here so I can find them a
 
 ## Japanese
 
-[rubenhume](https://x.com/rubenhume/status/2127897375889076346). Japanese-inspired gradients for UI.
+[rubenhume](https://x.com/rubenhume/status/2127897375889076346). Japanese.
 
 <div class="palette-row">
   <img src="/images/blog/2026/11/02-palettes-japanese-01.jpg" alt="Japanese 01" width="600" height="3600" />
@@ -85,7 +83,7 @@ Saved a stack of gradient palettes off X. Putting them here so I can find them a
 
 ## Textured
 
-[heydamir](https://x.com/heydamir/status/2127852614994075657). Textured gradients.
+[heydamir](https://x.com/heydamir/status/2127852614994075657). Textured.
 
 <div class="palette-row">
   <img src="/images/blog/2026/11/02-palettes-textured-01.jpg" alt="Textured 01" width="625" height="4096" />
