@@ -3,7 +3,7 @@ title: My Web Development Workflow Setup
 date: 2022-06-16
 tags:
   - devops
-  - webdev
+  - web
 draft: false
 ---
 I like working in Windows so I have access to the Adobe suite but for anything to do with web services I run on Linux. I've tried running Linux as my main desktop every few years since the late 1990's but always revert back to Windows after a few months.
