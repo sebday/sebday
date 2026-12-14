@@ -30,4 +30,4 @@ export const HOME = {
 
 export const GITHUB_USER = "sebday" as const;
 
-export const NOW_PLAYING_URL = "https://sebday-nowplaying.daymarketing.workers.dev";
+export const NOW_PLAYING_URL = "https://now.sebday.dev";
