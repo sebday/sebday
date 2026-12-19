@@ -218,22 +218,38 @@ async function runWatch() {
         lastPublish = Date.now();
       }
 
+      let latest = isRecord(initial) ? initial : undefined;
       await new Promise((resolve, reject) => {
+        const heartbeatTimer = setInterval(() => {
+          if (!isRecord(latest)) return;
+          const liveState = asString(latest.state);
+          if (liveState !== "playing" && liveState !== "paused") return;
+          if (Date.now() - lastPublish < heartbeatMs) return;
+          lastPublish = Date.now();
+          void publish(latest).catch(error => {
+            log(error instanceof Error ? error.message : String(error));
+          });
+        }, 15_000);
+        const stop = () => clearInterval(heartbeatTimer);
         ipc.onEvent(msg => {
           if (msg.event !== "state" || !isRecord(msg.data)) return;
+          latest = msg.data;
           const next = fingerprint(msg.data);
-          const now = Date.now();
-          const heartbeat =
-            asString(msg.data.state) === "playing" && now - lastPublish >= heartbeatMs;
-          if (next === last && !heartbeat) return;
+          if (next === last) return;
           last = next;
-          lastPublish = now;
+          lastPublish = Date.now();
           void publish(msg.data).catch(error => {
             log(error instanceof Error ? error.message : String(error));
           });
         });
-        sock.on("close", resolve);
-        sock.on("error", reject);
+        sock.on("close", () => {
+          stop();
+          resolve();
+        });
+        sock.on("error", error => {
+          stop();
+          reject(error);
+        });
       });
     } catch (error) {
       log(error instanceof Error ? error.message : String(error));
