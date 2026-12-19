@@ -61,10 +61,10 @@ async function loadWeather() {
 }
 
 function nowStatusLabel(state: string, updatedAt: string): string {
-  if (state === "paused") return "Paused";
-  if (state !== "playing") return "Last played";
   const then = Date.parse(updatedAt);
-  if (Number.isNaN(then) || Date.now() - then > 90_000) return "Last played";
+  const stale = Number.isNaN(then) || Date.now() - then > 90_000;
+  if (state === "paused") return stale ? "Last played" : "Paused";
+  if (state !== "playing" || stale) return "Last played";
   return "Playing";
 }
 

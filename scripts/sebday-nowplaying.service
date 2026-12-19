@@ -4,10 +4,10 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/projects/sebday/scripts/publish-nowplaying.sh
+ExecStart=%h/Projects/sebday/scripts/publish-nowplaying.sh
 Restart=always
 RestartSec=5
-WorkingDirectory=%h/projects/sebday
+WorkingDirectory=%h/Projects/sebday
 
 [Install]
 WantedBy=default.target
