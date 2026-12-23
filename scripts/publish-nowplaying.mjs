@@ -210,7 +210,7 @@ async function runWatch() {
     try {
       sock = await connectSocket();
       const ipc = ipcClient(sock);
-      await ipc.call("subscribe");
+      await ipc.call("state.subscribe");
       const initial = await ipc.call("state.get");
       if (isRecord(initial)) {
         last = fingerprint(initial);
