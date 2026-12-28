@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createConnection } from "node:net";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const socketPath =
@@ -10,6 +10,8 @@ const endpoint = (process.env.NOW_PUBLISH_URL || "").replace(/\/+$/, "");
 const token = process.env.NOW_PUBLISH_TOKEN || "";
 const once = process.argv.includes("--once");
 const heartbeatMs = 45_000;
+const fetchTimeoutMs = 10_000;
+const maxArtBytes = 2 * 1024 * 1024;
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -59,6 +61,7 @@ async function putJson(url, body) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(fetchTimeoutMs),
   });
   if (!res.ok) {
     throw new Error(`PUT ${url} failed (${res.status})`);
@@ -73,6 +76,7 @@ async function putArt(url, bytes, type) {
       "Content-Type": type,
     },
     body: bytes,
+    signal: AbortSignal.timeout(fetchTimeoutMs),
   });
   if (!res.ok) {
     throw new Error(`PUT ${url} failed (${res.status})`);
@@ -88,11 +92,29 @@ function sniffArtType(bytes) {
     bytes[0] === 0x89 &&
     bytes[1] === 0x50 &&
     bytes[2] === 0x4e &&
-    bytes[3] === 0x47
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
   ) {
     return "image/png";
   }
   return "";
+}
+
+function isSafeEndpoint(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "https:") return true;
+  return (
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+  );
 }
 
 let lastArtPath = "";
@@ -104,12 +126,21 @@ async function publish(status) {
     payload.has_art = true;
   } else if (artPath) {
     try {
-      const bytes = await readFile(artPath);
-      const type = sniffArtType(bytes);
-      if (type && bytes.length > 0 && bytes.length <= 2 * 1024 * 1024) {
-        await putArt(`${endpoint}/art`, bytes, type);
-        payload.has_art = true;
-        lastArtPath = artPath;
+      const info = await stat(artPath);
+      if (!info.isFile() || info.size === 0 || info.size > maxArtBytes) {
+        payload.has_art = false;
+        lastArtPath = "";
+      } else {
+        const bytes = await readFile(artPath);
+        const type = sniffArtType(bytes);
+        if (type && bytes.length > 0 && bytes.length <= maxArtBytes) {
+          await putArt(`${endpoint}/art`, bytes, type);
+          payload.has_art = true;
+          lastArtPath = artPath;
+        } else {
+          payload.has_art = false;
+          lastArtPath = "";
+        }
       }
     } catch {
       payload.has_art = false;
@@ -263,6 +294,10 @@ async function runWatch() {
 
 if (!endpoint || !token) {
   process.stderr.write("NOW_PUBLISH_URL and NOW_PUBLISH_TOKEN are required\n");
+  process.exit(1);
+}
+if (!isSafeEndpoint(endpoint)) {
+  process.stderr.write("NOW_PUBLISH_URL must use https:// (or http://localhost)\n");
   process.exit(1);
 }
 

@@ -21,10 +21,29 @@ function parseFrame(value: unknown): RadarFrame | undefined {
   return { time, path };
 }
 
+function allowedRadarOrigin(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password) return undefined;
+  if (
+    parsed.hostname !== "rainviewer.com" &&
+    !parsed.hostname.endsWith(".rainviewer.com")
+  ) {
+    return undefined;
+  }
+  return parsed.origin;
+}
+
 export function parseRainViewerMaps(value: unknown): RainViewerMaps | undefined {
   if (!isRecord(value)) return undefined;
-  const host = value.host;
-  if (typeof host !== "string" || !host.startsWith("https://")) return undefined;
+  const host = allowedRadarOrigin(value.host);
+  if (!host) return undefined;
   const radar = value.radar;
   if (!isRecord(radar) || !Array.isArray(radar.past)) return undefined;
   const past: RadarFrame[] = [];

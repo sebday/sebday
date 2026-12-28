@@ -1,15 +1,18 @@
 const NOW_KEY = "now";
 const ART_KEY = "art";
 const ART_TYPE_KEY = "art_type";
+const MAX_NOW_BYTES = 16 * 1024;
 const MAX_ART_BYTES = 2 * 1024 * 1024;
 const CACHE_MS = 60_000;
 const MIN_CACHE_MS = 10_000;
 // The homepage shows "Playing" only while updated_at is under 90s old, so a
 // playing record is re-read before it would look stale.
 const LIVE_MS = 80_000;
-const ALLOWED_ORIGINS = new Set([
+const PROD_ORIGINS = new Set([
   "https://sebday.dev",
   "https://www.sebday.dev",
+]);
+const DEV_ORIGINS = new Set([
   "http://localhost:4322",
   "http://127.0.0.1:4322",
 ]);
@@ -37,16 +40,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function corsHeaders(request: Request): Headers {
+function isAllowedOrigin(request: Request, origin: string): boolean {
+  if (PROD_ORIGINS.has(origin)) return true;
+  const host = new URL(request.url).hostname;
+  return (host === "localhost" || host === "127.0.0.1") && DEV_ORIGINS.has(origin);
+}
+
+function baseHeaders(request: Request): Headers {
   const headers = new Headers();
   const origin = request.headers.get("Origin");
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
+  if (origin && isAllowedOrigin(request, origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
-    headers.set("Vary", "Origin");
   }
-  headers.set("Access-Control-Allow-Methods", "GET, PUT, OPTIONS");
-  headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  headers.set("Vary", "Origin");
+  headers.set("Access-Control-Allow-Methods", "GET, OPTIONS");
   headers.set("Access-Control-Max-Age", "86400");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "default-src 'none'");
   return headers;
 }
 
@@ -56,18 +66,18 @@ function json(
   status = 200,
   cache = "no-store",
 ): Response {
-  const headers = corsHeaders(request);
+  const headers = baseHeaders(request);
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", cache);
   return new Response(JSON.stringify(data), { status, headers });
 }
 
 function empty(request: Request, status: number): Response {
-  return new Response(null, { status, headers: corsHeaders(request) });
+  return new Response(null, { status, headers: baseHeaders(request) });
 }
 
 function text(request: Request, body: string, status: number): Response {
-  const headers = corsHeaders(request);
+  const headers = baseHeaders(request);
   headers.set("Content-Type", "text/plain; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   return new Response(body, { status, headers });
@@ -105,8 +115,42 @@ function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value.slice(0, 400) : fallback;
 }
 
-function asNumber(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+function asDuration(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : 0;
+}
+
+function sniffArtType(bytes: Uint8Array): "image/jpeg" | "image/png" | undefined {
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  return undefined;
+}
+
+function contentLengthExceeds(request: Request, limit: number): boolean {
+  const raw = request.headers.get("Content-Length");
+  if (!raw) return false;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > limit;
 }
 
 function parseNow(value: unknown): NowRecord | undefined {
@@ -114,14 +158,14 @@ function parseNow(value: unknown): NowRecord | undefined {
   const state = asString(value.state);
   if (!STATES.has(state)) return undefined;
   const updated = asString(value.updated_at);
-  if (!updated) return undefined;
+  if (!updated || !Number.isFinite(Date.parse(updated))) return undefined;
   return {
     state,
     title: asString(value.title),
     artist: asString(value.artist),
     album: asString(value.album),
     genre: asString(value.genre),
-    duration: asNumber(value.duration),
+    duration: asDuration(value.duration),
     updated_at: updated,
     has_art: value.has_art === true,
   };
@@ -131,13 +175,18 @@ async function putNow(request: Request, env: Env): Promise<Response> {
   if (!(await authorize(request, env))) {
     return text(request, "Unauthorized", 401);
   }
-  if (!env.PUBLISH_TOKEN) {
-    return text(request, "Publish token is not configured", 503);
+  if (contentLengthExceeds(request, MAX_NOW_BYTES)) {
+    return text(request, "Payload too large", 413);
+  }
+
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_NOW_BYTES) {
+    return text(request, "Payload too large", 413);
   }
 
   let body: unknown;
   try {
-    body = await request.json();
+    body = JSON.parse(rawBody);
   } catch {
     return text(request, "Invalid JSON", 400);
   }
@@ -162,9 +211,13 @@ async function putArt(request: Request, env: Env): Promise<Response> {
     return text(request, "Unauthorized", 401);
   }
 
-  const type = request.headers.get("Content-Type") ?? "";
-  if (!type.startsWith("image/jpeg") && !type.startsWith("image/png")) {
+  const mediaType =
+    (request.headers.get("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mediaType !== "image/jpeg" && mediaType !== "image/png") {
     return text(request, "Unsupported art type", 415);
+  }
+  if (contentLengthExceeds(request, MAX_ART_BYTES)) {
+    return text(request, "Art must be between 1 byte and 2MiB", 413);
   }
 
   const bytes = await request.arrayBuffer();
@@ -172,9 +225,14 @@ async function putArt(request: Request, env: Env): Promise<Response> {
     return text(request, "Art must be between 1 byte and 2MiB", 413);
   }
 
+  const detected = sniffArtType(new Uint8Array(bytes));
+  if (!detected || detected !== mediaType) {
+    return text(request, "Unsupported art type", 415);
+  }
+
   await Promise.all([
     env.NOW.put(ART_KEY, bytes),
-    env.NOW.put(ART_TYPE_KEY, type.split(";")[0] ?? "image/jpeg"),
+    env.NOW.put(ART_TYPE_KEY, detected),
   ]);
   artCache = undefined;
   return json(request, { ok: true });
@@ -231,8 +289,13 @@ async function getArt(request: Request, env: Env): Promise<Response> {
   const { art, until } = artCache!;
   if (!art.bytes) return empty(request, 204);
 
-  const headers = corsHeaders(request);
-  headers.set("Content-Type", art.type || "image/jpeg");
+  const headers = baseHeaders(request);
+  const safeType =
+    art.type === "image/png" || art.type === "image/jpeg"
+      ? art.type
+      : "image/jpeg";
+  headers.set("Content-Type", safeType);
+  headers.set("Cross-Origin-Resource-Policy", "cross-origin");
   headers.set("Cache-Control", browserCache(until));
   return new Response(art.bytes.slice(0), { status: 200, headers });
 }

@@ -145,13 +145,14 @@ function parseBooks(html) {
     }
 
     const kindMatch = card.match(/class="card ([^"]+)"/);
+    const encodedId = encodeURIComponent(id);
     books.push({
       id,
       title,
       author,
       kind: kindMatch ? kindMatch[1] : "ebook",
-      href: `https://play.google.com/books/reader?id=${id}`,
-      cover: `https://play.google.com/books/content/images/frontcover/${id}?w=300&usc=0`,
+      href: `https://play.google.com/books/reader?id=${encodedId}`,
+      cover: `https://play.google.com/books/content/images/frontcover/${encodedId}?w=300&usc=0`,
     });
   }
 
