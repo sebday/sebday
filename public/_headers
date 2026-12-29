@@ -15,3 +15,9 @@
 
 /games/*/*.wasm
   Cache-Control: public, max-age=86400
+
+/3d/shed/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/3d/shed/vendor/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -834,6 +834,11 @@ button { background: transparent; cursor: pointer; border: 0; padding: 0; }
   border-top: 1px dashed var(--border);
 }
 
+html.in-browser .sub-prompt-line,
+html.in-browser .sub-foot-prompt {
+  display: none;
+}
+
 .sub-prompt-left,
 .sub-prompt-right {
   display: flex;
