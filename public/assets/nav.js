@@ -101,17 +101,64 @@
   const isGamePage = Boolean(document.querySelector("[data-skidmarks-root], [data-galaga-root], [data-zeewolf-root]"));
   const isZeewolf = Boolean(document.querySelector("[data-zeewolf-root]"));
   const isEmbedded = window.parent !== window;
+  const isBrowserTile = isEmbedded && window.name === "evobrowser";
+  const isGameTile = isEmbedded && window.name === "evogame";
 
   function returnToTerminal() {
-    if (isEmbedded) {
+    if (isGameTile) {
+      window.parent.postMessage({ type: "game:escape" }, location.origin);
+    } else if (isBrowserTile) {
+      location.href = isGamePage ? "/games/" : "/site/";
+    } else if (isEmbedded) {
       window.parent.postMessage({ type: "ghostty:close" }, location.origin);
     } else {
       location.href = "/";
     }
   }
 
-  // Intercept `cd ~` / `quit [esc]` links when running inside the Ghostty overlay iframe for instant 0ms return!
-  if (isEmbedded) {
+  if (isGameTile) {
+    const notifyFocus = () => {
+      try {
+        window.parent.postMessage({ type: "tile:focus", tile: "game" }, location.origin);
+      } catch {}
+    };
+    window.addEventListener("pointerdown", notifyFocus, { passive: true });
+    window.addEventListener("focus", notifyFocus);
+  } else if (isBrowserTile) {
+    // Keep home links inside the Brave browser tile pointing at /site/ (never nesting the whole desktop!)
+    document.querySelectorAll('a[href="/"]').forEach(a => {
+      a.setAttribute("href", "/site/");
+    });
+
+    // Notify parent Hyprland desktop of current path/title & pointer focus
+    const notifyNav = () => {
+      try {
+        window.parent.postMessage(
+          { type: "browser:nav", path: location.pathname, title: document.title },
+          location.origin
+        );
+      } catch {}
+    };
+    notifyNav();
+    window.addEventListener("pageshow", notifyNav);
+
+    const notifyFocus = () => {
+      try {
+        window.parent.postMessage({ type: "tile:focus", tile: "browser" }, location.origin);
+      } catch {}
+    };
+    window.addEventListener("pointerdown", notifyFocus, { passive: true });
+    window.addEventListener("focus", notifyFocus);
+
+    // Live theme sync from EvoShell desktop (evotheme + webthemes!)
+    window.addEventListener("message", e => {
+      if (e.origin !== location.origin || !e.data) return;
+      if (e.data.type === "evoshell:set-theme" && typeof e.data.theme === "string") {
+        applyTheme(e.data.theme);
+      }
+    });
+  } else if (isEmbedded) {
+    // Intercept `cd ~` / `quit [esc]` links when running inside the Ghostty overlay iframe for instant 0ms return!
     document.querySelectorAll('a[href="/"]').forEach(a => {
       a.addEventListener("click", e => {
         e.preventDefault();
@@ -136,7 +183,7 @@
       return;
     }
 
-    // On game pages: Esc, Ctrl+C (and Q on Skidmarks/Galaga) quit straight back to seb@shed:~$!
+    // On game pages: Esc, Ctrl+C (and Q on Skidmarks/Galaga) return cleanly!
     if (isGamePage) {
       if (e.key === "Escape" && !document.fullscreenElement) {
         e.preventDefault();
@@ -155,7 +202,7 @@
     if (isTerminalHome) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !isBrowserTile) {
       e.preventDefault();
       returnToTerminal();
     } else if (e.key === "t" || e.key === "T") {

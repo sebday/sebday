@@ -148,7 +148,7 @@ async function bootRadar() {
           ctx.fillRect(x * cell, y * cell, cell, cell);
         }
       }
-      ctx.font = "12px Pixelify Sans, monospace";
+      ctx.font = '12px "Google Sans Code", monospace';
       ctx.textBaseline = "top";
       for (const p of PLACES) {
         const px = (lonToTile(p.lon, ZOOM) - lonToTile(lon, ZOOM)) * VIEW + VIEW / 2;

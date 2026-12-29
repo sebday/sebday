@@ -166,23 +166,27 @@ bat() {
   fi
 }
 
-# Blood WASM Arcade Games (pause VM -> full-screen game -> Esc resumes Linux in 0ms!)
-skidmarks() { printf '\\033]777;app;/skidmarks/\\007'; }
-galaga()    { printf '\\033]777;app;/galaga/\\007'; }
-zeewolf()   { printf '\\033]777;app;/zeewolf/\\007'; }
+# Blood WASM Arcade Games & EvoShell Desktop Bridges
+skidmarks() { printf '\\033]777;game;/skidmarks/\\007'; }
+galaga()    { printf '\\033]777;game;/galaga/\\007'; }
+zeewolf()   { printf '\\033]777;game;/zeewolf/\\007'; }
 shed()      { printf '\\033]777;app;/2026/12/28-shed/\\007'; }
 office()    { printf '\\033]777;app;/3d/shed/\\007'; }
 alias 3d='office'
 radar()     { printf '\\033]777;app;/weather/\\007'; }
-weather()   { printf '\\033]777;live;weather\\007'; }
+weather()   { printf '\\033]777;panel;weather\\007'; }
+cal()       { printf '\\033]777;panel;calendar\\007'; }
+clock()     { printf '\\033]777;panel;calendar\\007'; }
+github()    { printf '\\033]777;panel;github\\007'; }
+reboot()    { printf '\\033]777;reboot;\\007'; }
 now()       { printf '\\033]777;live;now\\007'; }
 about()     { bat /mnt/about.md; }
 books()     { less -FRX /mnt/books.txt; }
-github()    { printf '\\033]777;ext;https://github.com/sebday\\007'; }
 x()         { printf '\\033]777;ext;https://x.com/sebday_\\007'; }
 soundcloud(){ printf '\\033]777;ext;https://soundcloud.com/seb-day/sets/drum-bass\\007'; }
 email()     { printf '\\033]777;ext;mailto:sebday@gmail.com\\007'; }
 alias ll='ls -la'
+alias ff='fastfetch'
 
 theme() {
   if [ -z "$1" ]; then
@@ -252,12 +256,22 @@ printf '__SEB_READY__'
       return;
     }
 
+    const isTiledDesktop = Boolean(document.getElementById("hypr-stage"));
+
+    function calcFontSize() {
+      if (!isTiledDesktop) return 17;
+      const w = termHost.clientWidth || 500;
+      if (w >= 960) return 15;
+      if (w >= 640) return 14;
+      return 13;
+    }
+
     const term = new TerminalCtor({
       cursorBlink: true,
       cursorStyle: "block",
       fontFamily: '"Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: 17, // 13pt at 96dpi
-      lineHeight: 1.38,
+      fontSize: calcFontSize(),
+      lineHeight: 1.35,
       scrollback: 3000,
       theme: readEvoXtermTheme(),
     });
@@ -266,7 +280,9 @@ printf '__SEB_READY__'
     if (fitAddon) term.loadAddon(fitAddon);
     term.open(termHost);
     fitAddon?.fit();
-    term.focus();
+    if (!isTiledDesktop) {
+      term.focus();
+    }
 
     let emulator = null;
     let bootStage = "bios"; // "bios" -> "init" -> "ready"
@@ -367,7 +383,8 @@ printf '__SEB_READY__'
     }
 
     function positionGhost() {
-      if (!currentSuggestion || !atPrompt || overlayOpen || term.buffer.active.type !== "normal") {
+      const termFocused = !isTiledDesktop || Boolean(window.__evodesktop?.isTerminalFocused?.());
+      if (!currentSuggestion || !atPrompt || overlayOpen || !termFocused || term.buffer.active.type !== "normal") {
         ghostInline.classList.add("hidden");
         return;
       }
@@ -482,9 +499,15 @@ printf '__SEB_READY__'
       "mailto:sebday@gmail.com",
     ]);
 
-    // Overlay app launcher (0ms return to live Linux 6.8!)
+    // App launcher: on the EvoShell Hyprland desktop, route straight into the Browser tile!
     function openAppOverlay(url) {
       if (!/^\/(?!\/)[A-Za-z0-9._\-\/]*$/.test(url)) return;
+      if (isTiledDesktop && window.__evodesktop?.navigateBrowser) {
+        hideGhost();
+        window.__evodesktop.navigateBrowser(url, true);
+        term.writeln(`\r\n\x1b[36m→ brave: https://sebday.dev${url === "/site/" ? "/" : url}\x1b[0m`);
+        return;
+      }
       overlayOpen = true;
       hideGhost();
       try {
@@ -532,21 +555,50 @@ printf '__SEB_READY__'
       }
     });
 
+    function writeFastfetchHero(ff) {
+      const f = ff || {};
+      term.writeln("\x1b[1;31m~ ➜\x1b[0m fastfetch");
+      term.writeln("");
+      term.writeln(`  \x1b[1;31m   /\\\x1b[0m        \x1b[1;31mhost\x1b[0m      ${f.host || "Dell Precision Tower 5810"}`);
+      term.writeln(`  \x1b[1;31m  /  \\\x1b[0m       \x1b[1;31mcpu\x1b[0m       ${f.cpu || "Intel Xeon E5-1620 v3 (4c/8t)"}`);
+      term.writeln(`  \x1b[1;31m / /\\ \\\x1b[0m      \x1b[1;31mgpu\x1b[0m       ${f.gpu || "AMD Radeon RX 7600"}`);
+      term.writeln(`  \x1b[1;31m/ ____ \\\x1b[0m     \x1b[1;31mdisplays\x1b[0m  ${f.displays || "2560×1440 ×3, 3840×2160"}`);
+      term.writeln(`  \x1b[1;31m/_/  \\_\\\x1b[0m     \x1b[1;31mos\x1b[0m        ${f.os || "Arch Linux"}`);
+      term.writeln(`               \x1b[1;31mkernel\x1b[0m    ${f.kernel || "Linux 7.3.10-arch1-1"}`);
+      term.writeln(`               \x1b[1;31mwm\x1b[0m        ${f.wm || "Hyprland 0.57.2"}`);
+      term.writeln(`               \x1b[1;31mpackages\x1b[0m  ${f.packages || "641 (pacman) 17 (mise)"}`);
+      term.writeln(`               \x1b[1;31mtheme\x1b[0m     ${f.theme || "Blood"}`);
+      term.writeln("               \x1b[40m   \x1b[41m   \x1b[42m   \x1b[43m   \x1b[44m   \x1b[45m   \x1b[46m   \x1b[47m   \x1b[0m");
+      term.writeln("");
+    }
+
+    let fastfetchPrinted = false;
+
     function finishBootToShell() {
       if (bootStage === "ready") return;
       bootStage = "ready";
-      term.writeln("\x1b[32m[  OK  ]\x1b[0m Mounted \x1b[1m/mnt\x1b[0m (host9p: 35 posts, about.md, 3 Blood WASM games)");
-      term.writeln("\x1b[32m[  OK  ]\x1b[0m Reached target \x1b[1;31msebday.dev\x1b[0m (Linux 6.8.12)\r\n");
-      const themeName = evo ? evo.currentTheme() : "blood";
-      const wxStr = derbyTemp ? ` · Derby ${derbyTemp}` : "";
-      term.writeln(
-        `\x1b[1;31msebday.dev\x1b[0m \x1b[90m· Linux 6.8.12 (x86 WASM) · Arch/Blood${wxStr} · theme: ${themeName}\x1b[0m`
-      );
-      term.writeln(
-        `\x1b[90mTry: \x1b[0mhelp\x1b[90m, \x1b[0mls\x1b[90m, \x1b[0mbat\x1b[90m, \x1b[0mfastfetch\x1b[90m, \x1b[0mskidmarks\x1b[90m, \x1b[0mgalaga\x1b[90m, \x1b[0mzeewolf\x1b[90m, \x1b[0mshed\x1b[90m, \x1b[0mtheme\x1b[90m (or any real Linux cmd)\x1b[0m`
-      );
+      if (isTiledDesktop) {
+        if (!fastfetchPrinted) {
+          fastfetchPrinted = true;
+          writeFastfetchHero(bundleData?.fastfetch);
+        }
+        term.writeln("\x1b[90mLinux 6.8.12 ready · try: help, ls, bat, weather, cal, github, skidmarks, theme\x1b[0m");
+      } else {
+        term.writeln("\x1b[32m[  OK  ]\x1b[0m Mounted \x1b[1m/mnt\x1b[0m (host9p: 35 posts, about.md, 3 Blood WASM games)");
+        term.writeln("\x1b[32m[  OK  ]\x1b[0m Reached target \x1b[1;31msebday.dev\x1b[0m (Linux 6.8.12)\r\n");
+        const themeName = evo ? evo.currentTheme() : "blood";
+        const wxStr = derbyTemp ? ` · Derby ${derbyTemp}` : "";
+        term.writeln(
+          `\x1b[1;31msebday.dev\x1b[0m \x1b[90m· Linux 6.8.12 (x86 WASM) · Arch/Blood${wxStr} · theme: ${themeName}\x1b[0m`
+        );
+        term.writeln(
+          `\x1b[90mTry: \x1b[0mhelp\x1b[90m, \x1b[0mls\x1b[90m, \x1b[0mbat\x1b[90m, \x1b[0mfastfetch\x1b[90m, \x1b[0mskidmarks\x1b[90m, \x1b[0mgalaga\x1b[90m, \x1b[0mzeewolf\x1b[90m, \x1b[0mshed\x1b[90m, \x1b[0mtheme\x1b[90m (or any real Linux cmd)\x1b[0m`
+        );
+      }
       emulator?.serial0_send("\n");
-      term.focus();
+      if (!isTiledDesktop || window.__evodesktop?.isTerminalFocused?.()) {
+        term.focus();
+      }
     }
 
     // OSC 777 Bridge: Real Linux 6.8 <-> Ghostty Host!
@@ -562,6 +614,33 @@ printf '__SEB_READY__'
 
       if (action === "app" && arg) {
         openAppOverlay(arg);
+        return true;
+      }
+
+      if (action === "game" && arg) {
+        if (isTiledDesktop && window.__evodesktop?.loadGameInTile) {
+          window.__evodesktop.loadGameInTile(arg, "", true);
+          term.writeln(`\r\n\x1b[36m→ game tile: ${arg}\x1b[0m`);
+        } else {
+          openAppOverlay(arg);
+        }
+        return true;
+      }
+
+      if (action === "panel" && arg && window.__evodesktop?.openPanel) {
+        window.__evodesktop.openPanel(arg);
+        term.writeln(`\r\n\x1b[36m→ evopanel ${arg}\x1b[0m`);
+        return true;
+      }
+
+      if (action === "tile" && arg && window.__evodesktop?.focusTile) {
+        window.__evodesktop.focusTile(arg);
+        term.writeln(`\r\n\x1b[36m→ hyprland focus ${arg}\x1b[0m`);
+        return true;
+      }
+
+      if (action === "reboot" && window.__evodesktop?.replayBoot) {
+        window.__evodesktop.replayBoot();
         return true;
       }
 
@@ -679,27 +758,36 @@ printf '__SEB_READY__'
       return injectPromise;
     }
 
-    // Short authentic BIOS POST + Linux boot lines streamed while v86 boots in parallel!
-    const themeNow = evo ? evo.currentTheme() : "blood";
-    const postLines = [
-      [0, "\x1b[1;31mSEBDAY.DEV UEFI/BIOS v0.0.26\x1b[0m \x1b[90m(Blood/WASM x86_32)\x1b[0m"],
-      [70, "\x1b[90mCopyright (C) 1993-2026 Sebastien Day · Derby, UK\x1b[0m"],
-      [140, ""],
-      [210, "CPU  : \x1b[1mIntel x86 Emulated Core\x1b[0m (v86 WebAssembly JIT)"],
-      [310, "MEM  : \x1b[32m65536 KB OK\x1b[0m"],
-      [420, "TERM : Ghostty 13pt · EvoShell [\x1b[31m" + themeNow + "\x1b[0m]"],
-      [540, "BOOT : SeaBIOS -> \x1b[1m/boot/vmlinuz-6.8.12\x1b[0m (Arch Buildroot)"],
-      [680, ""],
-      [760, "\x1b[90m[    0.000000] Linux version 6.8.12 (builder@archlinux) #5 PREEMPT_DYNAMIC\x1b[0m"],
-      [920, "\x1b[90m[    0.118402] x86/fpu: x87 FPU will use FXSAVE\x1b[0m"],
-      [1080, "\x1b[90m[    0.241910] Serial: 8250/16550 driver, ttyS0 at I/O 0x3f8 (irq = 4)\x1b[0m"],
-      [1260, "\x1b[90m[    0.389104] 9p: Installing v9fs 9p2000 file system support\x1b[0m"],
-    ];
+    // In tiled Hyprland mode, show fastfetch immediately in the Ghostty tile (full BIOS plays on #bios-splash!)
+    if (isTiledDesktop) {
+      bundlePromise.then(d => {
+        if (!fastfetchPrinted) {
+          fastfetchPrinted = true;
+          writeFastfetchHero(d?.fastfetch);
+        }
+      });
+    } else {
+      const themeNow = evo ? evo.currentTheme() : "blood";
+      const postLines = [
+        [0, "\x1b[1;31mSEBDAY.DEV UEFI/BIOS v0.0.26\x1b[0m \x1b[90m(Blood/WASM x86_32)\x1b[0m"],
+        [70, "\x1b[90mCopyright (C) 1993-2026 Sebastien Day · Derby, UK\x1b[0m"],
+        [140, ""],
+        [210, "CPU  : \x1b[1mIntel x86 Emulated Core\x1b[0m (v86 WebAssembly JIT)"],
+        [310, "MEM  : \x1b[32m65536 KB OK\x1b[0m"],
+        [420, "TERM : Ghostty 13pt · EvoShell [\x1b[31m" + themeNow + "\x1b[0m]"],
+        [540, "BOOT : SeaBIOS -> \x1b[1m/boot/vmlinuz-6.8.12\x1b[0m (Arch Buildroot)"],
+        [680, ""],
+        [760, "\x1b[90m[    0.000000] Linux version 6.8.12 (builder@archlinux) #5 PREEMPT_DYNAMIC\x1b[0m"],
+        [920, "\x1b[90m[    0.118402] x86/fpu: x87 FPU will use FXSAVE\x1b[0m"],
+        [1080, "\x1b[90m[    0.241910] Serial: 8250/16550 driver, ttyS0 at I/O 0x3f8 (irq = 4)\x1b[0m"],
+        [1260, "\x1b[90m[    0.389104] 9p: Installing v9fs 9p2000 file system support\x1b[0m"],
+      ];
 
-    for (const [delay, line] of postLines) {
-      setTimeout(() => {
-        if (bootStage === "bios") term.writeln(line);
-      }, delay);
+      for (const [delay, line] of postLines) {
+        setTimeout(() => {
+          if (bootStage === "bios") term.writeln(line);
+        }, delay);
+      }
     }
 
     // Start real Linux 6.8.12 in v86 immediately!
@@ -828,18 +916,63 @@ printf '__SEB_READY__'
     });
 
     let resizeTimer = 0;
-    window.addEventListener("resize", () => {
+    let vmPausedForGame = false;
+
+    function refitTerminal() {
       try {
+        const nextFont = calcFontSize();
+        if (term.options.fontSize !== nextFont) {
+          term.options.fontSize = nextFont;
+        }
         fitAddon?.fit();
+        if (currentSuggestion) positionGhost();
       } catch {}
       if (bootStage === "ready" && emulator) {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-          // Keep kernel tty size updated cleanly if user resizes Ghostty window
           if (!overlayOpen && term.cols && term.rows) {
-            // Only resize silently via fitAddon; stty set on boot
+            // fitAddon handles visual wrapping cleanly without disrupting active prompt
           }
         }, 200);
+      }
+    }
+
+    window.addEventListener("resize", refitTerminal);
+    window.addEventListener("evodesktop:resize", refitTerminal);
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => refitTerminal());
+      ro.observe(termHost);
+    }
+
+    window.addEventListener("evodesktop:focus", e => {
+      if (e.detail === "terminal") {
+        if (vmPausedForGame) {
+          vmPausedForGame = false;
+          try { emulator?.run?.(); } catch {}
+        }
+        term.focus();
+        if (currentSuggestion) positionGhost();
+      } else {
+        hideGhost();
+        if (e.detail === "game" && !vmPausedForGame && bootStage === "ready") {
+          vmPausedForGame = true;
+          try { emulator?.stop?.(); } catch {}
+        } else if (e.detail === "browser" && vmPausedForGame) {
+          vmPausedForGame = false;
+          try { emulator?.run?.(); } catch {}
+        }
+      }
+    });
+
+    window.addEventListener("evodesktop:browser-game", e => {
+      const isGame = Boolean(e.detail);
+      if (isGame && !vmPausedForGame) {
+        vmPausedForGame = true;
+        try { emulator?.stop?.(); } catch {}
+      } else if (!isGame && vmPausedForGame) {
+        vmPausedForGame = false;
+        try { emulator?.run?.(); } catch {}
       }
     });
 
@@ -848,7 +981,10 @@ printf '__SEB_READY__'
     });
 
     termHost.addEventListener("click", () => {
-      if (!overlayOpen) term.focus();
+      if (!overlayOpen) {
+        window.__evodesktop?.focusTile?.("terminal");
+        term.focus();
+      }
     });
   }
 

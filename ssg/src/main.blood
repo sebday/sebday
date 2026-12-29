@@ -48,13 +48,55 @@ fn copy_tree(src: str, dst: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     }
 }
 
-fn write_page(dist: str, rel_path: str, html: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn fnv1a_hex(data: [u8]) -> str {
+    let h: u64 = 14695981039346656037u64
+    for i in 0u64..data.len() {
+        h = (h ^ data[i].to_u64()).wrapping_mul(1099511628211u64)
+    }
+    let digits = std.bytes.of_str("0123456789abcdef")
+    let out = std.bytes.Bytes.with_capacity(8u64)
+    for k in 0u64..8u64 {
+        let shift = (7u64 - k) * 4u64
+        let nib = (h >> shift) & 15u64
+        out.push_byte(digits[nib])
+    }
+    try { out.to_str()? } catch { _ => "00000000" }
+}
+
+fn compute_asset_hash(pub_dir: str) -> str needs { std.sys.Fs } {
+    let assets_dir = std.path.join(pub_dir, "assets")
+    let files: Vec<str> = ["site.css", "desktop.js", "nav.js", "linux-boot.js", "weather.js", "search.js", "post.js"]
+    let buf = std.bytes.Bytes.with_capacity(65536u64)
+    for name in files {
+        let p = std.path.join(assets_dir, name)
+        let b = try { std.sys.Fs.read(p)? } catch { _ => [] }
+        for i in 0u64..b.len() {
+            buf.push_byte(b[i])
+        }
+    }
+    fnv1a_hex(buf.view_of())
+}
+
+fn stamp_assets(html: str, ver: str) -> str {
+    if ver.len() == 0u64 { return html.clone() }
+    let s = html.replace("\"/assets/site.css\"", "\"/assets/site.css?v=$ver\"")
+    s = s.replace("\"/assets/desktop.js\"", "\"/assets/desktop.js?v=$ver\"")
+    s = s.replace("\"/assets/nav.js\"", "\"/assets/nav.js?v=$ver\"")
+    s = s.replace("\"/assets/linux-boot.js\"", "\"/assets/linux-boot.js?v=$ver\"")
+    s = s.replace("\"/assets/weather.js\"", "\"/assets/weather.js?v=$ver\"")
+    s = s.replace("\"/assets/search.js\"", "\"/assets/search.js?v=$ver\"")
+    s = s.replace("\"/assets/post.js\"", "\"/assets/post.js?v=$ver\"")
+    s
+}
+
+fn write_page(dist: str, rel_path: str, html: str, asset_ver: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let full = std.path.join(dist, rel_path)
     let parent_dir = try { std.path.parent(full)? } catch { _ => "" }
     if parent_dir.len() > 0u64 {
         std.sys.Fs.make_dir_all(parent_dir)?
     }
-    std.sys.write_text(full, html)?
+    let body = if rel_path.ends_with(".html") { stamp_assets(html, asset_ver) } else { html.clone() }
+    std.sys.write_text(full, body)?
 }
 
 fn read_fastfetch(path: str) -> FastfetchSnapshot needs { std.sys.Fs } {
@@ -267,30 +309,32 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
 
     // 4. Copy static public/ tree (assets, images, /3d/shed, /games/*.wasm, _headers, favicon)
     copy_tree(pub_dir, dist_dir)?
+    let ver = compute_asset_hash(pub_dir)
 
     // 5. Render core pages
-    write_page(dist_dir, "index.html", render_home(posts.view_of(), ff, books, wall))?
-    write_page(dist_dir, "about/index.html", render_about(posts.view_of(), wall))?
-    write_page(dist_dir, "weather/index.html", render_weather(posts.view_of(), wall))?
-    write_page(dist_dir, "games/index.html", render_games_hub(posts.view_of(), wall))?
-    write_page(dist_dir, "skidmarks/index.html", render_skidmarks_page(posts.view_of(), wall))?
-    write_page(dist_dir, "zeewolf/index.html", render_zeewolf_page(posts.view_of(), wall))?
-    write_page(dist_dir, "galaga/index.html", render_galaga_page(posts.view_of(), wall))?
-    write_page(dist_dir, "search/index.html", render_search(posts.view_of(), wall))?
-    write_page(dist_dir, "archives/index.html", render_archives(posts.view_of(), wall))?
-    write_page(dist_dir, "404.html", render_404(posts.view_of(), wall))?
+    write_page(dist_dir, "index.html", render_home(posts.view_of(), ff, books, wall), ver)?
+    write_page(dist_dir, "site/index.html", render_site_home(posts.view_of(), ff, books, wall), ver)?
+    write_page(dist_dir, "about/index.html", render_about(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "weather/index.html", render_weather(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "games/index.html", render_games_hub(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "skidmarks/index.html", render_skidmarks_page(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "zeewolf/index.html", render_zeewolf_page(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "galaga/index.html", render_galaga_page(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "search/index.html", render_search(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "archives/index.html", render_archives(posts.view_of(), wall), ver)?
+    write_page(dist_dir, "404.html", render_404(posts.view_of(), wall), ver)?
 
     // 6. Render individual blog posts
     for i in 0u64..posts.len() {
         let trimmed = posts[i].url_path[1u64..posts[i].url_path.len()]
-        write_page(dist_dir, "${trimmed}index.html", render_post_page(posts.view_of(), i, wall))?
+        write_page(dist_dir, "${trimmed}index.html", render_post_page(posts.view_of(), i, wall), ver)?
     }
 
     // 7. Render paginated /posts/
     let total_pages = if posts.len() == 0u64 { 1u64 } else { (posts.len() + POSTS_PER_PAGE - 1u64) / POSTS_PER_PAGE }
     for pg in 1u64..=total_pages {
         let rel = if pg == 1u64 { "posts/index.html" } else { "posts/$pg/index.html" }
-        write_page(dist_dir, rel, render_posts_page(posts.view_of(), pg, total_pages, wall))?
+        write_page(dist_dir, rel, render_posts_page(posts.view_of(), pg, total_pages, wall), ver)?
     }
 
     // 8. Collect unique tags and render /tags/ + /tags/<slug>/
@@ -305,17 +349,17 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
             }
         }
     }
-    write_page(dist_dir, "tags/index.html", render_tags_index(unique_tags.view_of(), posts.view_of(), wall))?
+    write_page(dist_dir, "tags/index.html", render_tags_index(unique_tags.view_of(), posts.view_of(), wall), ver)?
     for t in unique_tags {
         let ts = slugify(t)
-        write_page(dist_dir, "tags/$ts/index.html", render_tag_page(t, posts.view_of(), wall))?
+        write_page(dist_dir, "tags/$ts/index.html", render_tag_page(t, posts.view_of(), wall), ver)?
     }
 
     // 9. Search index, Linux VM filesystem bundle, robots.txt, sitemap.xml
-    write_page(dist_dir, "search-index.json", build_search_json(posts.view_of()))?
-    write_page(dist_dir, "fs-bundle.json", build_fs_bundle(posts.view_of(), ff, books))?
-    write_page(dist_dir, "robots.txt", "User-agent: *\nAllow: /\nSitemap: $SITE_URL/sitemap.xml\n")?
-    write_page(dist_dir, "sitemap.xml", build_sitemap(posts.view_of()))?
+    write_page(dist_dir, "search-index.json", build_search_json(posts.view_of()), "")?
+    write_page(dist_dir, "fs-bundle.json", build_fs_bundle(posts.view_of(), ff, books), "")?
+    write_page(dist_dir, "robots.txt", "User-agent: *\nAllow: /\nSitemap: $SITE_URL/sitemap.xml\n", "")?
+    write_page(dist_dir, "sitemap.xml", build_sitemap(posts.view_of()), "")?
 
     let msg = "built sebday.dev in Blood: ${posts.len()} posts, ${unique_tags.len()} tags -> $dist_dir\n"
     std.sys.Stdio.write_out(std.bytes.of_str(msg).view_of())?

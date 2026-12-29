@@ -32,6 +32,16 @@ pub fn render_term_close(extra_script: str, _status_left: str, _status_right: st
     "</div>\n$modal<script src=\"/assets/nav.js\" defer></script>\n$sc</body>\n</html>\n"
 }
 
+pub fn render_desktop_close(extra_script: str) -> str {
+    let sc = if extra_script.len() > 0u64 {
+        "<script type=\"module\" src=\"$extra_script\"></script>\n"
+    } else {
+        ""
+    }
+    let modal = "<div id=\"theme-modal-backdrop\" class=\"theme-modal-backdrop hidden\" role=\"dialog\" aria-modal=\"true\" aria-label=\"EvoShell themes\">\n  <div class=\"theme-modal\">\n    <p class=\"tile-chrome\"><span class=\"tile-legend\"><span class=\"tile-sup\">▸</span>evoshell themes</span><span class=\"tile-notch-right\">↑↓ · ↵ · esc</span></p>\n    <ul id=\"theme-modal-list\" class=\"theme-modal-list\"></ul>\n  </div>\n</div>\n"
+    "$modal<script src=\"/assets/nav.js\" defer></script>\n$sc</body>\n</html>\n"
+}
+
 pub fn render_subpage_close(extra_script: str, hint: str) -> str {
     let sc = if extra_script.len() > 0u64 {
         "<script type=\"module\" src=\"$extra_script\"></script>\n"
