@@ -1,0 +1,156 @@
+namespace skidmarks
+
+fn new_game_state(track_id: u32, p1_veh: u32, p2_veh: u32, two_player: bool) -> GameState {
+    let empty_particle = Particle {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        z: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        vz: 0.0f32,
+        life: 0.0f32,
+        max_life: 1.0f32,
+        r: 255u8,
+        g: 255u8,
+        b: 255u8,
+        size: 2i32,
+    }
+    let state = GameState {
+        track_id: track_id % 4u32,
+        theme_id: 0u32,
+        iso_mode: true,
+        two_player,
+        p1_vehicle: p1_veh % 4u32,
+        p2_vehicle: p2_veh % 4u32,
+        phase: PHASE_COUNTDOWN,
+        countdown: 3.2f32,
+        last_beep: 4u32,
+        race_time: 0.0f32,
+        finished_count: 0u32,
+        cam_x: 0.0f32,
+        cam_y: 0.0f32,
+        rng: 0x1337CAFEu32,
+        sfx_flags: 0u32,
+        half_width: 50.0f32,
+        spline: [],
+        tangents: [],
+        ramps: [],
+        props: [],
+        surface: Vec.filled<u8>(GRID_W * GRID_H, SURF_GRASS),
+        track_rgba: Vec.filled<u8>(WORLD_W * WORLD_H * 4u64, 255u8),
+        cars: [],
+        particles: Vec.filled<Particle>(MAX_PARTICLES, empty_particle),
+    }
+    build_track(mut state, track_id)
+    reset_race(mut state)
+    state
+}
+
+@export("skid_width")
+pub fn skid_width() -> u32 {
+    VIEW_W.to_u32()
+}
+
+@export("skid_height")
+pub fn skid_height() -> u32 {
+    VIEW_H.to_u32()
+}
+
+@export("skid_create")
+pub fn skid_create(track_id: u32, p1_veh: u32, p2_veh: u32, two_player: u32) -> u64 {
+    let state = new_game_state(track_id, p1_veh, p2_veh, two_player != 0u32)
+    match std.hot.try_box_new(move state) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("skid_configure")
+pub fn skid_configure(handle: u64, track_id: u32, p1_veh: u32, p2_veh: u32, two_player: u32) -> i32 {
+    match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
+        let new_tid = track_id % 4u32
+        s.p1_vehicle = p1_veh % 4u32
+        s.p2_vehicle = p2_veh % 4u32
+        s.two_player = two_player != 0u32
+        build_track(mut s, new_tid)
+        reset_race(mut s)
+        1i32
+    }) {
+        .Some(v) => v,
+        .None => 0i32,
+    }
+}
+
+@export("skid_set_iso")
+pub fn skid_set_iso(handle: u64, iso: u32) -> i32 {
+    match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
+        s.iso_mode = iso != 0u32
+        1i32
+    }) {
+        .Some(v) => v,
+        .None => 0i32,
+    }
+}
+
+@export("skid_restart")
+pub fn skid_restart(handle: u64) -> i32 {
+    match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
+        build_track(mut s, s.track_id)
+        reset_race(mut s)
+        1i32
+    }) {
+        .Some(v) => v,
+        .None => 0i32,
+    }
+}
+
+@export("skid_step")
+pub fn skid_step(handle: u64, dt: f32, p1_in: u32, p2_in: u32, mut hud: HudOut) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    step_game(mut s, dt, p1_in, p2_in)
+    fill_hud(s, mut hud)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("skid_render")
+pub fn skid_render(handle: u64, mut fb: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    render_frame(s, mut fb)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("skid_destroy")
+pub fn skid_destroy(handle: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
+}
+
+test "tracks and physics step cleanly" {
+    let s = new_game_state(0u32, 0u32, 1u32, false)
+    assert s.cars.len() == 4u64
+    assert s.spline.len() == 96u64
+    assert s.phase == PHASE_COUNTDOWN
+
+    // Advance past 3.2s countdown
+    for _ in 0u64..80u64 {
+        step_game(mut s, 0.05f32, INPUT_UP, 0u32)
+    }
+    assert s.phase == PHASE_RACING
+
+    // Accelerate and steer to trigger movement & drift
+    let start_x = s.cars[0u64].x
+    let start_y = s.cars[0u64].y
+    for _ in 0u64..40u64 {
+        step_game(mut s, 0.025f32, INPUT_UP | INPUT_LEFT, 0u32)
+    }
+    let dx = s.cars[0u64].x - start_x
+    let dy = s.cars[0u64].y - start_y
+    assert dx * dx + dy * dy > 100.0f32
+
+    // Render into framebuffer
+    let fb = Vec.filled<u8>(VIEW_W * VIEW_H * 4u64, 0u8)
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+}

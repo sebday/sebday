@@ -3,3 +3,9 @@
   X-Frame-Options: SAMEORIGIN
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+
+/vm/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/games/*/*.wasm
+  Cache-Control: public, max-age=86400

@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 const outPath = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
-  "src",
   "data",
   "fastfetch.json"
 );

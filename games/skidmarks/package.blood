@@ -1,0 +1,4 @@
+Package {
+    name: "skidmarks",
+    ffi: Ffi { symbols: ["skid_*"] },
+}

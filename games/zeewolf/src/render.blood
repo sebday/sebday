@@ -1,0 +1,1309 @@
+namespace zeewolf
+
+// Camera projection constants (classic Amiga Zeewolf 3D angled perspective)
+const CAM_SIN_P: f32 = 0.3338f32
+const CAM_COS_P: f32 = 0.9426f32
+const FOCAL: f32 = 310.0f32
+const CENTER_X: f32 = 240.0f32
+const CENTER_Y: f32 = 158.0f32
+const NEAR_Z: f32 = 6.0f32
+
+// Normalized directional sunlight (South-East-Up for bold flat-shaded facets!)
+const SUN_X: f32 = 0.54f32
+const SUN_Y: f32 = 0.74f32
+const SUN_Z: f32 = -0.40f32
+
+@derive(Copy)
+struct ScreenVtx {
+    x: f32,
+    y: f32,
+    inv_z: f32,
+}
+
+fn clamp_u8(v: i32) -> u8 {
+    if v < 0i32 { 0u8 } else if v > 255i32 { 255u8 } else { v.to_u8() }
+}
+
+fn put_px(mut fb: [u8], x: i32, y: i32, r: u8, g: u8, b: u8) {
+    if x < 0i32 || y < 0i32 || x >= VIEW_W.to_i32() || y >= VIEW_H.to_i32() {
+        return
+    }
+    let idx = (y.to_u64() * VIEW_W + x.to_u64()) * 4u64
+    fb[idx] = r
+    fb[idx + 1u64] = g
+    fb[idx + 2u64] = b
+    fb[idx + 3u64] = 255u8
+}
+
+fn blend_px(mut fb: [u8], x: i32, y: i32, r: u8, g: u8, b: u8, alpha: u32) {
+    if x < 0i32 || y < 0i32 || x >= VIEW_W.to_i32() || y >= VIEW_H.to_i32() {
+        return
+    }
+    let idx = (y.to_u64() * VIEW_W + x.to_u64()) * 4u64
+    let inv = 255u32 - alpha
+    fb[idx] = ((fb[idx].to_u32() * inv + r.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 1u64] = ((fb[idx + 1u64].to_u32() * inv + g.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 2u64] = ((fb[idx + 2u64].to_u32() * inv + b.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 3u64] = 255u8
+}
+
+fn draw_line_2d(mut fb: [u8], x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8) {
+    let dx = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 >= y0 { y1 - y0 } else { y0 - y1 }
+    let sx = if x0 < x1 { 1i32 } else { -1i32 }
+    let sy = if y0 < y1 { 1i32 } else { -1i32 }
+    let err = dx - dy
+    let x = x0
+    let y = y0
+    let steps = 0i32
+    while steps < 520i32 {
+        put_px(mut fb, x, y, r, g, b)
+        if x == x1 && y == y1 { break }
+        let e2 = err * 2i32
+        if e2 > -dy { err = err - dy; x = x + sx }
+        if e2 < dx { err = err + dx; y = y + sy }
+        steps = steps + 1i32
+    }
+}
+
+fn world_to_view(p: Vec3, cx: f32, cy: f32, cz: f32) -> Vec3 {
+    let dx = p.x - cx
+    let dy = p.y - cy
+    let dz = p.z - cz
+    Vec3 {
+        x: dx,
+        y: dy * CAM_COS_P + dz * CAM_SIN_P,
+        z: -dy * CAM_SIN_P + dz * CAM_COS_P,
+    }
+}
+
+fn project_view(v: Vec3) -> ScreenVtx {
+    let inv_z = 1.0f32 / v.z
+    ScreenVtx {
+        x: CENTER_X + v.x * FOCAL * inv_z,
+        y: CENTER_Y - v.y * FOCAL * inv_z,
+        inv_z,
+    }
+}
+
+fn interp_near(a: Vec3, b: Vec3) -> Vec3 {
+    let t = (NEAR_Z - a.z) / (b.z - a.z)
+    Vec3 {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: NEAR_Z,
+    }
+}
+
+// Fast scanline flat-shaded Z-buffered triangle rasterizer
+fn raster_tri_z(
+    mut fb: [u8],
+    mut zbuf: Vec<f32>,
+    p0: ScreenVtx,
+    p1: ScreenVtx,
+    p2: ScreenVtx,
+    r: u8,
+    g: u8,
+    b: u8,
+    double_sided: bool,
+) {
+    let area = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x)
+    if !double_sided && area >= 0.0f32 {
+        return
+    }
+    if abs_f32(area) < 0.25f32 {
+        return
+    }
+
+    // Sort vertices by Y ascending: v0.y <= v1.y <= v2.y
+    let v0 = p0
+    let v1 = p1
+    let v2 = p2
+    if v1.y < v0.y { let tmp = v0; v0 = v1; v1 = tmp }
+    if v2.y < v1.y { let tmp = v1; v1 = v2; v2 = tmp }
+    if v1.y < v0.y { let tmp = v0; v0 = v1; v1 = tmp }
+
+    let total_h = v2.y - v0.y
+    if total_h < 0.5f32 {
+        return
+    }
+
+    let y_start = max_f32(0.0f32, v0.y).to_i32()
+    let y_end = min_f32((VIEW_H - 1u64).to_f32(), v2.y).to_i32()
+    if y_start > y_end {
+        return
+    }
+
+    let w_max = (VIEW_W - 1u64).to_i32()
+    let y = y_start
+    while y <= y_end {
+        let yf = y.to_f32() + 0.5f32
+        let t_long = clamp_f32((yf - v0.y) / total_h, 0.0f32, 1.0f32)
+        let xa = v0.x + (v2.x - v0.x) * t_long
+        let za = v0.inv_z + (v2.inv_z - v0.inv_z) * t_long
+
+        let xb = xa
+        let zb = za
+        if yf < v1.y {
+            let seg_h = v1.y - v0.y
+            let t_s = if seg_h > 0.001f32 { clamp_f32((yf - v0.y) / seg_h, 0.0f32, 1.0f32) } else { 0.0f32 }
+            xb = v0.x + (v1.x - v0.x) * t_s
+            zb = v0.inv_z + (v1.inv_z - v0.inv_z) * t_s
+        } else {
+            let seg_h = v2.y - v1.y
+            let t_s = if seg_h > 0.001f32 { clamp_f32((yf - v1.y) / seg_h, 0.0f32, 1.0f32) } else { 1.0f32 }
+            xb = v1.x + (v2.x - v1.x) * t_s
+            zb = v1.inv_z + (v2.inv_z - v1.inv_z) * t_s
+        }
+
+        if xa > xb {
+            let tx = xa; xa = xb; xb = tx
+            let tz = za; za = zb; zb = tz
+        }
+
+        let x0 = floor_i32(xa + 0.5f32)
+        let x1 = floor_i32(xb)
+        if x1 >= 0i32 && x0 <= w_max && x1 >= x0 {
+            let span = xb - xa
+            let dz_dx = if span > 0.25f32 { (zb - za) / span } else { 0.0f32 }
+            let cx0 = if x0 < 0i32 { 0i32 } else { x0 }
+            let cx1 = if x1 > w_max { w_max } else { x1 }
+            let z = za + (cx0.to_f32() - xa) * dz_dx
+            let row_px = y.to_u64() * VIEW_W
+            let x = cx0
+            while x <= cx1 {
+                let p_idx = row_px + x.to_u64()
+                if z > zbuf[p_idx] {
+                    zbuf[p_idx] = z
+                    let f_idx = p_idx * 4u64
+                    fb[f_idx] = r
+                    fb[f_idx + 1u64] = g
+                    fb[f_idx + 2u64] = b
+                    fb[f_idx + 3u64] = 255u8
+                }
+                z = z + dz_dx
+                x = x + 1i32
+            }
+        }
+        y = y + 1i32
+    }
+}
+
+// Dithered translucent ground-shadow triangle rasterizer (classic Amiga 50% shadow!)
+fn raster_tri_shadow(
+    mut fb: [u8],
+    zbuf: Vec<f32>,
+    p0: ScreenVtx,
+    p1: ScreenVtx,
+    p2: ScreenVtx,
+) {
+    let v0 = p0
+    let v1 = p1
+    let v2 = p2
+    if v1.y < v0.y { let tmp = v0; v0 = v1; v1 = tmp }
+    if v2.y < v1.y { let tmp = v1; v1 = v2; v2 = tmp }
+    if v1.y < v0.y { let tmp = v0; v0 = v1; v1 = tmp }
+
+    let total_h = v2.y - v0.y
+    if total_h < 0.5f32 { return }
+
+    let y_start = max_f32(0.0f32, v0.y).to_i32()
+    let y_end = min_f32((VIEW_H - 1u64).to_f32(), v2.y).to_i32()
+    let w_max = (VIEW_W - 1u64).to_i32()
+
+    let y = y_start
+    while y <= y_end {
+        let yf = y.to_f32() + 0.5f32
+        let t_long = clamp_f32((yf - v0.y) / total_h, 0.0f32, 1.0f32)
+        let xa = v0.x + (v2.x - v0.x) * t_long
+        let za = v0.inv_z + (v2.inv_z - v0.inv_z) * t_long
+        let xb = xa
+        let zb = za
+        if yf < v1.y {
+            let seg_h = v1.y - v0.y
+            let t_s = if seg_h > 0.001f32 { clamp_f32((yf - v0.y) / seg_h, 0.0f32, 1.0f32) } else { 0.0f32 }
+            xb = v0.x + (v1.x - v0.x) * t_s
+            zb = v0.inv_z + (v1.inv_z - v0.inv_z) * t_s
+        } else {
+            let seg_h = v2.y - v1.y
+            let t_s = if seg_h > 0.001f32 { clamp_f32((yf - v1.y) / seg_h, 0.0f32, 1.0f32) } else { 1.0f32 }
+            xb = v1.x + (v2.x - v1.x) * t_s
+            zb = v1.inv_z + (v2.inv_z - v1.inv_z) * t_s
+        }
+        if xa > xb {
+            let tx = xa; xa = xb; xb = tx
+            let tz = za; za = zb; zb = tz
+        }
+        let x0 = floor_i32(xa + 0.5f32)
+        let x1 = floor_i32(xb)
+        if x1 >= 0i32 && x0 <= w_max && x1 >= x0 {
+            let span = xb - xa
+            let dz_dx = if span > 0.25f32 { (zb - za) / span } else { 0.0f32 }
+            let cx0 = if x0 < 0i32 { 0i32 } else { x0 }
+            let cx1 = if x1 > w_max { w_max } else { x1 }
+            let z = za + (cx0.to_f32() - xa) * dz_dx
+            let row_px = y.to_u64() * VIEW_W
+            let x = cx0
+            while x <= cx1 {
+                let p_idx = row_px + x.to_u64()
+                // Slight bias so shadow hugs the ground cleanly without bleeding through ridges
+                if z + 0.0008f32 >= zbuf[p_idx] {
+                    let f_idx = p_idx * 4u64
+                    if ((x + y) & 1i32) == 0i32 {
+                        fb[f_idx] = (fb[f_idx].to_u32() * 32u32 / 100u32).to_u8()
+                        fb[f_idx + 1u64] = (fb[f_idx + 1u64].to_u32() * 32u32 / 100u32).to_u8()
+                        fb[f_idx + 2u64] = (fb[f_idx + 2u64].to_u32() * 38u32 / 100u32).to_u8()
+                    } else {
+                        fb[f_idx] = (fb[f_idx].to_u32() * 58u32 / 100u32).to_u8()
+                        fb[f_idx + 1u64] = (fb[f_idx + 1u64].to_u32() * 58u32 / 100u32).to_u8()
+                        fb[f_idx + 2u64] = (fb[f_idx + 2u64].to_u32() * 64u32 / 100u32).to_u8()
+                    }
+                }
+                z = z + dz_dx
+                x = x + 1i32
+            }
+        }
+        y = y + 1i32
+    }
+}
+
+fn draw_tri_3d(
+    mut s: GameState,
+    mut fb: [u8],
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    r: u8,
+    g: u8,
+    b_col: u8,
+    double_sided: bool,
+) {
+    let va = world_to_view(a, s.cam_x, s.cam_y, s.cam_z)
+    let vb = world_to_view(b, s.cam_x, s.cam_y, s.cam_z)
+    let vc = world_to_view(c, s.cam_x, s.cam_y, s.cam_z)
+
+    let ia = va.z >= NEAR_Z
+    let ib = vb.z >= NEAR_Z
+    let ic = vc.z >= NEAR_Z
+
+    if ia && ib && ic {
+        raster_tri_z(mut fb, mut s.zbuf, project_view(va), project_view(vb), project_view(vc), r, g, b_col, double_sided)
+        return
+    }
+    if !ia && !ib && !ic {
+        return
+    }
+
+    // Near-plane clip (1 or 2 vertices inside)
+    if ia && !ib && !ic {
+        let ab = interp_near(va, vb)
+        let ac = interp_near(va, vc)
+        raster_tri_z(mut fb, mut s.zbuf, project_view(va), project_view(ab), project_view(ac), r, g, b_col, double_sided)
+    } else if !ia && ib && !ic {
+        let ba = interp_near(vb, va)
+        let bc = interp_near(vb, vc)
+        raster_tri_z(mut fb, mut s.zbuf, project_view(ba), project_view(vb), project_view(bc), r, g, b_col, double_sided)
+    } else if !ia && !ib && ic {
+        let ca = interp_near(vc, va)
+        let cb = interp_near(vc, vb)
+        raster_tri_z(mut fb, mut s.zbuf, project_view(ca), project_view(cb), project_view(vc), r, g, b_col, double_sided)
+    } else if ia && ib && !ic {
+        let ac = interp_near(va, vc)
+        let bc = interp_near(vb, vc)
+        let pa = project_view(va)
+        let pb = project_view(vb)
+        let pac = project_view(ac)
+        let pbc = project_view(bc)
+        raster_tri_z(mut fb, mut s.zbuf, pa, pb, pbc, r, g, b_col, double_sided)
+        raster_tri_z(mut fb, mut s.zbuf, pa, pbc, pac, r, g, b_col, double_sided)
+    } else if ia && !ib && ic {
+        let ab = interp_near(va, vb)
+        let cb = interp_near(vc, vb)
+        let pa = project_view(va)
+        let pc = project_view(vc)
+        let pab = project_view(ab)
+        let pcb = project_view(cb)
+        raster_tri_z(mut fb, mut s.zbuf, pa, pab, pc, r, g, b_col, double_sided)
+        raster_tri_z(mut fb, mut s.zbuf, pab, pcb, pc, r, g, b_col, double_sided)
+    } else {
+        let ba = interp_near(vb, va)
+        let ca = interp_near(vc, va)
+        let pb = project_view(vb)
+        let pc = project_view(vc)
+        let pba = project_view(ba)
+        let pca = project_view(ca)
+        raster_tri_z(mut fb, mut s.zbuf, pba, pb, pc, r, g, b_col, double_sided)
+        raster_tri_z(mut fb, mut s.zbuf, pba, pc, pca, r, g, b_col, double_sided)
+    }
+}
+
+fn draw_shaded_tri(
+    mut s: GameState,
+    mut fb: [u8],
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    base_r: u8,
+    base_g: u8,
+    base_b: u8,
+    double_sided: bool,
+) {
+    let n = v3_norm(v3_cross(v3_sub(b, a), v3_sub(c, a)))
+    let nd = n.x * SUN_X + n.y * SUN_Y + n.z * SUN_Z
+    let lit = 0.42f32 + max_f32(0.0f32, if double_sided { abs_f32(nd) } else { nd }) * 0.68f32
+    let rr = clamp_u8((base_r.to_f32() * lit).to_i32())
+    let gg = clamp_u8((base_g.to_f32() * lit).to_i32())
+    let bb = clamp_u8((base_b.to_f32() * lit).to_i32())
+    draw_tri_3d(mut s, mut fb, a, b, c, rr, gg, bb, double_sided)
+}
+
+fn draw_box_3d(
+    mut s: GameState,
+    mut fb: [u8],
+    cx: f32,
+    cy: f32,
+    cz: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+    yaw: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+) {
+    let sy = std.f32.sin(yaw)
+    let cyw = std.f32.cos(yaw)
+    // Local +X is right (cyw, 0, -sy), local +Z is fwd (sy, 0, cyw)
+    let rx = cyw * hx
+    let rz = -sy * hx
+    let fx = sy * hz
+    let fz = cyw * hz
+
+    let b0 = v3(cx - rx - fx, cy - hy, cz - rz - fz)
+    let b1 = v3(cx + rx - fx, cy - hy, cz + rz - fz)
+    let b2 = v3(cx + rx + fx, cy - hy, cz + rz + fz)
+    let b3 = v3(cx - rx + fx, cy - hy, cz - rz + fz)
+
+    let t0 = v3(cx - rx - fx, cy + hy, cz - rz - fz)
+    let t1 = v3(cx + rx - fx, cy + hy, cz + rz - fz)
+    let t2 = v3(cx + rx + fx, cy + hy, cz + rz + fz)
+    let t3 = v3(cx - rx + fx, cy + hy, cz - rz + fz)
+
+    // Top face
+    draw_shaded_tri(mut s, mut fb, t0, t3, t2, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, t0, t2, t1, r, g, b, true)
+    // South / front / sides
+    draw_shaded_tri(mut s, mut fb, b0, t0, t1, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b0, t1, b1, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b1, t1, t2, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b1, t2, b2, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b2, t2, t3, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b2, t3, b3, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b3, t3, t0, r, g, b, true)
+    draw_shaded_tri(mut s, mut fb, b3, t0, b0, r, g, b, true)
+}
+
+fn draw_sky_and_clear(mut s: GameState, mut fb: [u8]) {
+    let volcanic = s.mission_id == 2u32
+    // Compute the exact screen Y of the far ocean edge so sky haze meets fogged sea seamlessly!
+    let far_v = world_to_view(v3(s.cam_x, 0.0f32, s.cam_z + 396.0f32), s.cam_x, s.cam_y, s.cam_z)
+    let far_sy = project_view(far_v).y
+    let hor_y = clamp_f32(far_sy + 2.0f32, 48.0f32, 130.0f32).to_u64()
+    let (hr, hg, hb) = if volcanic {
+        (152.0f32, 132.0f32, 156.0f32)
+    } else {
+        (120.0f32, 178.0f32, 230.0f32)
+    }
+    for y in 0u64..VIEW_H {
+        let row_z = y * VIEW_W
+        let row_f = row_z * 4u64
+        let (r, g, b) = if y < hor_y {
+            let t = y.to_f32() / hor_y.to_f32()
+            let t2 = t * t
+            if volcanic {
+                // Dramatic Amiga volcanic twilight sky fading seamlessly into horizon haze
+                let rr = (30.0f32 + t2 * (hr - 30.0f32)).to_u8()
+                let gg = (34.0f32 + t2 * (hg - 34.0f32)).to_u8()
+                let bb = (68.0f32 + t2 * (hb - 68.0f32)).to_u8()
+                (rr, gg, bb)
+            } else {
+                // Iconic crisp Amiga cobalt-to-cyan sky fading seamlessly into horizon haze
+                let rr = (20.0f32 + t2 * (hr - 20.0f32)).to_u8()
+                let gg = (54.0f32 + t2 * (hg - 54.0f32)).to_u8()
+                let bb = (146.0f32 + t2 * (hb - 146.0f32)).to_u8()
+                (rr, gg, bb)
+            }
+        } else {
+            // Matching distant fogged ocean backdrop below exact far edge
+            let t = clamp_f32((y.to_f32() - hor_y.to_f32()) / 55.0f32, 0.0f32, 1.0f32)
+            let rr = (hr + t * (26.0f32 - hr)).to_u8()
+            let gg = (hg + t * (86.0f32 - hg)).to_u8()
+            let bb = (hb + t * (168.0f32 - hb)).to_u8()
+            (rr, gg, bb)
+        }
+        for x in 0u64..VIEW_W {
+            s.zbuf[row_z + x] = 0.0f32
+            let idx = row_f + x * 4u64
+            fb[idx] = r
+            fb[idx + 1u64] = g
+            fb[idx + 2u64] = b
+            fb[idx + 3u64] = 255u8
+        }
+    }
+
+    // Subtle crisp Amiga pixel cloud bands above horizon
+    let cloud_r = if volcanic { 184u8 } else { 216u8 }
+    let cloud_g = if volcanic { 150u8 } else { 234u8 }
+    let cloud_b = if volcanic { 164u8 } else { 250u8 }
+    let scroll = (s.cam_x * 0.25f32).to_i32()
+    let max_cy = (hor_y - 16u64).to_i32()
+    for c in 0i32..7i32 {
+        let cx = ((c * 88i32 - scroll) % 560i32 + 560i32) % 560i32 - 40i32
+        let cy = min_f32(max_cy.to_f32(), (18i32 + (c % 3i32) * 14i32).to_f32()).to_i32()
+        let cw = 36i32 + (c % 2i32) * 18i32
+        let dx = 0i32
+        while dx < cw {
+            blend_px(mut fb, cx + dx, cy, cloud_r, cloud_g, cloud_b, 95u32)
+            if dx > 5i32 && dx < cw - 5i32 {
+                blend_px(mut fb, cx + dx, cy - 1i32, cloud_r, cloud_g, cloud_b, 85u32)
+                blend_px(mut fb, cx + dx, cy + 1i32, cloud_r, cloud_g, cloud_b, 65u32)
+            }
+            dx = dx + 1i32
+        }
+    }
+}
+
+fn fog_blend(r: u8, g: u8, b: u8, fog: f32, volcanic: bool) -> (u8, u8, u8) {
+    if fog <= 0.001f32 {
+        return (r, g, b)
+    }
+    let fr = if volcanic { 152.0f32 } else { 120.0f32 }
+    let fg = if volcanic { 132.0f32 } else { 178.0f32 }
+    let fb_c = if volcanic { 156.0f32 } else { 230.0f32 }
+    let inv = 1.0f32 - fog
+    (
+        clamp_u8((r.to_f32() * inv + fr * fog).to_i32()),
+        clamp_u8((g.to_f32() * inv + fg * fog).to_i32()),
+        clamp_u8((b.to_f32() * inv + fb_c * fog).to_i32()),
+    )
+}
+
+fn terrain_tri_color(
+    s: GameState,
+    a: Vec3,
+    b: Vec3,
+    c: Vec3,
+    gx: i32,
+    gz: i32,
+    flag: u8,
+    tri_id: i32,
+) -> (u8, u8, u8) {
+    let max_y = max_f32(a.y, max_f32(b.y, c.y))
+    let avg_y = (a.y + b.y + c.y) * 0.3333f32
+    let mid_z = (a.z + b.z + c.z) * 0.3333f32 - s.cam_z
+    let fog = clamp_f32((mid_z - 210.0f32) / 185.0f32, 0.0f32, 0.96f32)
+    let volcanic = s.mission_id == 2u32
+
+    // Flat-shaded face normal
+    let n = v3_norm(v3_cross(v3_sub(c, a), v3_sub(b, a)))
+    let nd = max_f32(0.0f32, n.x * SUN_X + n.y * SUN_Y + n.z * SUN_Z)
+    let lit = 0.40f32 + nd * 0.72f32
+
+    let checker = ((gx + gz + tri_id) & 1i32) == 0i32
+    let tint = if checker { 1.04f32 } else { 0.94f32 }
+
+    let (br, bg, bb) = if flag == TILE_HELIPAD {
+        // Crisp checkered Home Carrier / Helipad deck!
+        if ((gx + gz) & 1i32) == 0i32 {
+            (92u8, 98u8, 108u8)
+        } else {
+            (116u8, 122u8, 134u8)
+        }
+    } else if flag == TILE_LAVA {
+        let pulse = 0.85f32 + 0.15f32 * std.f32.sin(s.time * 4.5f32 + gx.to_f32() + gz.to_f32())
+        (clamp_u8((242.0f32 * pulse).to_i32()), clamp_u8((88.0f32 * pulse).to_i32()), 24u8)
+    } else if flag == TILE_CRATER {
+        (54u8, 48u8, 44u8)
+    } else if flag == TILE_BASE {
+        (134u8, 136u8, 128u8)
+    } else if max_y <= 0.08f32 {
+        // Shimmering Amiga flat-shaded ocean waves!
+        let wave = std.f32.sin(gx.to_f32() * 0.85f32 + s.time * 2.3f32) * std.f32.cos(gz.to_f32() * 0.75f32 - s.time * 1.7f32)
+        let w_lit = 0.86f32 + wave * 0.18f32 + (if tri_id == 0i32 { 0.05f32 } else { -0.04f32 })
+        let rr = clamp_u8((26.0f32 * w_lit).to_i32())
+        let gg = clamp_u8((88.0f32 * w_lit).to_i32())
+        let bb = clamp_u8((172.0f32 * w_lit).to_i32())
+        return fog_blend(rr, gg, bb, fog, volcanic)
+    } else if avg_y <= 2.2f32 {
+        // Golden sandy beach & surf rim
+        (218u8, 194u8, 126u8)
+    } else if avg_y <= 11.5f32 {
+        // Lush sunlit Amiga emerald meadow
+        if volcanic { (74u8, 126u8, 64u8) } else { (68u8, 174u8, 62u8) }
+    } else if avg_y <= 21.0f32 {
+        // Highland green/olive hills
+        if volcanic { (86u8, 84u8, 78u8) } else { (52u8, 142u8, 58u8) }
+    } else if avg_y <= 32.0f32 {
+        // Steep rocky granite / basalt slopes
+        if volcanic { (84u8, 74u8, 82u8) } else { (134u8, 138u8, 148u8) }
+    } else {
+        // High peaks (snow-dusted or volcanic ridge)
+        if volcanic { (108u8, 88u8, 92u8) } else { (214u8, 224u8, 234u8) }
+    }
+
+    let eff = lit * tint
+    let rr = clamp_u8((br.to_f32() * eff).to_i32())
+    let gg = clamp_u8((bg.to_f32() * eff).to_i32())
+    let bb = clamp_u8((bb.to_f32() * eff).to_i32())
+    fog_blend(rr, gg, bb, fog, volcanic)
+}
+
+fn draw_terrain(mut s: GameState, mut fb: [u8]) {
+    let gz_near = floor_i32((s.cam_z + 4.0f32) / TILE_SIZE)
+    let gz_far = floor_i32((s.cam_z + 396.0f32) / TILE_SIZE)
+    let cx_tile = floor_i32(s.cam_x / TILE_SIZE)
+
+    // Back-to-front Z sweep (classic Painter's order + Z-buffer!)
+    let gz = gz_far
+    while gz >= gz_near {
+        let depth_tiles = gz - gz_near
+        let half_span = 11i32 + (depth_tiles * 6i32) / 10i32
+        let gx_min = cx_tile - half_span
+        let gx_max = cx_tile + half_span
+
+        let gx = gx_min
+        while gx <= gx_max {
+            let x0 = gx.to_f32() * TILE_SIZE
+            let x1 = x0 + TILE_SIZE
+            let z0 = gz.to_f32() * TILE_SIZE
+            let z1 = z0 + TILE_SIZE
+
+            let in_grid = gx >= 0i32 && gz >= 0i32 && gx < GRID_CELLS.to_i32() && gz < GRID_CELLS.to_i32()
+            let h00 = if in_grid { grid_height(s, gx, gz) } else { 0.0f32 }
+            let h10 = if in_grid { grid_height(s, gx + 1i32, gz) } else { 0.0f32 }
+            let h01 = if in_grid { grid_height(s, gx, gz + 1i32) } else { 0.0f32 }
+            let h11 = if in_grid { grid_height(s, gx + 1i32, gz + 1i32) } else { 0.0f32 }
+            let flag = if in_grid { s.tile_flags[gz.to_u64() * GRID_N + gx.to_u64()] } else { TILE_NORMAL }
+
+            let p00 = v3(x0, h00, z0)
+            let p10 = v3(x1, h10, z0)
+            let p01 = v3(x0, h01, z1)
+            let p11 = v3(x1, h11, z1)
+
+            // Triangle 1: (p00, p10, p11)
+            let (r1, g1, b1) = terrain_tri_color(s, p00, p10, p11, gx, gz, flag, 0i32)
+            draw_tri_3d(mut s, mut fb, p00, p10, p11, r1, g1, b1, true)
+
+            // Triangle 2: (p00, p11, p01)
+            let (r2, g2, b2) = terrain_tri_color(s, p00, p11, p01, gx, gz, flag, 1i32)
+            draw_tri_3d(mut s, mut fb, p00, p11, p01, r2, g2, b2, true)
+
+            gx = gx + 1i32
+        }
+        gz = gz - 1i32
+    }
+
+    // Draw crisp yellow border & white "H" on the Home Helipad + green beacon tower!
+    let py = s.pad_y + 0.15f32
+    let px = s.pad_x
+    let pz = s.pad_z
+    // Yellow landing square strips
+    draw_box_3d(mut s, mut fb, px, py, pz - 15.0f32, 16.0f32, 0.18f32, 0.8f32, 0.0f32, 238u8, 206u8, 42u8)
+    draw_box_3d(mut s, mut fb, px, py, pz + 15.0f32, 16.0f32, 0.18f32, 0.8f32, 0.0f32, 238u8, 206u8, 42u8)
+    draw_box_3d(mut s, mut fb, px - 15.0f32, py, pz, 0.8f32, 0.18f32, 15.0f32, 0.0f32, 238u8, 206u8, 42u8)
+    draw_box_3d(mut s, mut fb, px + 15.0f32, py, pz, 0.8f32, 0.18f32, 15.0f32, 0.0f32, 238u8, 206u8, 42u8)
+    // Crisp White "H" helipad emblem
+    draw_box_3d(mut s, mut fb, px - 5.2f32, py + 0.1f32, pz, 1.3f32, 0.15f32, 7.2f32, 0.0f32, 242u8, 246u8, 250u8)
+    draw_box_3d(mut s, mut fb, px + 5.2f32, py + 0.1f32, pz, 1.3f32, 0.15f32, 7.2f32, 0.0f32, 242u8, 246u8, 250u8)
+    draw_box_3d(mut s, mut fb, px, py + 0.1f32, pz, 5.2f32, 0.15f32, 1.3f32, 0.0f32, 242u8, 246u8, 250u8)
+    // Carrier control mast & pulsing green landing beacon
+    draw_box_3d(mut s, mut fb, px - 18.0f32, py + 3.2f32, pz + 16.0f32, 2.4f32, 3.2f32, 2.4f32, 0.0f32, 128u8, 136u8, 148u8)
+    let blink = ((s.time * 3.0f32).to_i32() & 1i32) == 0i32
+    let br = if blink { 72u8 } else { 28u8 }
+    let bg = if blink { 255u8 } else { 150u8 }
+    draw_box_3d(mut s, mut fb, px - 18.0f32, py + 7.2f32, pz + 16.0f32, 1.1f32, 1.1f32, 1.1f32, 0.0f32, br, bg, 96u8)
+}
+
+// Transform local helicopter vertex with Roll -> Pitch -> Yaw into world space
+fn heli_world_pt(p: Player, lx: f32, ly: f32, lz: f32) -> Vec3 {
+    // Roll around Z (right wing dips when roll > 0)
+    let cr = std.f32.cos(p.roll)
+    let sr = std.f32.sin(p.roll)
+    let x1 = lx * cr + ly * sr
+    let y1 = -lx * sr + ly * cr
+    let z1 = lz
+
+    // Pitch around X (nose dips down when pitch > 0)
+    let cp = std.f32.cos(p.pitch)
+    let sp = std.f32.sin(p.pitch)
+    let x2 = x1
+    let y2 = y1 * cp - z1 * sp
+    let z2 = y1 * sp + z1 * cp
+
+    // Yaw around Y (yaw = 0 faces +Z North, yaw > 0 turns East +X)
+    let cy = std.f32.cos(p.yaw)
+    let sy = std.f32.sin(p.yaw)
+    let wx = x2 * cy + z2 * sy
+    let wz = -x2 * sy + z2 * cy
+
+    Vec3 { x: p.x + wx, y: p.y + y2, z: p.z + wz }
+}
+
+fn draw_heli_shadow(mut s: GameState, mut fb: [u8]) {
+    let p = s.player
+    let sy = std.f32.sin(p.yaw)
+    let cy = std.f32.cos(p.yaw)
+
+    // Sleek helicopter + stub-wing + tail silhouette conformed to exact terrain surface!
+    let pts_x: Vec<f32> = [
+        0.0f32, 1.9f32, -1.9f32, 0.0f32,
+        -3.6f32, 3.6f32, -3.6f32, 3.6f32,
+        -0.6f32, 0.6f32,
+    ]
+    let pts_z: Vec<f32> = [
+        5.4f32, 0.8f32, 0.8f32, -7.8f32,
+        1.0f32, 1.0f32, -0.5f32, -0.5f32,
+        -1.2f32, -1.2f32,
+    ]
+    let sv: Vec<ScreenVtx> = Vec.with_capacity<ScreenVtx>(10u64)
+
+    for i in 0u64..10u64 {
+        let lx = pts_x[i]
+        let lz = pts_z[i]
+        let wx = p.x + lx * cy + lz * sy
+        let wz = p.z - lx * sy + lz * cy
+        let wy = terrain_height(s, wx, wz) + 0.25f32
+        let vp = world_to_view(v3(wx, wy, wz), s.cam_x, s.cam_y, s.cam_z)
+        if vp.z < NEAR_Z {
+            return
+        }
+        sv.push(project_view(vp))
+    }
+
+    // Fuselage nose & mid-body shadow
+    raster_tri_shadow(mut fb, s.zbuf, sv[0u64], sv[1u64], sv[2u64])
+    raster_tri_shadow(mut fb, s.zbuf, sv[2u64], sv[1u64], sv[9u64])
+    raster_tri_shadow(mut fb, s.zbuf, sv[2u64], sv[9u64], sv[8u64])
+    // Slender tail boom shadow
+    raster_tri_shadow(mut fb, s.zbuf, sv[8u64], sv[9u64], sv[3u64])
+    // Stub weapon wings shadow
+    raster_tri_shadow(mut fb, s.zbuf, sv[4u64], sv[5u64], sv[7u64])
+    raster_tri_shadow(mut fb, s.zbuf, sv[4u64], sv[7u64], sv[6u64])
+
+    // Subtle thin spinning rotor cross shadow on the terrain!
+    let r_len = 6.2f32
+    let r_wid = 0.45f32
+    for b in 0i32..2i32 {
+        let ang = p.rotor_ang + b.to_f32() * 1.570796f32
+        let ca = std.f32.cos(ang)
+        let sa = std.f32.sin(ang)
+        let bx = ca * r_len
+        let bz = sa * r_len
+        let px_w = -sa * r_wid
+        let pz_w = ca * r_wid
+        let rpts_x: Vec<f32> = [-bx + px_w, -bx - px_w, bx - px_w, bx + px_w]
+        let rpts_z: Vec<f32> = [-bz + pz_w, -bz - pz_w, bz - pz_w, bz + pz_w]
+        let rv: Vec<ScreenVtx> = Vec.with_capacity<ScreenVtx>(4u64)
+        let ok = true
+        for k in 0u64..4u64 {
+            let wx = p.x + rpts_x[k] * cy + rpts_z[k] * sy
+            let wz = p.z - rpts_x[k] * sy + rpts_z[k] * cy
+            let wy = terrain_height(s, wx, wz) + 0.25f32
+            let vp = world_to_view(v3(wx, wy, wz), s.cam_x, s.cam_y, s.cam_z)
+            if vp.z < NEAR_Z {
+                ok = false
+                break
+            }
+            rv.push(project_view(vp))
+        }
+        if ok {
+            raster_tri_shadow(mut fb, s.zbuf, rv[0u64], rv[1u64], rv[2u64])
+            raster_tri_shadow(mut fb, s.zbuf, rv[0u64], rv[2u64], rv[3u64])
+        }
+    }
+}
+
+fn draw_helicopter(mut s: GameState, mut fb: [u8]) {
+    if s.phase == PHASE_DESTROYED {
+        return
+    }
+    let p = s.player
+
+    // Ground shadow directly beneath the helicopter!
+    draw_heli_shadow(mut s, mut fb)
+
+    let flash = p.hit_flash > 0.0f32
+    let body_r = if flash { 248u8 } else { 78u8 }
+    let body_g = if flash { 108u8 } else { 114u8 }
+    let body_b = if flash { 92u8 } else { 96u8 }
+
+    let belly_r = if flash { 220u8 } else { 54u8 }
+    let belly_g = if flash { 86u8 } else { 78u8 }
+    let belly_b = if flash { 72u8 } else { 68u8 }
+
+    let glass_r = 122u8
+    let glass_g = 216u8
+    let glass_b = 250u8
+
+    // Key 3D fuselage vertices
+    let nose = heli_world_pt(p, 0.0f32, -0.45f32, 5.4f32)
+    let f_top_l = heli_world_pt(p, -1.25f32, 1.15f32, 2.2f32)
+    let f_top_r = heli_world_pt(p, 1.25f32, 1.15f32, 2.2f32)
+    let f_bot_l = heli_world_pt(p, -1.55f32, -1.15f32, 2.4f32)
+    let f_bot_r = heli_world_pt(p, 1.55f32, -1.15f32, 2.4f32)
+
+    let m_top_l = heli_world_pt(p, -1.45f32, 1.45f32, -1.4f32)
+    let m_top_r = heli_world_pt(p, 1.45f32, 1.45f32, -1.4f32)
+    let m_bot_l = heli_world_pt(p, -1.65f32, -1.25f32, -1.8f32)
+    let m_bot_r = heli_world_pt(p, 1.65f32, -1.25f32, -1.8f32)
+
+    let tail_tip = heli_world_pt(p, 0.0f32, 0.75f32, -7.8f32)
+    let tail_bot = heli_world_pt(p, 0.0f32, 0.15f32, -7.5f32)
+
+    // Sleek reflective canopy glass (nose -> front roof)
+    draw_shaded_tri(mut s, mut fb, nose, f_top_l, f_top_r, glass_r, glass_g, glass_b, true)
+    draw_shaded_tri(mut s, mut fb, nose, f_bot_l, f_top_l, glass_r, glass_g, glass_b, true)
+    draw_shaded_tri(mut s, mut fb, nose, f_top_r, f_bot_r, glass_r, glass_g, glass_b, true)
+    // Nose underside
+    draw_shaded_tri(mut s, mut fb, nose, f_bot_r, f_bot_l, belly_r, belly_g, belly_b, true)
+
+    // Mid-fuselage roof, sides & belly
+    draw_shaded_tri(mut s, mut fb, f_top_l, m_top_l, m_top_r, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, f_top_l, m_top_r, f_top_r, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, f_bot_l, m_bot_l, m_top_l, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, f_bot_l, m_top_l, f_top_l, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, f_top_r, m_top_r, m_bot_r, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, f_top_r, m_bot_r, f_bot_r, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, f_bot_l, f_bot_r, m_bot_r, belly_r, belly_g, belly_b, true)
+    draw_shaded_tri(mut s, mut fb, f_bot_l, m_bot_r, m_bot_l, belly_r, belly_g, belly_b, true)
+
+    // Tapered angular tail boom
+    draw_shaded_tri(mut s, mut fb, m_top_l, tail_tip, m_top_r, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, m_top_l, m_bot_l, tail_bot, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, m_top_l, tail_bot, tail_tip, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, m_top_r, tail_tip, tail_bot, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, m_top_r, tail_bot, m_bot_r, body_r, body_g, body_b, true)
+    draw_shaded_tri(mut s, mut fb, m_bot_l, m_bot_r, tail_bot, belly_r, belly_g, belly_b, true)
+
+    // Swept vertical tail fin with yellow/orange squadron flash!
+    let fin_b = heli_world_pt(p, 0.0f32, 0.65f32, -5.8f32)
+    let fin_t = heli_world_pt(p, 0.0f32, 2.85f32, -8.2f32)
+    let fin_m = heli_world_pt(p, 0.0f32, 2.45f32, -7.2f32)
+    draw_shaded_tri(mut s, mut fb, fin_b, tail_tip, fin_t, 234u8, 178u8, 36u8, true)
+    draw_shaded_tri(mut s, mut fb, fin_b, fin_t, fin_m, 234u8, 178u8, 36u8, true)
+
+    // Stub weapon wings + red-tipped missile pods
+    let wl0 = heli_world_pt(p, -1.5f32, -0.35f32, 1.1f32)
+    let wl1 = heli_world_pt(p, -1.5f32, -0.35f32, -0.5f32)
+    let wl2 = heli_world_pt(p, -3.5f32, -0.65f32, -0.2f32)
+    let wl3 = heli_world_pt(p, -3.5f32, -0.65f32, 0.8f32)
+    draw_shaded_tri(mut s, mut fb, wl0, wl1, wl2, 62u8, 76u8, 72u8, true)
+    draw_shaded_tri(mut s, mut fb, wl0, wl2, wl3, 62u8, 76u8, 72u8, true)
+
+    let wr0 = heli_world_pt(p, 1.5f32, -0.35f32, 1.1f32)
+    let wr1 = heli_world_pt(p, 1.5f32, -0.35f32, -0.5f32)
+    let wr2 = heli_world_pt(p, 3.5f32, -0.65f32, -0.2f32)
+    let wr3 = heli_world_pt(p, 3.5f32, -0.65f32, 0.8f32)
+    draw_shaded_tri(mut s, mut fb, wr0, wr2, wr1, 62u8, 76u8, 72u8, true)
+    draw_shaded_tri(mut s, mut fb, wr0, wr3, wr2, 62u8, 76u8, 72u8, true)
+
+    // Twin Landing Skids
+    let skl_f = heli_world_pt(p, -1.75f32, -2.25f32, 2.5f32)
+    let skl_b = heli_world_pt(p, -1.75f32, -2.25f32, -2.2f32)
+    let skl_t = heli_world_pt(p, -1.45f32, -1.95f32, 0.2f32)
+    draw_shaded_tri(mut s, mut fb, skl_f, skl_b, skl_t, 52u8, 56u8, 62u8, true)
+
+    let skr_f = heli_world_pt(p, 1.75f32, -2.25f32, 2.5f32)
+    let skr_b = heli_world_pt(p, 1.75f32, -2.25f32, -2.2f32)
+    let skr_t = heli_world_pt(p, 1.45f32, -1.95f32, 0.2f32)
+    draw_shaded_tri(mut s, mut fb, skr_f, skr_t, skr_b, 52u8, 56u8, 62u8, true)
+
+    // Rotor mast + rapidly spinning 4-blade main rotor!
+    let mast_b = heli_world_pt(p, 0.0f32, 1.35f32, 0.2f32)
+    let mast_t = heli_world_pt(p, 0.0f32, 2.25f32, 0.2f32)
+    let mast_s = heli_world_pt(p, 0.35f32, 1.35f32, 0.2f32)
+    draw_shaded_tri(mut s, mut fb, mast_b, mast_t, mast_s, 180u8, 186u8, 196u8, true)
+
+    let r_len = 6.8f32
+    let r_wid = 0.42f32
+    for b in 0i32..2i32 {
+        let ang = p.rotor_ang + b.to_f32() * 1.570796f32
+        let ca = std.f32.cos(ang)
+        let sa = std.f32.sin(ang)
+        let bx = ca * r_len
+        let bz = sa * r_len
+        let px_w = -sa * r_wid
+        let pz_w = ca * r_wid
+
+        let a0 = heli_world_pt(p, -bx + px_w, 2.28f32, 0.2f32 - bz + pz_w)
+        let a1 = heli_world_pt(p, -bx - px_w, 2.28f32, 0.2f32 - bz - pz_w)
+        let a2 = heli_world_pt(p, bx - px_w, 2.28f32, 0.2f32 + bz - pz_w)
+        let a3 = heli_world_pt(p, bx + px_w, 2.28f32, 0.2f32 + bz + pz_w)
+        draw_tri_3d(mut s, mut fb, a0, a1, a2, 42u8, 46u8, 52u8, true)
+        draw_tri_3d(mut s, mut fb, a0, a2, a3, 42u8, 46u8, 52u8, true)
+
+        // Bright yellow blade tips!
+        let tip0 = heli_world_pt(p, bx * 0.86f32 + px_w, 2.30f32, 0.2f32 + bz * 0.86f32 + pz_w)
+        let tip1 = heli_world_pt(p, bx * 0.86f32 - px_w, 2.30f32, 0.2f32 + bz * 0.86f32 - pz_w)
+        draw_tri_3d(mut s, mut fb, tip0, tip1, a2, 242u8, 214u8, 46u8, true)
+    }
+
+    // Spinning tail rotor
+    let tr_a = p.rotor_ang * 1.9f32
+    let tr_dy = std.f32.cos(tr_a) * 1.45f32
+    let tr_dz = std.f32.sin(tr_a) * 1.45f32
+    let tr0 = heli_world_pt(p, 0.42f32, 1.55f32 + tr_dy, -7.5f32 + tr_dz)
+    let tr1 = heli_world_pt(p, 0.42f32, 1.55f32 - tr_dy, -7.5f32 - tr_dz)
+    let tr2 = heli_world_pt(p, 0.42f32, 1.55f32 - tr_dz * 0.22f32, -7.5f32 + tr_dy * 0.22f32)
+    draw_tri_3d(mut s, mut fb, tr0, tr1, tr2, 216u8, 224u8, 232u8, true)
+}
+
+fn draw_targets(mut s: GameState, mut fb: [u8]) {
+    let n = s.targets.len()
+    for i in 0u64..n {
+        let t = s.targets[i]
+        // Quick distance cull
+        let dz = t.z - s.cam_z
+        if dz < 4.0f32 || dz > 335.0f32 {
+            continue
+        }
+        let dx = abs_f32(t.x - s.cam_x)
+        if dx > dz * 0.95f32 + 40.0f32 {
+            continue
+        }
+
+        if !t.alive {
+            // Destroyed scorched rubble mound (boats sink beneath the waves!)
+            if t.kind != TGT_BOAT {
+                let p0 = v3(t.x - 4.0f32, t.y, t.z - 3.5f32)
+                let p1 = v3(t.x + 4.2f32, t.y, t.z - 3.0f32)
+                let p2 = v3(t.x + 3.6f32, t.y, t.z + 3.8f32)
+                let p3 = v3(t.x - 3.8f32, t.y, t.z + 3.6f32)
+                let top = v3(t.x, t.y + 2.4f32, t.z)
+                draw_shaded_tri(mut s, mut fb, p0, p1, top, 52u8, 48u8, 46u8, true)
+                draw_shaded_tri(mut s, mut fb, p1, p2, top, 44u8, 42u8, 40u8, true)
+                draw_shaded_tri(mut s, mut fb, p2, p3, top, 50u8, 46u8, 44u8, true)
+                draw_shaded_tri(mut s, mut fb, p3, p0, top, 46u8, 44u8, 42u8, true)
+            }
+            continue
+        }
+
+        let hf = t.hit_flash > 0.0f32
+
+        if t.kind == TGT_RADAR {
+            // Concrete bunker base + rotating radar dish + blinking red beacon!
+            let br = if hf { 255u8 } else { 184u8 }
+            let bg = if hf { 180u8 } else { 188u8 }
+            let bb = if hf { 160u8 } else { 196u8 }
+            draw_box_3d(mut s, mut fb, t.x, t.y + 1.8f32, t.z, 4.2f32, 1.8f32, 4.2f32, 0.0f32, br, bg, bb)
+            draw_box_3d(mut s, mut fb, t.x, t.y + 4.4f32, t.z, 1.1f32, 1.6f32, 1.1f32, t.yaw, 120u8, 128u8, 138u8)
+            // Angled parabolic dish
+            let sy = std.f32.sin(t.yaw)
+            let cy = std.f32.cos(t.yaw)
+            let rx = cy * 4.4f32
+            let rz = -sy * 4.4f32
+            let fx = sy * 1.8f32
+            let fz = cy * 1.8f32
+            let d_mid = v3(t.x, t.y + 6.8f32, t.z)
+            let d_l = v3(t.x - rx + fx, t.y + 7.2f32, t.z - rz + fz)
+            let d_r = v3(t.x + rx + fx, t.y + 7.2f32, t.z + rz + fz)
+            let d_t = v3(t.x + fx * 0.8f32, t.y + 9.4f32, t.z + fz * 0.8f32)
+            let d_b = v3(t.x - fx * 0.4f32, t.y + 5.2f32, t.z - fz * 0.4f32)
+            let dr = if hf { 255u8 } else { 232u8 }
+            let dg = if hf { 120u8 } else { 238u8 }
+            let db = if hf { 120u8 } else { 246u8 }
+            draw_shaded_tri(mut s, mut fb, d_mid, d_l, d_t, dr, dg, db, true)
+            draw_shaded_tri(mut s, mut fb, d_mid, d_t, d_r, dr, dg, db, true)
+            draw_shaded_tri(mut s, mut fb, d_mid, d_b, d_l, 168u8, 194u8, 224u8, true)
+            draw_shaded_tri(mut s, mut fb, d_mid, d_r, d_b, 168u8, 194u8, 224u8, true)
+            // Red top emitter tip
+            draw_box_3d(mut s, mut fb, t.x + fx * 1.5f32, t.y + 7.4f32, t.z + fz * 1.5f32, 0.65f32, 0.65f32, 0.65f32, 0.0f32, 245u8, 52u8, 42u8)
+        } else if t.kind == TGT_SAM {
+            // Armored SAM missile battery with twin red-tipped rockets!
+            let br = if hf { 255u8 } else { 112u8 }
+            let bg = if hf { 150u8 } else { 124u8 }
+            let bb = if hf { 110u8 } else { 84u8 }
+            draw_box_3d(mut s, mut fb, t.x, t.y + 1.2f32, t.z, 4.4f32, 1.2f32, 4.4f32, 0.0f32, 118u8, 112u8, 96u8)
+            draw_box_3d(mut s, mut fb, t.x, t.y + 3.2f32, t.z, 2.6f32, 1.5f32, 2.8f32, t.yaw, br, bg, bb)
+            let sy = std.f32.sin(t.yaw)
+            let cy = std.f32.cos(t.yaw)
+            // Twin angled SAM missiles
+            for side_i in 0i32..2i32 {
+                let sgn = if side_i == 0i32 { -1.6f32 } else { 1.6f32 }
+                let ox = cy * sgn
+                let oz = -sy * sgn
+                let m0 = v3(t.x + ox - sy * 1.5f32, t.y + 3.4f32, t.z + oz - cy * 1.5f32)
+                let m1 = v3(t.x + ox + sy * 3.4f32, t.y + 6.4f32, t.z + oz + cy * 3.4f32)
+                let m2 = v3(t.x + ox + cy * 0.65f32, t.y + 4.4f32, t.z + oz - sy * 0.65f32)
+                draw_shaded_tri(mut s, mut fb, m0, m1, m2, 232u8, 234u8, 238u8, true)
+                draw_box_3d(mut s, mut fb, m1.x, m1.y, m1.z, 0.65f32, 0.65f32, 0.65f32, t.yaw, 236u8, 46u8, 38u8)
+            }
+        } else if t.kind == TGT_BOAT {
+            // Sleek naval patrol gunboat with pointed bow, red waterline & bridge!
+            let sy = std.f32.sin(t.yaw)
+            let cy = std.f32.cos(t.yaw)
+            let rx = cy * 2.8f32
+            let rz = -sy * 2.8f32
+            let fx = sy * 6.8f32
+            let fz = cy * 6.8f32
+
+            let hr = if hf { 255u8 } else { 142u8 }
+            let hg = if hf { 150u8 } else { 150u8 }
+            let hb = if hf { 140u8 } else { 164u8 }
+
+            // Pointed bow hull
+            let bow = v3(t.x + fx * 1.25f32, t.y + 1.5f32, t.z + fz * 1.25f32)
+            let bow_l = v3(t.x + fx * 0.5f32 - rx, t.y + 1.2f32, t.z + fz * 0.5f32 - rz)
+            let bow_r = v3(t.x + fx * 0.5f32 + rx, t.y + 1.2f32, t.z + fz * 0.5f32 + rz)
+            let st_l = v3(t.x - fx * 0.8f32 - rx, t.y + 1.1f32, t.z - fz * 0.8f32 - rz)
+            let st_r = v3(t.x - fx * 0.8f32 + rx, t.y + 1.1f32, t.z - fz * 0.8f32 + rz)
+            let bow_w = v3(t.x + fx * 1.1f32, t.y, t.z + fz * 1.1f32)
+            let st_wl = v3(t.x - fx * 0.8f32 - rx * 0.85f32, t.y, t.z - fz * 0.8f32 - rz * 0.85f32)
+            let st_wr = v3(t.x - fx * 0.8f32 + rx * 0.85f32, t.y, t.z - fz * 0.8f32 + rz * 0.85f32)
+
+            draw_shaded_tri(mut s, mut fb, bow, bow_l, bow_r, hr, hg, hb, true)
+            draw_shaded_tri(mut s, mut fb, bow_l, st_l, st_r, hr, hg, hb, true)
+            draw_shaded_tri(mut s, mut fb, bow_l, st_r, bow_r, hr, hg, hb, true)
+            // Red hull sides
+            draw_shaded_tri(mut s, mut fb, bow, bow_w, bow_l, 198u8, 48u8, 42u8, true)
+            draw_shaded_tri(mut s, mut fb, bow, bow_r, bow_w, 198u8, 48u8, 42u8, true)
+            draw_shaded_tri(mut s, mut fb, bow_l, st_wl, st_l, 184u8, 44u8, 38u8, true)
+            draw_shaded_tri(mut s, mut fb, bow_r, st_r, st_wr, 184u8, 44u8, 38u8, true)
+            // White bridge cabin + gun turret
+            draw_box_3d(mut s, mut fb, t.x - sy * 1.2f32, t.y + 2.6f32, t.z - cy * 1.2f32, 1.8f32, 1.4f32, 2.2f32, t.yaw, 226u8, 232u8, 240u8)
+            draw_box_3d(mut s, mut fb, t.x + sy * 2.8f32, t.y + 2.1f32, t.z + cy * 2.8f32, 1.1f32, 0.8f32, 1.2f32, t.yaw, 92u8, 98u8, 108u8)
+        } else if t.kind == TGT_DEPOT {
+            // Twin silver-white fuel silos with bold red/orange hazard stripes!
+            let sr = if hf { 255u8 } else { 226u8 }
+            let sg = if hf { 140u8 } else { 228u8 }
+            let sb = if hf { 110u8 } else { 232u8 }
+            draw_box_3d(mut s, mut fb, t.x - 2.8f32, t.y + 2.8f32, t.z, 2.2f32, 2.8f32, 2.2f32, 0.0f32, sr, sg, sb)
+            draw_box_3d(mut s, mut fb, t.x - 2.8f32, t.y + 3.8f32, t.z, 2.35f32, 0.65f32, 2.35f32, 0.0f32, 236u8, 86u8, 28u8)
+            draw_box_3d(mut s, mut fb, t.x + 2.8f32, t.y + 2.8f32, t.z + 1.0f32, 2.2f32, 2.8f32, 2.2f32, 0.0f32, sr, sg, sb)
+            draw_box_3d(mut s, mut fb, t.x + 2.8f32, t.y + 3.8f32, t.z + 1.0f32, 2.35f32, 0.65f32, 2.35f32, 0.0f32, 236u8, 86u8, 28u8)
+        } else {
+            // Volcano Armored Fortress Citadel with rotating dual flak turret!
+            let fr = if hf { 255u8 } else { 102u8 }
+            let fg = if hf { 120u8 } else { 104u8 }
+            let fb_c = if hf { 110u8 } else { 118u8 }
+            draw_box_3d(mut s, mut fb, t.x, t.y + 2.4f32, t.z, 5.2f32, 2.4f32, 5.2f32, 0.0f32, fr, fg, fb_c)
+            draw_box_3d(mut s, mut fb, t.x, t.y + 5.2f32, t.z, 3.2f32, 1.4f32, 3.2f32, t.yaw, 76u8, 80u8, 92u8)
+            // Glowing red fortress visor & dual cannon barrels
+            let sy = std.f32.sin(t.yaw)
+            let cy = std.f32.cos(t.yaw)
+            draw_box_3d(mut s, mut fb, t.x + sy * 3.8f32, t.y + 5.6f32, t.z + cy * 3.8f32, 1.2f32, 0.55f32, 2.4f32, t.yaw, 236u8, 64u8, 44u8)
+        }
+    }
+}
+
+fn draw_projectiles_and_particles(mut s: GameState, mut fb: [u8]) {
+    // 3D Particles (sparks, fireballs, smoke puffs, flying flat-shaded debris, water splashes!)
+    for i in 0u64..s.particles.len() {
+        let pt = s.particles[i]
+        if !pt.active { continue }
+        let vp = world_to_view(v3(pt.x, pt.y, pt.z), s.cam_x, s.cam_y, s.cam_z)
+        if vp.z < NEAR_Z || vp.z > 320.0f32 { continue }
+        let sp = project_view(vp)
+        let rad = max_f32(1.0f32, (pt.size * FOCAL * sp.inv_z) * 0.48f32)
+        let cx = sp.x.to_i32()
+        let cy = sp.y.to_i32()
+
+        if pt.kind == PART_DEBRIS {
+            // Spinning angular 3D flat-shaded debris shard!
+            let ang = pt.life * 9.0f32 + i.to_f32()
+            let ca = std.f32.cos(ang) * rad
+            let sa = std.f32.sin(ang) * rad
+            let v0 = ScreenVtx { x: sp.x + ca, y: sp.y + sa, inv_z: sp.inv_z }
+            let v1 = ScreenVtx { x: sp.x - sa * 0.8f32, y: sp.y + ca * 0.8f32, inv_z: sp.inv_z }
+            let v2 = ScreenVtx { x: sp.x - ca * 0.7f32, y: sp.y - sa * 0.7f32, inv_z: sp.inv_z }
+            raster_tri_z(mut fb, mut s.zbuf, v0, v1, v2, pt.r, pt.g, pt.b, true)
+        } else {
+            let ir = min_f32(8.0f32, rad).to_i32()
+            let alpha = if pt.kind == PART_SMOKE {
+                clamp_f32((pt.life / pt.max_life) * 175.0f32, 24.0f32, 185.0f32).to_u32()
+            } else {
+                235u32
+            }
+            let dy = -ir
+            while dy <= ir {
+                let dx = -ir
+                while dx <= ir {
+                    if dx * dx + dy * dy <= ir * ir + 1i32 {
+                        let px = cx + dx
+                        let py = cy + dy
+                        if px >= 0i32 && py >= 0i32 && px < VIEW_W.to_i32() && py < VIEW_H.to_i32() {
+                            let idx = py.to_u64() * VIEW_W + px.to_u64()
+                            if sp.inv_z >= s.zbuf[idx] {
+                                if alpha >= 230u32 {
+                                    put_px(mut fb, px, py, pt.r, pt.g, pt.b)
+                                } else {
+                                    blend_px(mut fb, px, py, pt.r, pt.g, pt.b, alpha)
+                                }
+                            }
+                        }
+                    }
+                    dx = dx + 1i32
+                }
+                dy = dy + 1i32
+            }
+        }
+    }
+
+    // 3D Projectiles (Vulcan tracers, missiles, enemy flak/SAMs)
+    for i in 0u64..s.projectiles.len() {
+        let pr = s.projectiles[i]
+        if !pr.active { continue }
+        let vp = world_to_view(v3(pr.x, pr.y, pr.z), s.cam_x, s.cam_y, s.cam_z)
+        if vp.z < NEAR_Z || vp.z > 320.0f32 { continue }
+        let tail_w = v3(pr.x - pr.vx * 0.035f32, pr.y - pr.vy * 0.035f32, pr.z - pr.vz * 0.035f32)
+        let vt = world_to_view(tail_w, s.cam_x, s.cam_y, s.cam_z)
+        let sp = project_view(vp)
+        let sx = sp.x.to_i32()
+        let sy = sp.y.to_i32()
+
+        let (cr, cg, cb) = if pr.is_enemy {
+            (255u8, 72u8, 48u8)
+        } else if pr.is_missile {
+            (255u8, 224u8, 128u8)
+        } else {
+            (255u8, 246u8, 148u8)
+        }
+
+        if vt.z >= NEAR_Z {
+            let st = project_view(vt)
+            draw_line_2d(mut fb, st.x.to_i32(), st.y.to_i32(), sx, sy, cr, cg, cb)
+        }
+        let rad = if pr.is_missile || pr.is_enemy { 2i32 } else { 1i32 }
+        let dy = -rad
+        while dy <= rad {
+            let dx = -rad
+            while dx <= rad {
+                put_px(mut fb, sx + dx, sy + dy, cr, cg, cb)
+                dx = dx + 1i32
+            }
+            dy = dy + 1i32
+        }
+    }
+}
+
+fn draw_aim_reticle(s: GameState, mut fb: [u8]) {
+    if s.phase != PHASE_PLAYING || s.player.on_pad {
+        return
+    }
+    let vp = world_to_view(v3(s.player.aim_x, s.player.aim_y, s.player.aim_z), s.cam_x, s.cam_y, s.cam_z)
+    if vp.z < NEAR_Z || vp.z > 310.0f32 {
+        return
+    }
+    let sp = project_view(vp)
+    let cx = sp.x.to_i32()
+    let cy = sp.y.to_i32()
+    let locked = s.player.lock_idx >= 0i32
+    let (r, g, b) = if locked {
+        if ((s.time * 10.0f32).to_i32() & 1i32) == 0i32 { (255u8, 56u8, 44u8) } else { (255u8, 224u8, 64u8) }
+    } else {
+        (96u8, 240u8, 212u8)
+    }
+    let sz = if locked { 8i32 } else { 5i32 }
+    // Crisp corner-bracket reticle
+    draw_line_2d(mut fb, cx - sz, cy - sz, cx - sz + 3i32, cy - sz, r, g, b)
+    draw_line_2d(mut fb, cx - sz, cy - sz, cx - sz, cy - sz + 3i32, r, g, b)
+    draw_line_2d(mut fb, cx + sz, cy - sz, cx + sz - 3i32, cy - sz, r, g, b)
+    draw_line_2d(mut fb, cx + sz, cy - sz, cx + sz, cy - sz + 3i32, r, g, b)
+    draw_line_2d(mut fb, cx - sz, cy + sz, cx - sz + 3i32, cy + sz, r, g, b)
+    draw_line_2d(mut fb, cx - sz, cy + sz, cx - sz, cy + sz - 3i32, r, g, b)
+    draw_line_2d(mut fb, cx + sz, cy + sz, cx + sz - 3i32, cy + sz, r, g, b)
+    draw_line_2d(mut fb, cx + sz, cy + sz, cx + sz, cy + sz - 3i32, r, g, b)
+    put_px(mut fb, cx, cy, r, g, b)
+}
+
+fn draw_radar_minimap(s: GameState, mut fb: [u8]) {
+    let rx0 = 408i32
+    let ry0 = 8i32
+    let rw = 64i32
+    let rh = 64i32
+
+    // Radar bezel
+    let bx = rx0 - 2i32
+    while bx <= rx0 + rw + 1i32 {
+        put_px(mut fb, bx, ry0 - 2i32, 92u8, 178u8, 152u8)
+        put_px(mut fb, bx, ry0 + rh + 1i32, 92u8, 178u8, 152u8)
+        put_px(mut fb, bx, ry0 - 1i32, 16u8, 28u8, 26u8)
+        put_px(mut fb, bx, ry0 + rh, 16u8, 28u8, 26u8)
+        bx = bx + 1i32
+    }
+    let by = ry0 - 2i32
+    while by <= ry0 + rh + 1i32 {
+        put_px(mut fb, rx0 - 2i32, by, 92u8, 178u8, 152u8)
+        put_px(mut fb, rx0 + rw + 1i32, by, 92u8, 178u8, 152u8)
+        put_px(mut fb, rx0 - 1i32, by, 16u8, 28u8, 26u8)
+        put_px(mut fb, rx0 + rw, by, 16u8, 28u8, 26u8)
+        by = by + 1i32
+    }
+
+    // Terrain map (North at top of minimap!)
+    for gz in 0u64..GRID_N {
+        let py = ry0 + (GRID_CELLS - gz).to_i32()
+        for gx in 0u64..GRID_N {
+            let px = rx0 + gx.to_i32()
+            let idx = gz * GRID_N + gx
+            let h = s.heights[idx]
+            let flag = s.tile_flags[idx]
+            let (r, g, b) = if flag == TILE_HELIPAD {
+                (76u8, 246u8, 112u8)
+            } else if flag == TILE_LAVA {
+                (238u8, 92u8, 28u8)
+            } else if h <= 0.08f32 {
+                (12u8, 34u8, 62u8)
+            } else if h <= 12.0f32 {
+                (38u8, 108u8, 52u8)
+            } else if h <= 24.0f32 {
+                (64u8, 136u8, 66u8)
+            } else {
+                (118u8, 128u8, 136u8)
+            }
+            blend_px(mut fb, px, py, r, g, b, 215u32)
+        }
+    }
+
+    // Home Helipad bright green cross
+    let pad_px = rx0 + clamp_f32(s.pad_x / TILE_SIZE, 1.0f32, 62.0f32).to_i32()
+    let pad_py = ry0 + (63i32 - clamp_f32(s.pad_z / TILE_SIZE, 1.0f32, 62.0f32).to_i32())
+    put_px(mut fb, pad_px, pad_py, 110u8, 255u8, 128u8)
+    put_px(mut fb, pad_px - 1i32, pad_py, 68u8, 236u8, 96u8)
+    put_px(mut fb, pad_px + 1i32, pad_py, 68u8, 236u8, 96u8)
+    put_px(mut fb, pad_px, pad_py - 1i32, 68u8, 236u8, 96u8)
+    put_px(mut fb, pad_px, pad_py + 1i32, 68u8, 236u8, 96u8)
+
+    // Blinking enemy target blips
+    let blink = ((s.time * 6.0f32).to_i32() & 1i32) == 0i32
+    for i in 0u64..s.targets.len() {
+        let t = s.targets[i]
+        if !t.alive { continue }
+        let tx = rx0 + clamp_f32(t.x / TILE_SIZE, 1.0f32, 62.0f32).to_i32()
+        let ty = ry0 + (63i32 - clamp_f32(t.z / TILE_SIZE, 1.0f32, 62.0f32).to_i32())
+        let (tr, tg, tb) = if t.kind == TGT_BOAT {
+            if blink { (255u8, 220u8, 64u8) } else { (220u8, 150u8, 32u8) }
+        } else {
+            if blink { (255u8, 54u8, 48u8) } else { (186u8, 32u8, 32u8) }
+        }
+        put_px(mut fb, tx, ty, tr, tg, tb)
+        put_px(mut fb, tx + 1i32, ty, tr, tg, tb)
+        put_px(mut fb, tx, ty + 1i32, tr, tg, tb)
+        put_px(mut fb, tx + 1i32, ty + 1i32, tr, tg, tb)
+    }
+
+    // Player chopper blip + heading nose vector
+    let p_px = rx0 + clamp_f32(s.player.x / TILE_SIZE, 1.0f32, 62.0f32).to_i32()
+    let p_py = ry0 + (63i32 - clamp_f32(s.player.z / TILE_SIZE, 1.0f32, 62.0f32).to_i32())
+    let hx = p_px + (std.f32.sin(s.player.yaw) * 4.5f32).to_i32()
+    let hy = p_py - (std.f32.cos(s.player.yaw) * 4.5f32).to_i32()
+    draw_line_2d(mut fb, p_px, p_py, hx, hy, 128u8, 248u8, 255u8)
+    put_px(mut fb, p_px, p_py, 255u8, 255u8, 255u8)
+    put_px(mut fb, p_px - 1i32, p_py, 255u8, 255u8, 255u8)
+    put_px(mut fb, p_px + 1i32, p_py, 255u8, 255u8, 255u8)
+    put_px(mut fb, p_px, p_py - 1i32, 255u8, 255u8, 255u8)
+    put_px(mut fb, p_px, p_py + 1i32, 255u8, 255u8, 255u8)
+}
+
+fn draw_cockpit_bars(s: GameState, mut fb: [u8]) {
+    // Minimal crisp Amiga corner gauges (top-left: Armor & Fuel bars + red hit border)
+    let bx = 8i32
+    let by = 8i32
+    let bw = 62i32
+
+    // Armor bar (green/amber/red)
+    let arm_w = clamp_f32(s.player.armor / 100.0f32, 0.0f32, 1.0f32) * bw.to_f32()
+    let (ar, ag, ab) = if s.player.armor > 50.0f32 {
+        (72u8, 224u8, 112u8)
+    } else if s.player.armor > 25.0f32 {
+        (242u8, 188u8, 48u8)
+    } else {
+        (245u8, 62u8, 54u8)
+    }
+    let x = 0i32
+    while x < bw + 2i32 {
+        let y = 0i32
+        while y < 7i32 {
+            if x == 0i32 || y == 0i32 || x == bw + 1i32 || y == 6i32 {
+                blend_px(mut fb, bx + x, by + y, 160u8, 188u8, 198u8, 180u32)
+            } else if x <= arm_w.to_i32() {
+                put_px(mut fb, bx + x, by + y, ar, ag, ab)
+            } else {
+                blend_px(mut fb, bx + x, by + y, 18u8, 26u8, 32u8, 180u32)
+            }
+            y = y + 1i32
+        }
+        x = x + 1i32
+    }
+
+    // Fuel bar (cyan/amber)
+    let fuel_w = clamp_f32(s.player.fuel / 100.0f32, 0.0f32, 1.0f32) * bw.to_f32()
+    let (fr, fg, fb_c) = if s.player.fuel > 25.0f32 {
+        (68u8, 196u8, 242u8)
+    } else {
+        (248u8, 112u8, 46u8)
+    }
+    let fx = 0i32
+    while fx < bw + 2i32 {
+        let fy = 0i32
+        while fy < 7i32 {
+            if fx == 0i32 || fy == 0i32 || fx == bw + 1i32 || fy == 6i32 {
+                blend_px(mut fb, bx + fx, by + 10i32 + fy, 160u8, 188u8, 198u8, 180u32)
+            } else if fx <= fuel_w.to_i32() {
+                put_px(mut fb, bx + fx, by + 10i32 + fy, fr, fg, fb_c)
+            } else {
+                blend_px(mut fb, bx + fx, by + 10i32 + fy, 18u8, 26u8, 32u8, 180u32)
+            }
+            fy = fy + 1i32
+        }
+        fx = fx + 1i32
+    }
+
+    // Missile count pips below fuel bar
+    for m in 0u32..s.player.max_missiles {
+        let mx = bx + (m.to_i32()) * 5i32
+        let my = by + 20i32
+        let (mr, mg, mb) = if m < s.player.missiles {
+            (250u8, 196u8, 56u8)
+        } else {
+            (46u8, 56u8, 66u8)
+        }
+        put_px(mut fb, mx, my, mr, mg, mb)
+        put_px(mut fb, mx + 1i32, my, mr, mg, mb)
+        put_px(mut fb, mx + 2i32, my, mr, mg, mb)
+        put_px(mut fb, mx, my + 1i32, mr, mg, mb)
+        put_px(mut fb, mx + 1i32, my + 1i32, mr, mg, mb)
+        put_px(mut fb, mx + 2i32, my + 1i32, mr, mg, mb)
+        put_px(mut fb, mx + 1i32, my - 1i32, if m < s.player.missiles { 242u8 } else { 46u8 }, if m < s.player.missiles { 62u8 } else { 56u8 }, if m < s.player.missiles { 48u8 } else { 66u8 })
+    }
+
+    // Red damage flash vignette on screen border
+    if s.player.hit_flash > 0.0f32 {
+        let a = clamp_f32(s.player.hit_flash * 480.0f32, 0.0f32, 165.0f32).to_u32()
+        for t in 0i32..4i32 {
+            let x0 = 0i32
+            while x0 < VIEW_W.to_i32() {
+                blend_px(mut fb, x0, t, 255u8, 36u8, 28u8, a)
+                blend_px(mut fb, x0, VIEW_H.to_i32() - 1i32 - t, 255u8, 36u8, 28u8, a)
+                x0 = x0 + 1i32
+            }
+            let y0 = 0i32
+            while y0 < VIEW_H.to_i32() {
+                blend_px(mut fb, t, y0, 255u8, 36u8, 28u8, a)
+                blend_px(mut fb, VIEW_W.to_i32() - 1i32 - t, y0, 255u8, 36u8, 28u8, a)
+                y0 = y0 + 1i32
+            }
+        }
+    }
+}
+
+pub fn render_frame(mut s: GameState, mut fb: [u8]) {
+    draw_sky_and_clear(mut s, mut fb)
+    draw_terrain(mut s, mut fb)
+    draw_targets(mut s, mut fb)
+    draw_helicopter(mut s, mut fb)
+    draw_projectiles_and_particles(mut s, mut fb)
+    draw_aim_reticle(s, mut fb)
+    draw_radar_minimap(s, mut fb)
+    draw_cockpit_bars(s, mut fb)
+}

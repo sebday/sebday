@@ -1,0 +1,630 @@
+namespace ssg
+
+pub struct ParsedFrontmatter {
+    pub title: str,
+    pub date: str,
+    pub description: str,
+    pub tags: Vec<str>,
+    pub draft: bool,
+    pub featured: bool,
+    pub body: str,
+}
+
+fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2u64 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'"))) {
+        t[1u64..t.len() - 1u64].clone()
+    } else {
+        t.clone()
+    }
+}
+
+pub fn parse_frontmatter(raw: str) -> ParsedFrontmatter {
+    let title = ""
+    let date = ""
+    let description = ""
+    let tags: Vec<str> = []
+    let draft = false
+    let featured = false
+
+    let lines = raw.lines()
+    if lines.len() < 3u64 || lines[0u64].trim() != "---" {
+        return ParsedFrontmatter {
+            title,
+            date,
+            description,
+            tags,
+            draft,
+            featured,
+            body: raw.clone(),
+        }
+    }
+
+    let end_idx = 0u64
+    let in_tags = false
+    for i in 1u64..lines.len() {
+        let line = lines[i]
+        let trimmed = line.trim()
+        if trimmed == "---" {
+            end_idx = i
+            break
+        }
+        if in_tags && trimmed.starts_with("- ") {
+            let tag = unquote(trimmed[2u64..trimmed.len()].clone())
+            if tag.len() > 0u64 {
+                tags.push(move tag)
+            }
+            continue
+        }
+        in_tags = false
+        if trimmed.starts_with("title:") {
+            title = unquote(trimmed[6u64..trimmed.len()].clone())
+        } else if trimmed.starts_with("pubDatetime:") {
+            let v = unquote(trimmed[12u64..trimmed.len()].clone())
+            date = if v.len() >= 10u64 { v[0u64..10u64].clone() } else { v }
+        } else if trimmed.starts_with("date:") {
+            let v = unquote(trimmed[5u64..trimmed.len()].clone())
+            if date.len() == 0u64 {
+                date = if v.len() >= 10u64 { v[0u64..10u64].clone() } else { v }
+            }
+        } else if trimmed.starts_with("description:") {
+            description = unquote(trimmed[12u64..trimmed.len()].clone())
+        } else if trimmed.starts_with("draft:") {
+            draft = unquote(trimmed[6u64..trimmed.len()].clone()) == "true"
+        } else if trimmed.starts_with("featured:") {
+            featured = unquote(trimmed[9u64..trimmed.len()].clone()) == "true"
+        } else if trimmed.starts_with("tags:") {
+            let rest = trimmed[5u64..trimmed.len()].trim()
+            if rest.len() == 0u64 {
+                in_tags = true
+            } else if rest.starts_with("[") && rest.ends_with("]") {
+                let rest_owned = rest.clone()
+                let inner = rest_owned[1u64..rest_owned.len() - 1u64].clone()
+                let parts = inner.split(",")
+                for p in parts {
+                    let tag = unquote(p.clone())
+                    if tag.len() > 0u64 {
+                        tags.push(move tag)
+                    }
+                }
+            } else {
+                let tag = unquote(rest.clone())
+                if tag.len() > 0u64 {
+                    tags.push(move tag)
+                }
+            }
+        }
+    }
+
+    let body_buf = std.bytes.Bytes.with_capacity(raw.len())
+    if end_idx > 0u64 {
+        for i in (end_idx + 1u64)..lines.len() {
+            body_buf.push_str(lines[i])
+            body_buf.push_byte(10u8)
+        }
+    } else {
+        body_buf.push_str(raw)
+    }
+
+    if tags.len() == 0u64 {
+        tags.push("others")
+    }
+
+    let body = try { body_buf.to_str()? } catch { _ => "" }
+    ParsedFrontmatter { title, date, description, tags, draft, featured, body }
+}
+
+pub fn short_slug(id: str) -> str {
+    // Converts "2026/12/2026-12-28-shed" -> "/2026/12/28-shed/" or "2026/12/28-shed" -> "/2026/12/28-shed/"
+    let parts = id.split("/")
+    if parts.len() == 3u64 {
+        let yr = parts[0u64]
+        let mo = parts[1u64]
+        let leaf = parts[2u64]
+        let prefix = "$yr-$mo-"
+        let clean = if leaf.starts_with(prefix) {
+            leaf[prefix.len()..leaf.len()].clone()
+        } else {
+            leaf.clone()
+        }
+        "/$yr/$mo/$clean/"
+    } else {
+        "/$id/"
+    }
+}
+
+fn find_substr(hay: [u8], needle: [u8], start: u64) -> Option<u64> {
+    let n = needle.len()
+    if n == 0u64 || start + n > hay.len() {
+        return .None
+    }
+    let lim = hay.len() - n
+    let i = start
+    while i <= lim {
+        let ok = true
+        for j in 0u64..n {
+            if hay[i + j] != needle[j] {
+                ok = false
+                break
+            }
+        }
+        if ok {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+fn slice_str(raw: [u8], a: u64, b: u64) -> str {
+    if a >= b || b > raw.len() {
+        return ""
+    }
+    let buf = std.bytes.Bytes.with_capacity(b - a)
+    for i in a..b {
+        buf.push_byte(raw[i])
+    }
+    try { buf.to_str()? } catch { _ => "" }
+}
+
+pub fn extract_first_media(md: str) -> (str, str) {
+    let raw = std.bytes.of_str(md)
+    // Check <video src="...">
+    if find_substr(raw.view_of(), std.bytes.of_str("<video").view_of(), 0u64) is .Some(vpos) {
+        if find_substr(raw.view_of(), std.bytes.of_str("src=\"").view_of(), vpos) is .Some(spos) {
+            let a = spos + 5u64
+            if find_substr(raw.view_of(), std.bytes.of_str("\"").view_of(), a) is .Some(b) {
+                return ("video", slice_str(raw.view_of(), a, b))
+            }
+        }
+    }
+    // Check <img src="...">
+    if find_substr(raw.view_of(), std.bytes.of_str("<img").view_of(), 0u64) is .Some(ipos) {
+        if find_substr(raw.view_of(), std.bytes.of_str("src=\"").view_of(), ipos) is .Some(spos) {
+            let a = spos + 5u64
+            if find_substr(raw.view_of(), std.bytes.of_str("\"").view_of(), a) is .Some(b) {
+                return ("image", slice_str(raw.view_of(), a, b))
+            }
+        }
+    }
+    // Check Markdown ![alt](url)
+    if find_substr(raw.view_of(), std.bytes.of_str("![").view_of(), 0u64) is .Some(mpos) {
+        if find_substr(raw.view_of(), std.bytes.of_str("](").view_of(), mpos) is .Some(spos) {
+            let a = spos + 2u64
+            if find_substr(raw.view_of(), std.bytes.of_str(")").view_of(), a) is .Some(b) {
+                let url = slice_str(raw.view_of(), a, b)
+                if url.starts_with("/") || url.starts_with("http") {
+                    return ("image", url)
+                }
+            }
+        }
+    }
+    ("", "")
+}
+
+fn resolve_wikilink(target: str, permalinks: Map<str, str>) -> str {
+    let t = target.trim()
+    if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("/") {
+        return t.clone()
+    }
+    if permalinks.get_view(t) is .Some(href) {
+        return href.to_owned()
+    }
+    "/$t/"
+}
+
+fn render_inline(line: str, permalinks: Map<str, str>) -> str {
+    let raw = std.bytes.of_str(line)
+    let n = raw.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32u64)
+    let i = 0u64
+
+    while i < n {
+        let b = raw[i]
+
+        // Inline code: `...`
+        if b == 96u8 {
+            if find_substr(raw.view_of(), [96u8], i + 1u64) is .Some(end) {
+                let code = slice_str(raw.view_of(), i + 1u64, end)
+                out.push_str("<code>")
+                out.push_str(escape_html(code))
+                out.push_str("</code>")
+                i = end + 1u64
+                continue
+            }
+        }
+
+        // Obsidian embed ![[file.png]] (skip unresolved vault paste refs cleanly or render if /images/)
+        if b == 33u8 && i + 2u64 < n && raw[i + 1u64] == 91u8 && raw[i + 2u64] == 91u8 {
+            if find_substr(raw.view_of(), [93u8, 93u8], i + 3u64) is .Some(end) {
+                i = end + 2u64
+                continue
+            }
+        }
+
+        // Obsidian wiki-link [[target|label]] or [[target]]
+        if b == 91u8 && i + 1u64 < n && raw[i + 1u64] == 91u8 {
+            if find_substr(raw.view_of(), [93u8, 93u8], i + 2u64) is .Some(end) {
+                let inner = slice_str(raw.view_of(), i + 2u64, end)
+                let parts = inner.split("|")
+                let target = parts[0u64]
+                let label = if parts.len() > 1u64 { parts[1u64] } else { target }
+                let href = resolve_wikilink(target, permalinks)
+                out.push_str("<a href=\"")
+                out.push_str(escape_html(href))
+                out.push_str("\">")
+                out.push_str(escape_html(label))
+                out.push_str("</a>")
+                i = end + 2u64
+                continue
+            }
+        }
+
+        // Markdown image ![alt](src)
+        if b == 33u8 && i + 1u64 < n && raw[i + 1u64] == 91u8 {
+            if find_substr(raw.view_of(), [93u8, 40u8], i + 2u64) is .Some(mid) {
+                if find_substr(raw.view_of(), [41u8], mid + 2u64) is .Some(end) {
+                    let alt = slice_str(raw.view_of(), i + 2u64, mid)
+                    let src = slice_str(raw.view_of(), mid + 2u64, end)
+                    out.push_str("<img src=\"")
+                    out.push_str(escape_html(src))
+                    out.push_str("\" alt=\"")
+                    out.push_str(escape_html(alt))
+                    out.push_str("\" loading=\"lazy\" />")
+                    i = end + 1u64
+                    continue
+                }
+            }
+        }
+
+        // Markdown link [label](url)
+        if b == 91u8 {
+            if find_substr(raw.view_of(), [93u8, 40u8], i + 1u64) is .Some(mid) {
+                if find_substr(raw.view_of(), [41u8], mid + 2u64) is .Some(end) {
+                    let label = slice_str(raw.view_of(), i + 1u64, mid)
+                    let url = slice_str(raw.view_of(), mid + 2u64, end)
+                    out.push_str("<a href=\"")
+                    out.push_str(escape_html(url))
+                    out.push_str("\">")
+                    out.push_str(render_inline(label, permalinks))
+                    out.push_str("</a>")
+                    i = end + 1u64
+                    continue
+                }
+            }
+        }
+
+        // Bold **...**
+        if b == 42u8 && i + 1u64 < n && raw[i + 1u64] == 42u8 {
+            if find_substr(raw.view_of(), [42u8, 42u8], i + 2u64) is .Some(end) {
+                let inner = slice_str(raw.view_of(), i + 2u64, end)
+                out.push_str("<strong>")
+                out.push_str(render_inline(inner, permalinks))
+                out.push_str("</strong>")
+                i = end + 2u64
+                continue
+            }
+        }
+
+        // Italic *...*
+        if b == 42u8 && i + 1u64 < n && raw[i + 1u64] != 32u8 {
+            if find_substr(raw.view_of(), [42u8], i + 1u64) is .Some(end) {
+                if end > i + 1u64 {
+                    let inner = slice_str(raw.view_of(), i + 1u64, end)
+                    out.push_str("<em>")
+                    out.push_str(render_inline(inner, permalinks))
+                    out.push_str("</em>")
+                    i = end + 1u64
+                    continue
+                }
+            }
+        }
+
+        // Raw inline HTML tag passthrough (<a>, <img>, <code>, <br>, <span>, etc.)
+        if b == 60u8 && i + 1u64 < n {
+            let nxt = raw[i + 1u64]
+            let is_tag = (nxt >= 97u8 && nxt <= 122u8) || (nxt >= 65u8 && nxt <= 90u8) || nxt == 47u8
+            if is_tag {
+                if find_substr(raw.view_of(), [62u8], i + 1u64) is .Some(end) {
+                    for k in i..=end {
+                        out.push_byte(raw[k])
+                    }
+                    i = end + 1u64
+                    continue
+                }
+            }
+        }
+
+        // Plain character with HTML escaping
+        if b == 38u8 {
+            out.push_str("&amp;")
+        } else if b == 60u8 {
+            out.push_str("&lt;")
+        } else if b == 62u8 {
+            out.push_str("&gt;")
+        } else {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+
+    try { out.to_str()? } catch { _ => "" }
+}
+
+fn is_ordered_item(trimmed: str) -> Option<str> {
+    let raw = std.bytes.of_str(trimmed)
+    let i = 0u64
+    while i < raw.len() && raw[i] >= 48u8 && raw[i] <= 57u8 {
+        i = i + 1u64
+    }
+    if i > 0u64 && i + 1u64 < raw.len() && raw[i] == 46u8 && raw[i + 1u64] == 32u8 {
+        .Some(slice_str(raw.view_of(), i + 2u64, raw.len()))
+    } else {
+        .None
+    }
+}
+
+pub fn render_markdown(md: str, permalinks: Map<str, str>) -> str {
+    let lines = md.lines()
+    let n = lines.len()
+    let out = std.bytes.Bytes.with_capacity(md.len() * 2u64 + 256u64)
+    let i = 0u64
+
+    while i < n {
+        let line = lines[i]
+        let trimmed = line.trim()
+
+        if trimmed.len() == 0u64 {
+            i = i + 1u64
+            continue
+        }
+
+        // Fenced code block ```lang
+        if trimmed.starts_with("```") {
+            let lang = trimmed[3u64..trimmed.len()].trim()
+            out.push_str("<div class=\"code-wrap\"><pre class=\"astro-code\" tabindex=\"0\"><code")
+            if lang.len() > 0u64 {
+                out.push_str(" class=\"language-")
+                out.push_str(escape_html(lang.clone()))
+                out.push_str("\"")
+            }
+            out.push_str(">")
+            i = i + 1u64
+            while i < n {
+                if lines[i].trim().starts_with("```") {
+                    i = i + 1u64
+                    break
+                }
+                out.push_str(escape_html(lines[i]))
+                out.push_byte(10u8)
+                i = i + 1u64
+            }
+            out.push_str("</code></pre></div>\n")
+            continue
+        }
+
+        // Raw block HTML (<img, <video, <iframe, <div, <details, <p, <figure)
+        if trimmed.starts_with("<img") ||
+           trimmed.starts_with("<video") ||
+           trimmed.starts_with("<iframe") ||
+           trimmed.starts_with("<div") ||
+           trimmed.starts_with("</div") ||
+           trimmed.starts_with("<figure") ||
+           trimmed.starts_with("<details") ||
+           trimmed.starts_with("</details") ||
+           trimmed.starts_with("<summary") ||
+           trimmed.starts_with("<hr") {
+            out.push_str(line)
+            out.push_byte(10u8)
+            i = i + 1u64
+            continue
+        }
+
+        // Horizontal rule --- or ***
+        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            out.push_str("<hr />\n")
+            i = i + 1u64
+            continue
+        }
+
+        // Headings # .. ######
+        if trimmed.starts_with("#") {
+            let level = 0u64
+            let raw_t = std.bytes.of_str(trimmed)
+            while level < raw_t.len() && level < 6u64 && raw_t[level] == 35u8 {
+                level = level + 1u64
+            }
+            if level > 0u64 && level < raw_t.len() && raw_t[level] == 32u8 {
+                let heading_txt = trimmed[level + 1u64..trimmed.len()].trim()
+                let hid = slugify(heading_txt.clone())
+                let tag = "h${level}"
+                out.push_str("<")
+                out.push_str(tag)
+                out.push_str(" id=\"")
+                out.push_str(escape_html(hid.clone()))
+                out.push_str("\">")
+                out.push_str(render_inline(heading_txt.clone(), permalinks))
+                out.push_str(" <a class=\"heading-link\" href=\"#")
+                out.push_str(escape_html(hid))
+                out.push_str("\" aria-hidden=\"true\">#</a></")
+                out.push_str(tag)
+                out.push_str(">\n")
+                i = i + 1u64
+                continue
+            }
+        }
+
+        // Blockquote or Obsidian Callout > [!NOTE]
+        if trimmed.starts_with(">") {
+            let first = if trimmed.len() > 1u64 { trimmed[1u64..trimmed.len()].trim() } else { "" }
+            if first.starts_with("[!") {
+                let kind_end = find_substr(std.bytes.of_str(first).view_of(), [93u8], 2u64) ?? 2u64
+                let kind = slice_str(std.bytes.of_str(first).view_of(), 2u64, kind_end)
+                let rest_title = if kind_end + 1u64 < first.len() {
+                    first[kind_end + 1u64..first.len()].trim().clone()
+                } else {
+                    kind.clone()
+                }
+                let title_show = if rest_title.len() > 0u64 { rest_title } else { kind }
+                out.push_str("<blockquote class=\"callout\"><div class=\"callout-title\">")
+                out.push_str(escape_html(title_show))
+                out.push_str("</div><div class=\"callout-content\">")
+                i = i + 1u64
+                while i < n && lines[i].trim().starts_with(">") {
+                    let ql = lines[i].trim()
+                    let body = if ql.len() > 1u64 { ql[1u64..ql.len()].trim() } else { "" }
+                    if body.len() > 0u64 {
+                        out.push_str("<p>")
+                        out.push_str(render_inline(body.clone(), permalinks))
+                        out.push_str("</p>")
+                    }
+                    i = i + 1u64
+                }
+                out.push_str("</div></blockquote>\n")
+                continue
+            } else {
+                out.push_str("<blockquote>")
+                while i < n && lines[i].trim().starts_with(">") {
+                    let ql = lines[i].trim()
+                    let body = if ql.len() > 1u64 { ql[1u64..ql.len()].trim() } else { "" }
+                    if body.len() > 0u64 {
+                        out.push_str("<p>")
+                        out.push_str(render_inline(body.clone(), permalinks))
+                        out.push_str("</p>")
+                    }
+                    i = i + 1u64
+                }
+                out.push_str("</blockquote>\n")
+                continue
+            }
+        }
+
+        // Markdown table (| a | b | followed by | --- | --- |)
+        if trimmed.starts_with("|") && i + 1u64 < n && lines[i + 1u64].trim().starts_with("|") && lines[i + 1u64].contains("---") {
+            out.push_str("<table><thead><tr>")
+            let hcells = trimmed.split("|")
+            for c in 1u64..hcells.len() {
+                let cell = hcells[c].trim()
+                if c + 1u64 == hcells.len() && cell.len() == 0u64 { continue }
+                out.push_str("<th>")
+                out.push_str(render_inline(cell.clone(), permalinks))
+                out.push_str("</th>")
+            }
+            out.push_str("</tr></thead><tbody>")
+            i = i + 2u64
+            while i < n && lines[i].trim().starts_with("|") {
+                out.push_str("<tr>")
+                let rcells = lines[i].trim().split("|")
+                for c in 1u64..rcells.len() {
+                    let cell = rcells[c].trim()
+                    if c + 1u64 == rcells.len() && cell.len() == 0u64 { continue }
+                    out.push_str("<td>")
+                    out.push_str(render_inline(cell.clone(), permalinks))
+                    out.push_str("</td>")
+                }
+                out.push_str("</tr>")
+                i = i + 1u64
+            }
+            out.push_str("</tbody></table>\n")
+            continue
+        }
+
+        // Unordered list (- or *)
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            out.push_str("<ul>\n")
+            while i < n {
+                let lt = lines[i].trim()
+                if lt.starts_with("- ") || lt.starts_with("* ") {
+                    out.push_str("<li>")
+                    out.push_str(render_inline(lt[2u64..lt.len()].clone(), permalinks))
+                    out.push_str("</li>\n")
+                    i = i + 1u64
+                } else {
+                    break
+                }
+            }
+            out.push_str("</ul>\n")
+            continue
+        }
+
+        // Ordered list (1. ...)
+        if is_ordered_item(trimmed.clone()) is .Some(_) {
+            out.push_str("<ol>\n")
+            while i < n {
+                if is_ordered_item(lines[i].trim().clone()) is .Some(item_txt) {
+                    out.push_str("<li>")
+                    out.push_str(render_inline(item_txt, permalinks))
+                    out.push_str("</li>\n")
+                    i = i + 1u64
+                } else {
+                    break
+                }
+            }
+            out.push_str("</ol>\n")
+            continue
+        }
+
+        // Regular paragraph (always consume at least the current line so i strictly advances!)
+        let para = std.bytes.Bytes.with_capacity(trimmed.len() + 32u64)
+        let first_p = true
+        while i < n {
+            let lt = lines[i].trim()
+            if !first_p && (
+               lt.len() == 0u64 ||
+               lt.starts_with("#") ||
+               lt.starts_with("```") ||
+               lt.starts_with(">") ||
+               lt.starts_with("- ") ||
+               lt.starts_with("* ") ||
+               lt.starts_with("|") ||
+               lt.starts_with("<img") ||
+               lt.starts_with("<video") ||
+               lt.starts_with("<iframe") ||
+               lt.starts_with("<div") ||
+               lt == "---" ||
+               is_ordered_item(lt.clone()) is .Some(_)) {
+                break
+            }
+            if !first_p {
+                para.push_byte(32u8)
+            }
+            para.push_str(lt)
+            first_p = false
+            i = i + 1u64
+        }
+        let p_str = try { para.to_str()? } catch { _ => "" }
+        let rendered = render_inline(p_str, permalinks)
+        if rendered.trim().len() > 0u64 {
+            out.push_str("<p>")
+            out.push_str(rendered)
+            out.push_str("</p>\n")
+        }
+    }
+
+    try { out.to_str()? } catch { _ => "" }
+}
+
+pub fn plain_excerpt(md: str, max_len: u64) -> str {
+    let raw = std.bytes.of_str(md)
+    let out = std.bytes.Bytes.with_capacity(max_len + 8u64)
+    let in_tag = false
+    let last_sp = true
+    for i in 0u64..raw.len() {
+        if out.len() >= max_len { break }
+        let b = raw[i]
+        if b == 60u8 { in_tag = true; continue }
+        if b == 62u8 { in_tag = false; continue }
+        if in_tag { continue }
+        if b == 35u8 || b == 42u8 || b == 96u8 || b == 91u8 || b == 93u8 { continue }
+        if b <= 32u8 {
+            if !last_sp {
+                out.push_byte(32u8)
+                last_sp = true
+            }
+        } else {
+            out.push_byte(b)
+            last_sp = false
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}

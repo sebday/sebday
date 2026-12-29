@@ -1,0 +1,280 @@
+namespace galaga
+
+pub const VIEW_W: u64 = 384u64
+pub const VIEW_H: u64 = 480u64
+
+pub const INPUT_LEFT: u32 = 1u32
+pub const INPUT_RIGHT: u32 = 2u32
+pub const INPUT_FIRE: u32 = 4u32
+pub const INPUT_BOMB: u32 = 8u32
+pub const INPUT_UP: u32 = 16u32
+pub const INPUT_DOWN: u32 = 32u32
+
+pub const PHASE_WAVE_INTRO: u32 = 0u32
+pub const PHASE_PLAYING: u32 = 1u32
+pub const PHASE_SHOP: u32 = 2u32
+pub const PHASE_GAME_OVER: u32 = 3u32
+
+pub const ENEMY_BEE: u8 = 0u8
+pub const ENEMY_BUTTERFLY: u8 = 1u8
+pub const ENEMY_BOSS: u8 = 2u8
+pub const ENEMY_METEOR: u8 = 3u8
+pub const ENEMY_CAPTURED_SHIP: u8 = 4u8
+
+pub const ESTATE_ENTRY: u8 = 0u8
+pub const ESTATE_FORMATION: u8 = 1u8
+pub const ESTATE_DIVING: u8 = 2u8
+pub const ESTATE_TRACTOR_APPROACH: u8 = 3u8
+pub const ESTATE_TRACTOR_BEAM: u8 = 4u8
+pub const ESTATE_TRACTOR_RETURN: u8 = 5u8
+pub const ESTATE_METEOR_FALL: u8 = 6u8
+pub const ESTATE_RESCUE_DOCK: u8 = 7u8
+
+pub const DROP_COIN: u8 = 0u8
+pub const DROP_RAPID: u8 = 1u8
+pub const DROP_WEAPON: u8 = 2u8
+pub const DROP_SPEED: u8 = 3u8
+pub const DROP_SHIELD: u8 = 4u8
+pub const DROP_LIFE: u8 = 5u8
+pub const DROP_BOMB: u8 = 6u8
+pub const DROP_DOUBLE_SCORE: u8 = 7u8
+pub const DROP_DUAL: u8 = 8u8
+
+pub const SHOP_TWIN_FIRE: u32 = 1u32
+pub const SHOP_TRIPLE_SPREAD: u32 = 2u32
+pub const SHOP_AUTOFIRE: u32 = 3u32
+pub const SHOP_SHIELD: u32 = 4u32
+pub const SHOP_SMART_BOMB: u32 = 5u32
+pub const SHOP_EXTRA_SHIP: u32 = 6u32
+
+pub const SFX_LASER: u32 = 1u32
+pub const SFX_ALIEN_POP: u32 = 2u32
+pub const SFX_BOSS_CLANG: u32 = 4u32
+pub const SFX_TRACTOR: u32 = 8u32
+pub const SFX_COIN: u32 = 16u32
+pub const SFX_POWERUP: u32 = 32u32
+pub const SFX_SMART_BOMB: u32 = 64u32
+pub const SFX_PLAYER_EXPLODE: u32 = 128u32
+pub const SFX_WAVE_FANFARE: u32 = 256u32
+pub const SFX_BUY: u32 = 512u32
+pub const SFX_BUY_FAIL: u32 = 1024u32
+pub const SFX_RESCUE: u32 = 2048u32
+
+pub const MAX_STARS: u64 = 110u64
+pub const MAX_ENEMIES: u64 = 52u64
+pub const MAX_BULLETS: u64 = 96u64
+pub const MAX_EBULLETS: u64 = 72u64
+pub const MAX_DROPS: u64 = 40u64
+pub const MAX_PARTICLES: u64 = 280u64
+pub const MAX_POPUPS: u64 = 24u64
+
+pub const POPUP_SCORE_100: u8 = 0u8
+pub const POPUP_SCORE_200: u8 = 1u8
+pub const POPUP_SCORE_400: u8 = 2u8
+pub const POPUP_SCORE_800: u8 = 3u8
+pub const POPUP_CASH: u8 = 4u8
+pub const POPUP_RAPID: u8 = 5u8
+pub const POPUP_WEAPON: u8 = 6u8
+pub const POPUP_SPEED: u8 = 7u8
+pub const POPUP_SHIELD: u8 = 8u8
+pub const POPUP_1UP: u8 = 9u8
+pub const POPUP_BOMB: u8 = 10u8
+pub const POPUP_2X: u8 = 11u8
+pub const POPUP_DUAL: u8 = 12u8
+pub const POPUP_CAPTURED: u8 = 13u8
+pub const POPUP_BONUS: u8 = 14u8
+
+@derive(Copy)
+pub struct Star {
+    pub x: f32,
+    pub y: f32,
+    pub speed: f32,
+    pub layer: u8,
+    pub phase: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+@derive(Copy)
+pub struct Enemy {
+    pub active: bool,
+    pub kind: u8,
+    pub state: u8,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub home_x: f32,
+    pub home_y: f32,
+    pub form_col: i32,
+    pub form_row: i32,
+    pub p0x: f32,
+    pub p0y: f32,
+    pub p1x: f32,
+    pub p1y: f32,
+    pub p2x: f32,
+    pub p2y: f32,
+    pub p3x: f32,
+    pub p3y: f32,
+    pub curve_t: f32,
+    pub curve_dur: f32,
+    pub entry_delay: f32,
+    pub state_timer: f32,
+    pub fire_cd: f32,
+    pub hit_flash: f32,
+    pub spin: f32,
+    pub size_var: u8,
+    pub has_captured: bool,
+    pub boss_idx: i32,
+}
+
+@derive(Copy)
+pub struct Bullet {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub power: i32,
+    pub color_id: u8,
+}
+
+@derive(Copy)
+pub struct DropItem {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub age: f32,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: i32,
+    pub is_ring: bool,
+}
+
+@derive(Copy)
+pub struct Popup {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub life: f32,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub score: u32,
+    pub high_score: u32,
+    pub wave: u32,
+    pub cash: u32,
+    pub lives: u32,
+    pub bombs: u32,
+    pub shield: u32,
+    pub weapon_tier: u32,
+    pub dual_fighter: u32,
+    pub fire_rate_lv: u32,
+    pub speed_lv: u32,
+    pub score_mult: u32,
+    pub is_meteor_wave: u32,
+    pub enemies_left: u32,
+    pub sfx_flags: u32,
+    pub tractor_active: u32,
+    pub wave_timer_ms: u32,
+}
+
+pub struct GameState {
+    pub phase: u32,
+    pub time: f32,
+    pub phase_timer: f32,
+    pub wave: u32,
+    pub is_meteor_wave: bool,
+    pub score: u32,
+    pub high_score: u32,
+    pub cash: u32,
+    pub lives: u32,
+    pub bombs: u32,
+    pub shield: u32,
+    pub weapon_tier: u32,
+    pub dual_fighter: bool,
+    pub fire_rate_lv: u32,
+    pub speed_lv: u32,
+    pub double_score_timer: f32,
+    pub player_x: f32,
+    pub player_y: f32,
+    pub player_bank: f32,
+    pub player_alive: bool,
+    pub respawn_timer: f32,
+    pub invuln_timer: f32,
+    pub fire_cd: f32,
+    pub prev_bomb_down: bool,
+    pub tractor_catch_timer: f32,
+    pub tractor_active: bool,
+    pub dive_cd: f32,
+    pub tractor_cd: f32,
+    pub form_sway_t: f32,
+    pub form_pulse_t: f32,
+    pub shake_timer: f32,
+    pub shake_mag: f32,
+    pub bomb_wave_t: f32,
+    pub bomb_wave_x: f32,
+    pub bomb_wave_y: f32,
+    pub flash_alpha: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub stars: Vec<Star>,
+    pub enemies: Vec<Enemy>,
+    pub bullets: Vec<Bullet>,
+    pub ebullets: Vec<Bullet>,
+    pub drops: Vec<DropItem>,
+    pub particles: Vec<Particle>,
+    pub popups: Vec<Popup>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = (next_rng(mut s) >> 8u32) & 0xFFFFu32
+    v.to_f32() / 65535.0f32
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn shop_cost(item_id: u32) -> u32 {
+    match item_id {
+        1u32 => 120u32,
+        2u32 => 260u32,
+        3u32 => 100u32,
+        4u32 => 90u32,
+        5u32 => 110u32,
+        6u32 => 220u32,
+        _ => 9999u32,
+    }
+}

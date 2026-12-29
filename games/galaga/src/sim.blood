@@ -1,0 +1,1689 @@
+namespace galaga
+
+pub fn init_stars(mut s: GameState) {
+    s.stars.clear()
+    for i in 0u64..MAX_STARS {
+        let layer = if i < 55u64 {
+            0u8
+        } else if i < 90u64 {
+            1u8
+        } else {
+            2u8
+        }
+        let x = rng_f32(mut s) * VIEW_W.to_f32()
+        let y = rng_f32(mut s) * VIEW_H.to_f32()
+        let speed = match layer {
+            0u8 => 22.0f32 + rng_f32(mut s) * 14.0f32,
+            1u8 => 52.0f32 + rng_f32(mut s) * 26.0f32,
+            _ => 108.0f32 + rng_f32(mut s) * 44.0f32,
+        }
+        let tint = next_rng(mut s) % 5u32
+        let (r, g, b) = match tint {
+            0u32 => (160u8, 195u8, 255u8),
+            1u32 => (255u8, 232u8, 175u8),
+            2u32 => (185u8, 245u8, 255u8),
+            3u32 => (255u8, 190u8, 235u8),
+            _ => (235u8, 240u8, 255u8),
+        }
+        let dim = match layer {
+            0u8 => 55u32,
+            1u8 => 84u32,
+            _ => 100u32,
+        }
+        s.stars.push(Star {
+            x,
+            y,
+            speed,
+            layer,
+            phase: rng_f32(mut s) * 6.28318f32,
+            r: ((r.to_u32() * dim) / 100u32).to_u8(),
+            g: ((g.to_u32() * dim) / 100u32).to_u8(),
+            b: ((b.to_u32() * dim) / 100u32).to_u8(),
+        })
+    }
+}
+
+fn empty_enemy() -> Enemy {
+    Enemy {
+        active: false,
+        kind: ENEMY_BEE,
+        state: ESTATE_FORMATION,
+        hp: 1i32,
+        max_hp: 1i32,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        home_x: 0.0f32,
+        home_y: 0.0f32,
+        form_col: 0i32,
+        form_row: 0i32,
+        p0x: 0.0f32,
+        p0y: 0.0f32,
+        p1x: 0.0f32,
+        p1y: 0.0f32,
+        p2x: 0.0f32,
+        p2y: 0.0f32,
+        p3x: 0.0f32,
+        p3y: 0.0f32,
+        curve_t: 0.0f32,
+        curve_dur: 1.0f32,
+        entry_delay: 0.0f32,
+        state_timer: 0.0f32,
+        fire_cd: 1.0f32,
+        hit_flash: 0.0f32,
+        spin: 0.0f32,
+        size_var: 0u8,
+        has_captured: false,
+        boss_idx: -1i32,
+    }
+}
+
+fn empty_bullet() -> Bullet {
+    Bullet {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        power: 1i32,
+        color_id: 0u8,
+    }
+}
+
+fn empty_drop() -> DropItem {
+    DropItem {
+        active: false,
+        kind: DROP_COIN,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        age: 0.0f32,
+    }
+}
+
+fn empty_particle() -> Particle {
+    Particle {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        life: 0.0f32,
+        max_life: 1.0f32,
+        r: 255u8,
+        g: 255u8,
+        b: 255u8,
+        size: 2i32,
+        is_ring: false,
+    }
+}
+
+fn empty_popup() -> Popup {
+    Popup {
+        active: false,
+        kind: POPUP_SCORE_100,
+        x: 0.0f32,
+        y: 0.0f32,
+        life: 0.0f32,
+    }
+}
+
+pub fn reset_pools(mut s: GameState) {
+    s.enemies = Vec.filled<Enemy>(MAX_ENEMIES, empty_enemy())
+    s.bullets = Vec.filled<Bullet>(MAX_BULLETS, empty_bullet())
+    s.ebullets = Vec.filled<Bullet>(MAX_EBULLETS, empty_bullet())
+    s.drops = Vec.filled<DropItem>(MAX_DROPS, empty_drop())
+    s.particles = Vec.filled<Particle>(MAX_PARTICLES, empty_particle())
+    s.popups = Vec.filled<Popup>(MAX_POPUPS, empty_popup())
+}
+
+pub fn reset_game(mut s: GameState) {
+    let hi = s.high_score
+    s.phase = PHASE_WAVE_INTRO
+    s.time = 0.0f32
+    s.phase_timer = 1.6f32
+    s.wave = 1u32
+    s.is_meteor_wave = false
+    s.score = 0u32
+    s.high_score = hi
+    s.cash = 80u32
+    s.lives = 3u32
+    s.bombs = 2u32
+    s.shield = 1u32
+    s.weapon_tier = 1u32
+    s.dual_fighter = false
+    s.fire_rate_lv = 1u32
+    s.speed_lv = 1u32
+    s.double_score_timer = 0.0f32
+    s.player_x = VIEW_W.to_f32() * 0.5f32
+    s.player_y = 434.0f32
+    s.player_bank = 0.0f32
+    s.player_alive = true
+    s.respawn_timer = 0.0f32
+    s.invuln_timer = 1.8f32
+    s.fire_cd = 0.0f32
+    s.prev_bomb_down = false
+    s.tractor_catch_timer = 0.0f32
+    s.tractor_active = false
+    s.dive_cd = 1.4f32
+    s.tractor_cd = 6.0f32
+    s.form_sway_t = 0.0f32
+    s.form_pulse_t = 0.0f32
+    s.shake_timer = 0.0f32
+    s.shake_mag = 0.0f32
+    s.bomb_wave_t = 0.0f32
+    s.bomb_wave_x = 192.0f32
+    s.bomb_wave_y = 434.0f32
+    s.flash_alpha = 0.0f32
+    s.sfx_flags = SFX_WAVE_FANFARE
+    reset_pools(mut s)
+    spawn_wave(mut s, 1u32)
+}
+
+fn spawn_particle(
+    mut s: GameState,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    life: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+    size: i32,
+    is_ring: bool,
+) {
+    let n = s.particles.len()
+    for i in 0u64..n {
+        if !s.particles[i].active {
+            s.particles[i] = Particle {
+                active: true,
+                x,
+                y,
+                vx,
+                vy,
+                life,
+                max_life: life,
+                r,
+                g,
+                b,
+                size,
+                is_ring,
+            }
+            return
+        }
+    }
+}
+
+fn spawn_popup(mut s: GameState, kind: u8, x: f32, y: f32) {
+    let n = s.popups.len()
+    for i in 0u64..n {
+        if !s.popups[i].active {
+            s.popups[i] = Popup {
+                active: true,
+                kind,
+                x: clamp_f32(x, 28.0f32, VIEW_W.to_f32() - 28.0f32),
+                y: clamp_f32(y, 44.0f32, VIEW_H.to_f32() - 32.0f32),
+                life: 0.95f32,
+            }
+            return
+        }
+    }
+}
+
+fn emit_explosion(mut s: GameState, x: f32, y: f32, kind: u8, count: u64) {
+    // Expanding shock ring
+    let (rr, rg, rb) = match kind {
+        0u8 => (255u8, 224u8, 68u8),
+        1u8 => (120u8, 240u8, 255u8),
+        2u8 => (110u8, 255u8, 150u8),
+        3u8 => (255u8, 165u8, 82u8),
+        _ => (255u8, 120u8, 110u8),
+    }
+    spawn_particle(mut s, x, y, 0.0f32, 0.0f32, 0.28f32, rr, rg, rb, 2i32, true)
+    for k in 0u64..count {
+        let ang = rng_f32(mut s) * 6.28318f32
+        let spd = 28.0f32 + rng_f32(mut s) * 145.0f32
+        let vx = std.f32.cos(ang) * spd
+        let vy = std.f32.sin(ang) * spd
+        let tier = k % 4u64
+        let (cr, cg, cb) = if tier == 0u64 {
+            (255u8, 255u8, 235u8)
+        } else if tier == 1u64 {
+            (255u8, 215u8, 72u8)
+        } else if tier == 2u64 {
+            (255u8, 112u8, 48u8)
+        } else {
+            (rr, rg, rb)
+        }
+        let sz = if tier == 0u64 { 4i32 } else if tier == 1u64 { 3i32 } else { 2i32 }
+        let life = 0.32f32 + rng_f32(mut s) * 0.38f32
+        spawn_particle(mut s, x, y, vx, vy, life, cr, cg, cb, sz, false)
+    }
+}
+
+fn emit_hit_sparks(mut s: GameState, x: f32, y: f32, r: u8, g: u8, b: u8) {
+    for _ in 0u64..8u64 {
+        let ang = rng_f32(mut s) * 6.28318f32
+        let spd = 35.0f32 + rng_f32(mut s) * 90.0f32
+        spawn_particle(
+            mut s,
+            x,
+            y,
+            std.f32.cos(ang) * spd,
+            std.f32.sin(ang) * spd,
+            0.22f32,
+            r,
+            g,
+            b,
+            2i32,
+            false,
+        )
+    }
+}
+
+fn trigger_shake(mut s: GameState, dur: f32, mag: f32) {
+    if dur > s.shake_timer {
+        s.shake_timer = dur
+    }
+    if mag > s.shake_mag {
+        s.shake_mag = mag
+    }
+}
+
+fn add_score(mut s: GameState, base: u32) {
+    let mult = if s.double_score_timer > 0.0f32 { 2u32 } else { 1u32 }
+    s.score = s.score + base * mult
+    if s.score > s.high_score {
+        s.high_score = s.score
+    }
+}
+
+fn spawn_enemy_slot(mut s: GameState, e: Enemy) -> i32 {
+    let n = s.enemies.len()
+    for i in 0u64..n {
+        if !s.enemies[i].active {
+            s.enemies[i] = e
+            return i.to_i32()
+        }
+    }
+    -1i32
+}
+
+fn spawn_bullet(mut s: GameState, x: f32, y: f32, vx: f32, vy: f32, power: i32, color_id: u8) {
+    let n = s.bullets.len()
+    for i in 0u64..n {
+        if !s.bullets[i].active {
+            s.bullets[i] = Bullet { active: true, x, y, vx, vy, power, color_id }
+            return
+        }
+    }
+}
+
+fn spawn_ebullet(mut s: GameState, x: f32, y: f32, vx: f32, vy: f32, color_id: u8) {
+    let n = s.ebullets.len()
+    for i in 0u64..n {
+        if !s.ebullets[i].active {
+            s.ebullets[i] = Bullet { active: true, x, y, vx, vy, power: 1i32, color_id }
+            return
+        }
+    }
+}
+
+fn spawn_drop(mut s: GameState, kind: u8, x: f32, y: f32) {
+    let n = s.drops.len()
+    for i in 0u64..n {
+        if !s.drops[i].active {
+            let vx = (rng_f32(mut s) - 0.5f32) * 34.0f32
+            let vy = if kind == DROP_COIN { 74.0f32 } else { 62.0f32 }
+            s.drops[i] = DropItem {
+                active: true,
+                kind,
+                x,
+                y,
+                vx,
+                vy,
+                age: 0.0f32,
+            }
+            return
+        }
+    }
+}
+
+fn maybe_drop_loot(mut s: GameState, kind: u8, x: f32, y: f32) {
+    let roll = next_rng(mut s) % 100u32
+    let is_boss = kind == ENEMY_BOSS
+    let is_meteor = kind == ENEMY_METEOR
+    if is_boss {
+        // Bosses always drop either a power-up pill or a cluster of coins
+        if roll < 68u32 {
+            let p = next_rng(mut s) % 100u32
+            let dk = if p < 20u32 {
+                DROP_WEAPON
+            } else if p < 36u32 {
+                DROP_RAPID
+            } else if p < 50u32 {
+                DROP_SHIELD
+            } else if p < 64u32 {
+                DROP_BOMB
+            } else if p < 76u32 {
+                DROP_DOUBLE_SCORE
+            } else if p < 86u32 {
+                DROP_SPEED
+            } else if p < 94u32 {
+                DROP_DUAL
+            } else {
+                DROP_LIFE
+            }
+            spawn_drop(mut s, dk, x, y)
+        } else {
+            spawn_drop(mut s, DROP_COIN, x - 8.0f32, y)
+            spawn_drop(mut s, DROP_COIN, x + 8.0f32, y)
+        }
+        return
+    }
+    if is_meteor {
+        if roll < 52u32 {
+            spawn_drop(mut s, DROP_COIN, x, y)
+        } else if roll < 68u32 {
+            let p = next_rng(mut s) % 6u32
+            let dk = match p {
+                0u32 => DROP_RAPID,
+                1u32 => DROP_WEAPON,
+                2u32 => DROP_SHIELD,
+                3u32 => DROP_BOMB,
+                4u32 => DROP_DOUBLE_SCORE,
+                _ => DROP_SPEED,
+            }
+            spawn_drop(mut s, dk, x, y)
+        }
+        return
+    }
+    // Regular Bee / Butterfly
+    if roll < 38u32 {
+        spawn_drop(mut s, DROP_COIN, x, y)
+    } else if roll < 54u32 {
+        let p = next_rng(mut s) % 100u32
+        let dk = if p < 22u32 {
+            DROP_RAPID
+        } else if p < 40u32 {
+            DROP_WEAPON
+        } else if p < 56u32 {
+            DROP_SPEED
+        } else if p < 70u32 {
+            DROP_SHIELD
+        } else if p < 82u32 {
+            DROP_DOUBLE_SCORE
+        } else if p < 91u32 {
+            DROP_BOMB
+        } else if p < 96u32 {
+            DROP_DUAL
+        } else {
+            DROP_LIFE
+        }
+        spawn_drop(mut s, dk, x, y)
+    }
+}
+
+fn eval_cubic_bezier(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let u = 1.0f32 - t
+    let u2 = u * u
+    let t2 = t * t
+    u2 * u * p0 + 3.0f32 * u2 * t * p1 + 3.0f32 * u * t2 * p2 + t2 * t * p3
+}
+
+pub fn formation_pos(s: GameState, col: i32, row: i32) -> (f32, f32) {
+    let base_cx = 192.0f32 + std.f32.sin(s.form_sway_t * 1.15f32) * 26.0f32
+    let pulse = 1.0f32 + std.f32.sin(s.form_pulse_t * 2.4f32) * 0.065f32
+    let spacing_x = 30.0f32 * pulse
+    let spacing_y = 28.0f32 * (0.97f32 + 0.03f32 * pulse)
+    let offset_col = col.to_f32() - 4.5f32
+    let x = base_cx + offset_col * spacing_x
+    let y = 70.0f32 + row.to_f32() * spacing_y
+    (x, y)
+}
+
+pub fn spawn_wave(mut s: GameState, wave_num: u32) {
+    s.wave = wave_num
+    s.is_meteor_wave = (wave_num % 4u32) == 0u32
+    s.phase = PHASE_WAVE_INTRO
+    s.phase_timer = 1.55f32
+    s.tractor_active = false
+    s.tractor_catch_timer = 0.0f32
+    s.dive_cd = clamp_f32(1.45f32 - wave_num.to_f32() * 0.08f32, 0.55f32, 1.45f32)
+    s.tractor_cd = 5.5f32
+    s.sfx_flags = s.sfx_flags | SFX_WAVE_FANFARE
+
+    // Clear enemies and enemy bullets cleanly between waves
+    for i in 0u64..s.enemies.len() {
+        s.enemies[i].active = false
+    }
+    for i in 0u64..s.ebullets.len() {
+        s.ebullets[i].active = false
+    }
+
+    if s.is_meteor_wave {
+        // Meteor / Asteroid storm bonus wave!
+        let count = 34u64
+        for i in 0u64..count {
+            let big = (i % 3u64) == 0u64
+            let sx = 28.0f32 + rng_f32(mut s) * (VIEW_W.to_f32() - 56.0f32)
+            let sy = -24.0f32 - (i.to_f32() * 24.0f32) - rng_f32(mut s) * 20.0f32
+            let vx = (rng_f32(mut s) - 0.5f32) * 76.0f32
+            let vy = 98.0f32 + rng_f32(mut s) * 72.0f32 + wave_num.to_f32() * 4.5f32
+            let hp = if big { 3i32 } else { 2i32 }
+            let e = Enemy {
+                active: true,
+                kind: ENEMY_METEOR,
+                state: ESTATE_METEOR_FALL,
+                hp,
+                max_hp: hp,
+                x: sx,
+                y: sy,
+                vx,
+                vy,
+                home_x: sx,
+                home_y: sy,
+                form_col: 0i32,
+                form_row: 0i32,
+                p0x: 0.0f32,
+                p0y: 0.0f32,
+                p1x: 0.0f32,
+                p1y: 0.0f32,
+                p2x: 0.0f32,
+                p2y: 0.0f32,
+                p3x: 0.0f32,
+                p3y: 0.0f32,
+                curve_t: 0.0f32,
+                curve_dur: 1.0f32,
+                entry_delay: 0.25f32 + (i.to_f32() * 0.17f32),
+                state_timer: 0.0f32,
+                fire_cd: 99.0f32,
+                hit_flash: 0.0f32,
+                spin: rng_f32(mut s) * 6.28318f32,
+                size_var: if big { 1u8 } else { 0u8 },
+                has_captured: false,
+                boss_idx: -1i32,
+            }
+            let _ = spawn_enemy_slot(mut s, e)
+        }
+        return
+    }
+
+    // Classic Amiga Deluxe Galaga formation:
+    // Row 0: 4 Boss Galagas (cols 3, 4, 5, 6)
+    // Row 1 & 2: 16 Butterflies (cols 1..8)
+    // Row 3 & 4: 20 Bees (cols 0..9)
+    let squad_idx = 0i32
+    // Spawn Bosses first
+    let boss_cols: [i32; 4] = [3i32, 4i32, 5i32, 6i32]
+    for bi in 0u64..4u64 {
+        let col = boss_cols[bi]
+        let (hx, hy) = formation_pos(s, col, 0i32)
+        let from_left = (bi & 1u64) == 0u64
+        let sx = if from_left { -24.0f32 } else { VIEW_W.to_f32() + 24.0f32 }
+        let sy = 210.0f32
+        let p1x = if from_left { 130.0f32 } else { 254.0f32 }
+        let p1y = 330.0f32
+        let p2x = if from_left { 290.0f32 } else { 94.0f32 }
+        let p2y = 140.0f32
+        let boss_hp = if wave_num >= 5u32 { 3i32 } else { 2i32 }
+        let e = Enemy {
+            active: true,
+            kind: ENEMY_BOSS,
+            state: ESTATE_ENTRY,
+            hp: boss_hp,
+            max_hp: boss_hp,
+            x: sx,
+            y: sy,
+            vx: 0.0f32,
+            vy: 0.0f32,
+            home_x: hx,
+            home_y: hy,
+            form_col: col,
+            form_row: 0i32,
+            p0x: sx,
+            p0y: sy,
+            p1x,
+            p1y,
+            p2x,
+            p2y,
+            p3x: hx,
+            p3y: hy,
+            curve_t: 0.0f32,
+            curve_dur: 1.55f32,
+            entry_delay: 0.15f32 + bi.to_f32() * 0.14f32,
+            state_timer: 0.0f32,
+            fire_cd: 1.8f32 + rng_f32(mut s) * 1.4f32,
+            hit_flash: 0.0f32,
+            spin: 0.0f32,
+            size_var: 0u8,
+            has_captured: false,
+            boss_idx: -1i32,
+        }
+        let b_slot = spawn_enemy_slot(mut s, e)
+        // On wave 2+ (non-meteor), give one boss a captured ship if player isn't already dual!
+        if wave_num >= 2u32 && !s.dual_fighter && bi == 1u64 && b_slot >= 0i32 {
+            s.enemies[b_slot.to_u64()].has_captured = true
+            let cap = Enemy {
+                active: true,
+                kind: ENEMY_CAPTURED_SHIP,
+                state: ESTATE_FORMATION,
+                hp: 99i32,
+                max_hp: 99i32,
+                x: sx,
+                y: sy - 22.0f32,
+                vx: 0.0f32,
+                vy: 0.0f32,
+                home_x: hx,
+                home_y: hy - 22.0f32,
+                form_col: col,
+                form_row: -1i32,
+                p0x: 0.0f32,
+                p0y: 0.0f32,
+                p1x: 0.0f32,
+                p1y: 0.0f32,
+                p2x: 0.0f32,
+                p2y: 0.0f32,
+                p3x: 0.0f32,
+                p3y: 0.0f32,
+                curve_t: 0.0f32,
+                curve_dur: 1.0f32,
+                entry_delay: 0.0f32,
+                state_timer: 0.0f32,
+                fire_cd: 99.0f32,
+                hit_flash: 0.0f32,
+                spin: 0.0f32,
+                size_var: 0u8,
+                has_captured: false,
+                boss_idx: b_slot,
+            }
+            let _ = spawn_enemy_slot(mut s, cap)
+        }
+    }
+
+    // Spawn Butterflies (rows 1 and 2, cols 1..8)
+    let b_row = 1i32
+    while b_row <= 2i32 {
+        let col = 1i32
+        while col <= 8i32 {
+            let (hx, hy) = formation_pos(s, col, b_row)
+            let from_left = col <= 4i32
+            let sx = if from_left { 65.0f32 } else { 319.0f32 }
+            let sy = -24.0f32
+            let p1x = if from_left { 330.0f32 } else { 54.0f32 }
+            let p1y = 190.0f32
+            let p2x = if from_left { 34.0f32 } else { 350.0f32 }
+            let p2y = 265.0f32
+            let idx_in_group = ((b_row - 1i32) * 8i32 + (col - 1i32)).to_f32()
+            let e = Enemy {
+                active: true,
+                kind: ENEMY_BUTTERFLY,
+                state: ESTATE_ENTRY,
+                hp: 1i32,
+                max_hp: 1i32,
+                x: sx,
+                y: sy,
+                vx: 0.0f32,
+                vy: 0.0f32,
+                home_x: hx,
+                home_y: hy,
+                form_col: col,
+                form_row: b_row,
+                p0x: sx,
+                p0y: sy,
+                p1x,
+                p1y,
+                p2x,
+                p2y,
+                p3x: hx,
+                p3y: hy,
+                curve_t: 0.0f32,
+                curve_dur: 1.45f32,
+                entry_delay: 0.55f32 + idx_in_group * 0.085f32,
+                state_timer: 0.0f32,
+                fire_cd: 1.5f32 + rng_f32(mut s) * 1.8f32,
+                hit_flash: 0.0f32,
+                spin: 0.0f32,
+                size_var: 0u8,
+                has_captured: false,
+                boss_idx: -1i32,
+            }
+            let _ = spawn_enemy_slot(mut s, e)
+            col = col + 1i32
+        }
+        b_row = b_row + 1i32
+    }
+
+    // Spawn Bees (rows 3 and 4, cols 0..9)
+    let bee_row = 3i32
+    while bee_row <= 4i32 {
+        let col = 0i32
+        while col <= 9i32 {
+            let (hx, hy) = formation_pos(s, col, bee_row)
+            let from_left = ((col + bee_row) & 1i32) == 0i32
+            let sx = if from_left { -22.0f32 } else { VIEW_W.to_f32() + 22.0f32 }
+            let sy = 90.0f32 + (bee_row - 3i32).to_f32() * 60.0f32
+            let p1x = if from_left { 200.0f32 } else { 184.0f32 }
+            let p1y = 350.0f32
+            let p2x = if from_left { 320.0f32 } else { 64.0f32 }
+            let p2y = 220.0f32
+            let idx_in_group = ((bee_row - 3i32) * 10i32 + col).to_f32()
+            let e = Enemy {
+                active: true,
+                kind: ENEMY_BEE,
+                state: ESTATE_ENTRY,
+                hp: 1i32,
+                max_hp: 1i32,
+                x: sx,
+                y: sy,
+                vx: 0.0f32,
+                vy: 0.0f32,
+                home_x: hx,
+                home_y: hy,
+                form_col: col,
+                form_row: bee_row,
+                p0x: sx,
+                p0y: sy,
+                p1x,
+                p1y,
+                p2x,
+                p2y,
+                p3x: hx,
+                p3y: hy,
+                curve_t: 0.0f32,
+                curve_dur: 1.35f32,
+                entry_delay: 1.05f32 + idx_in_group * 0.065f32,
+                state_timer: 0.0f32,
+                fire_cd: 1.4f32 + rng_f32(mut s) * 1.8f32,
+                hit_flash: 0.0f32,
+                spin: 0.0f32,
+                size_var: 0u8,
+                has_captured: false,
+                boss_idx: -1i32,
+            }
+            let _ = spawn_enemy_slot(mut s, e)
+            squad_idx = squad_idx + 1i32
+            col = col + 1i32
+        }
+        bee_row = bee_row + 1i32
+    }
+    let _ = squad_idx
+}
+
+pub fn buy_shop_item(mut s: GameState, item_id: u32) -> i32 {
+    if s.phase == PHASE_GAME_OVER {
+        return 0i32
+    }
+    let cost = shop_cost(item_id)
+    if s.cash < cost {
+        s.sfx_flags = s.sfx_flags | SFX_BUY_FAIL
+        return 0i32
+    }
+    let applied = match item_id {
+        1u32 => {
+            // Twin Fire -> if already >= 2, grants Dual Fighter!
+            if s.weapon_tier < 2u32 {
+                s.weapon_tier = 2u32
+                spawn_popup(mut s, POPUP_WEAPON, s.player_x, s.player_y - 22.0f32)
+                true
+            } else if !s.dual_fighter {
+                s.dual_fighter = true
+                spawn_popup(mut s, POPUP_DUAL, s.player_x, s.player_y - 22.0f32)
+                true
+            } else {
+                false
+            }
+        },
+        2u32 => {
+            // Triple Spread -> if already 3, upgrades to 4 (Quad Plasma)
+            if s.weapon_tier < 3u32 {
+                s.weapon_tier = 3u32
+                spawn_popup(mut s, POPUP_WEAPON, s.player_x, s.player_y - 22.0f32)
+                true
+            } else if s.weapon_tier < 4u32 {
+                s.weapon_tier = 4u32
+                spawn_popup(mut s, POPUP_WEAPON, s.player_x, s.player_y - 22.0f32)
+                true
+            } else {
+                false
+            }
+        },
+        3u32 => {
+            if s.fire_rate_lv < 5u32 {
+                s.fire_rate_lv = s.fire_rate_lv + 1u32
+                spawn_popup(mut s, POPUP_RAPID, s.player_x, s.player_y - 22.0f32)
+                true
+            } else {
+                false
+            }
+        },
+        4u32 => {
+            if s.shield < 3u32 {
+                s.shield = s.shield + 1u32
+                spawn_popup(mut s, POPUP_SHIELD, s.player_x, s.player_y - 22.0f32)
+                true
+            } else {
+                false
+            }
+        },
+        5u32 => {
+            if s.bombs < 5u32 {
+                s.bombs = s.bombs + 1u32
+                spawn_popup(mut s, POPUP_BOMB, s.player_x, s.player_y - 22.0f32)
+                true
+            } else {
+                false
+            }
+        },
+        6u32 => {
+            if s.lives < 6u32 {
+                s.lives = s.lives + 1u32
+                spawn_popup(mut s, POPUP_1UP, s.player_x, s.player_y - 22.0f32)
+                true
+            } else {
+                false
+            }
+        },
+        _ => false,
+    }
+    if applied {
+        s.cash = s.cash - cost
+        s.sfx_flags = s.sfx_flags | SFX_BUY
+        if s.phase == PHASE_SHOP && s.phase_timer < 6.0f32 {
+            s.phase_timer = 6.0f32
+        }
+        1i32
+    } else {
+        s.sfx_flags = s.sfx_flags | SFX_BUY_FAIL
+        0i32
+    }
+}
+
+pub fn advance_from_shop(mut s: GameState) -> i32 {
+    if s.phase == PHASE_SHOP {
+        let next = s.wave + 1u32
+        spawn_wave(mut s, next)
+        1i32
+    } else {
+        0i32
+    }
+}
+
+fn fire_player_weapons(mut s: GameState) {
+    let fire_rate_bonus = (s.fire_rate_lv - 1u32).to_f32() * 0.032f32
+    s.fire_cd = clamp_f32(0.22f32 - fire_rate_bonus, 0.082f32, 0.22f32)
+    s.sfx_flags = s.sfx_flags | SFX_LASER
+
+    let y0 = s.player_y - 14.0f32
+    let speed = -420.0f32
+    let ship_count = if s.dual_fighter { 2i32 } else { 1i32 }
+    let si = 0i32
+    while si < ship_count {
+        let ox = if s.dual_fighter {
+            if si == 0i32 { -13.0f32 } else { 13.0f32 }
+        } else {
+            0.0f32
+        }
+        let sx = s.player_x + ox
+        match s.weapon_tier {
+            1u32 => {
+                spawn_bullet(mut s, sx, y0, 0.0f32, speed, 1i32, 0u8)
+            },
+            2u32 => {
+                spawn_bullet(mut s, sx - 5.0f32, y0 + 2.0f32, 0.0f32, speed, 1i32, 1u8)
+                spawn_bullet(mut s, sx + 5.0f32, y0 + 2.0f32, 0.0f32, speed, 1i32, 1u8)
+            },
+            3u32 => {
+                spawn_bullet(mut s, sx, y0 - 2.0f32, 0.0f32, speed - 20.0f32, 1i32, 2u8)
+                spawn_bullet(mut s, sx - 6.0f32, y0 + 3.0f32, -78.0f32, speed + 18.0f32, 1i32, 1u8)
+                spawn_bullet(mut s, sx + 6.0f32, y0 + 3.0f32, 78.0f32, speed + 18.0f32, 1i32, 1u8)
+            },
+            _ => {
+                spawn_bullet(mut s, sx - 4.0f32, y0 - 2.0f32, 0.0f32, speed - 28.0f32, 1i32, 2u8)
+                spawn_bullet(mut s, sx + 4.0f32, y0 - 2.0f32, 0.0f32, speed - 28.0f32, 1i32, 2u8)
+                spawn_bullet(mut s, sx - 8.0f32, y0 + 3.0f32, -108.0f32, speed + 24.0f32, 1i32, 1u8)
+                spawn_bullet(mut s, sx + 8.0f32, y0 + 3.0f32, 108.0f32, speed + 24.0f32, 1i32, 1u8)
+            },
+        }
+        si = si + 1i32
+    }
+}
+
+fn damage_enemy(mut s: GameState, idx: u64, dmg: i32, by_bomb: bool) {
+    let e = s.enemies[idx]
+    if !e.active || e.kind == ENEMY_CAPTURED_SHIP {
+        return
+    }
+    e.hp = e.hp - dmg
+    e.hit_flash = 0.08f32
+    if e.hp > 0i32 {
+        s.enemies[idx] = e
+        s.sfx_flags = s.sfx_flags | SFX_BOSS_CLANG
+        emit_hit_sparks(mut s, e.x, e.y, 255u8, 240u8, 120u8)
+        return
+    }
+
+    // Enemy destroyed!
+    e.active = false
+    s.enemies[idx] = e
+    let diving = e.state == ESTATE_DIVING || e.state == ESTATE_TRACTOR_APPROACH || e.state == ESTATE_TRACTOR_BEAM
+    let (pts, pop_kind) = match e.kind {
+        0u8 => if diving { (200u32, POPUP_SCORE_200) } else { (100u32, POPUP_SCORE_100) },
+        1u8 => if diving { (320u32, POPUP_SCORE_200) } else { (160u32, POPUP_SCORE_200) },
+        2u8 => if diving { (800u32, POPUP_SCORE_800) } else { (400u32, POPUP_SCORE_400) },
+        _ => (150u32, POPUP_SCORE_200),
+    }
+    add_score(mut s, pts)
+    spawn_popup(mut s, pop_kind, e.x, e.y)
+    let p_count = if e.kind == ENEMY_BOSS { 30u64 } else if e.kind == ENEMY_METEOR { 22u64 } else { 18u64 }
+    emit_explosion(mut s, e.x, e.y, e.kind, p_count)
+    if !by_bomb {
+        s.sfx_flags = s.sfx_flags | SFX_ALIEN_POP
+        trigger_shake(mut s, if e.kind == ENEMY_BOSS { 0.22f32 } else { 0.09f32 }, if e.kind == ENEMY_BOSS { 4.5f32 } else { 2.0f32 })
+    }
+    maybe_drop_loot(mut s, e.kind, e.x, e.y)
+
+    // If this was a Boss holding a captured ship, release it to dock with player!
+    if e.kind == ENEMY_BOSS && e.has_captured {
+        for ci in 0u64..s.enemies.len() {
+            if s.enemies[ci].active && s.enemies[ci].kind == ENEMY_CAPTURED_SHIP && s.enemies[ci].boss_idx == idx.to_i32() {
+                s.enemies[ci].state = ESTATE_RESCUE_DOCK
+                s.enemies[ci].boss_idx = -1i32
+                s.sfx_flags = s.sfx_flags | SFX_RESCUE
+                spawn_popup(mut s, POPUP_DUAL, s.enemies[ci].x, s.enemies[ci].y)
+            }
+        }
+    }
+}
+
+fn trigger_smart_bomb(mut s: GameState) {
+    if s.bombs == 0u32 || !s.player_alive || s.phase != PHASE_PLAYING {
+        return
+    }
+    s.bombs = s.bombs - 1u32
+    s.bomb_wave_t = 0.01f32
+    s.bomb_wave_x = s.player_x
+    s.bomb_wave_y = s.player_y
+    s.flash_alpha = 0.85f32
+    s.sfx_flags = s.sfx_flags | SFX_SMART_BOMB
+    trigger_shake(mut s, 0.42f32, 7.5f32)
+
+    // Vaporize all enemy bullets
+    for i in 0u64..s.ebullets.len() {
+        if s.ebullets[i].active {
+            emit_hit_sparks(mut s, s.ebullets[i].x, s.ebullets[i].y, 120u8, 240u8, 255u8)
+            s.ebullets[i].active = false
+        }
+    }
+    // Damage all active enemies on screen
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active && s.enemies[i].kind != ENEMY_CAPTURED_SHIP && s.enemies[i].y > -16.0f32 {
+            damage_enemy(mut s, i, 2i32, true)
+        }
+    }
+}
+
+fn hit_player(mut s: GameState) {
+    if !s.player_alive || s.invuln_timer > 0.0f32 {
+        return
+    }
+    if s.shield > 0u32 {
+        s.shield = s.shield - 1u32
+        s.invuln_timer = 1.25f32
+        s.sfx_flags = s.sfx_flags | SFX_BOSS_CLANG
+        emit_hit_sparks(mut s, s.player_x, s.player_y, 95u8, 220u8, 255u8)
+        trigger_shake(mut s, 0.18f32, 3.8f32)
+        return
+    }
+    if s.dual_fighter {
+        // Lose wingman instead of full life!
+        s.dual_fighter = false
+        s.invuln_timer = 1.6f32
+        s.sfx_flags = s.sfx_flags | SFX_PLAYER_EXPLODE
+        emit_explosion(mut s, s.player_x + 13.0f32, s.player_y, 4u8, 26u64)
+        trigger_shake(mut s, 0.28f32, 5.5f32)
+        return
+    }
+    s.player_alive = false
+    s.sfx_flags = s.sfx_flags | SFX_PLAYER_EXPLODE
+    emit_explosion(mut s, s.player_x, s.player_y, 4u8, 36u64)
+    trigger_shake(mut s, 0.40f32, 7.0f32)
+    s.flash_alpha = 0.55f32
+    if s.lives > 1u32 {
+        s.lives = s.lives - 1u32
+        s.respawn_timer = 1.45f32
+    } else {
+        s.lives = 0u32
+        s.phase = PHASE_GAME_OVER
+        s.phase_timer = 0.0f32
+    }
+}
+
+fn collect_drop(mut s: GameState, kind: u8, x: f32, y: f32) {
+    match kind {
+        0u8 => {
+            s.cash = s.cash + 25u32
+            add_score(mut s, 50u32)
+            s.sfx_flags = s.sfx_flags | SFX_COIN
+            spawn_popup(mut s, POPUP_CASH, x, y)
+        },
+        1u8 => {
+            if s.fire_rate_lv < 5u32 {
+                s.fire_rate_lv = s.fire_rate_lv + 1u32
+            } else {
+                s.cash = s.cash + 35u32
+            }
+            s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            spawn_popup(mut s, POPUP_RAPID, x, y)
+        },
+        2u8 => {
+            if s.weapon_tier < 4u32 {
+                s.weapon_tier = s.weapon_tier + 1u32
+            } else {
+                s.cash = s.cash + 50u32
+            }
+            s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            spawn_popup(mut s, POPUP_WEAPON, x, y)
+        },
+        3u8 => {
+            if s.speed_lv < 4u32 {
+                s.speed_lv = s.speed_lv + 1u32
+            } else {
+                s.cash = s.cash + 35u32
+            }
+            s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            spawn_popup(mut s, POPUP_SPEED, x, y)
+        },
+        4u8 => {
+            if s.shield < 3u32 {
+                s.shield = s.shield + 1u32
+            } else {
+                s.cash = s.cash + 35u32
+            }
+            s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            spawn_popup(mut s, POPUP_SHIELD, x, y)
+        },
+        5u8 => {
+            if s.lives < 6u32 {
+                s.lives = s.lives + 1u32
+            } else {
+                add_score(mut s, 1000u32)
+            }
+            s.sfx_flags = s.sfx_flags | SFX_RESCUE
+            spawn_popup(mut s, POPUP_1UP, x, y)
+        },
+        6u8 => {
+            if s.bombs < 5u32 {
+                s.bombs = s.bombs + 1u32
+            } else {
+                s.cash = s.cash + 40u32
+            }
+            s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            spawn_popup(mut s, POPUP_BOMB, x, y)
+        },
+        7u8 => {
+            s.double_score_timer = 12.0f32
+            s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            spawn_popup(mut s, POPUP_2X, x, y)
+        },
+        _ => {
+            if !s.dual_fighter {
+                s.dual_fighter = true
+                s.sfx_flags = s.sfx_flags | SFX_RESCUE
+            } else {
+                s.cash = s.cash + 60u32
+                s.sfx_flags = s.sfx_flags | SFX_POWERUP
+            }
+            spawn_popup(mut s, POPUP_DUAL, x, y)
+        },
+    }
+}
+
+fn launch_diver(mut s: GameState) {
+    // Pick a formation enemy to dive-bomb the player
+    let cand_count = 0u32
+    let chosen = -1i32
+    for i in 0u64..s.enemies.len() {
+        let e = s.enemies[i]
+        if e.active && e.state == ESTATE_FORMATION && e.kind != ENEMY_CAPTURED_SHIP {
+            cand_count = cand_count + 1u32
+            if (next_rng(mut s) % cand_count) == 0u32 {
+                chosen = i.to_i32()
+            }
+        }
+    }
+    if chosen < 0i32 {
+        return
+    }
+    let ci = chosen.to_u64()
+    let e = s.enemies[ci]
+    e.state = ESTATE_DIVING
+    e.curve_t = 0.0f32
+    e.curve_dur = clamp_f32(2.35f32 - s.wave.to_f32() * 0.08f32, 1.45f32, 2.35f32)
+    e.p0x = e.x
+    e.p0y = e.y
+    let sweep = if e.x < 192.0f32 { 115.0f32 } else { -115.0f32 }
+    e.p1x = clamp_f32(e.x + sweep, 20.0f32, VIEW_W.to_f32() - 20.0f32)
+    e.p1y = e.y + 85.0f32
+    e.p2x = clamp_f32(s.player_x + (rng_f32(mut s) - 0.5f32) * 80.0f32, 24.0f32, VIEW_W.to_f32() - 24.0f32)
+    e.p2y = 355.0f32
+    e.p3x = clamp_f32(s.player_x + (rng_f32(mut s) - 0.5f32) * 110.0f32, 24.0f32, VIEW_W.to_f32() - 24.0f32)
+    e.p3y = VIEW_H.to_f32() + 34.0f32
+    e.fire_cd = 0.35f32 + rng_f32(mut s) * 0.35f32
+    s.enemies[ci] = e
+}
+
+fn launch_tractor_boss(mut s: GameState) {
+    if !s.player_alive || s.tractor_active {
+        return
+    }
+    for i in 0u64..s.enemies.len() {
+        let e = s.enemies[i]
+        if e.active && e.kind == ENEMY_BOSS && e.state == ESTATE_FORMATION && !e.has_captured {
+            e.state = ESTATE_TRACTOR_APPROACH
+            e.curve_t = 0.0f32
+            e.curve_dur = 1.15f32
+            e.p0x = e.x
+            e.p0y = e.y
+            let tx = clamp_f32(s.player_x, 66.0f32, VIEW_W.to_f32() - 66.0f32)
+            let ty = 258.0f32
+            e.p1x = e.x + (if e.x < tx { 45.0f32 } else { -45.0f32 })
+            e.p1y = 140.0f32
+            e.p2x = tx
+            e.p2y = 195.0f32
+            e.p3x = tx
+            e.p3y = ty
+            e.state_timer = 2.65f32
+            s.enemies[i] = e
+            return
+        }
+    }
+}
+
+fn enemy_aimed_shot(mut s: GameState, x: f32, y: f32, speed: f32) {
+    let dx = s.player_x - x
+    let dy = s.player_y - y
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    let (vx, vy) = if len > 1.0f32 {
+        (dx / len * speed, dy / len * speed)
+    } else {
+        (0.0f32, speed)
+    }
+    spawn_ebullet(mut s, x, y + 10.0f32, vx, vy, 0u8)
+}
+
+pub fn count_living_enemies(s: GameState) -> u32 {
+    let c = 0u32
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active && s.enemies[i].kind != ENEMY_CAPTURED_SHIP {
+            c = c + 1u32
+        }
+    }
+    c
+}
+
+pub fn step_game(mut s: GameState, raw_dt: f32, input: u32) {
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    s.sfx_flags = 0u32
+    s.time = s.time + dt
+    s.form_sway_t = s.form_sway_t + dt
+    s.form_pulse_t = s.form_pulse_t + dt
+
+    // Scroll multi-layer parallax starfield always
+    let star_boost = if s.is_meteor_wave { 1.65f32 } else if s.phase == PHASE_SHOP { 0.45f32 } else { 1.0f32 }
+    for i in 0u64..s.stars.len() {
+        let st = s.stars[i]
+        st.y = st.y + st.speed * star_boost * dt
+        st.phase = st.phase + (2.5f32 + st.layer.to_f32() * 2.2f32) * dt
+        if st.y >= VIEW_H.to_f32() {
+            st.y = st.y - VIEW_H.to_f32()
+            st.x = rng_f32(mut s) * VIEW_W.to_f32()
+        }
+        s.stars[i] = st
+    }
+
+    // Timers & camera FX
+    if s.shake_timer > 0.0f32 {
+        s.shake_timer = s.shake_timer - dt
+        if s.shake_timer <= 0.0f32 {
+            s.shake_timer = 0.0f32
+            s.shake_mag = 0.0f32
+        }
+    }
+    if s.flash_alpha > 0.0f32 {
+        s.flash_alpha = clamp_f32(s.flash_alpha - dt * 2.6f32, 0.0f32, 1.0f32)
+    }
+    if s.bomb_wave_t > 0.0f32 {
+        s.bomb_wave_t = s.bomb_wave_t + dt * 2.4f32
+        if s.bomb_wave_t > 1.0f32 {
+            s.bomb_wave_t = 0.0f32
+        }
+    }
+    if s.double_score_timer > 0.0f32 {
+        s.double_score_timer = s.double_score_timer - dt
+        if s.double_score_timer < 0.0f32 {
+            s.double_score_timer = 0.0f32
+        }
+    }
+    if s.invuln_timer > 0.0f32 {
+        s.invuln_timer = s.invuln_timer - dt
+        if s.invuln_timer < 0.0f32 {
+            s.invuln_timer = 0.0f32
+        }
+    }
+
+    // Update particles & popups always
+    for i in 0u64..s.particles.len() {
+        if s.particles[i].active {
+            let p = s.particles[i]
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+            p.vx = p.vx * (1.0f32 - dt * 1.4f32)
+            p.vy = p.vy * (1.0f32 - dt * 1.4f32)
+            p.life = p.life - dt
+            if p.life <= 0.0f32 {
+                p.active = false
+            }
+            s.particles[i] = p
+        }
+    }
+    for i in 0u64..s.popups.len() {
+        if s.popups[i].active {
+            let pp = s.popups[i]
+            pp.y = pp.y - 28.0f32 * dt
+            pp.life = pp.life - dt
+            if pp.life <= 0.0f32 {
+                pp.active = false
+            }
+            s.popups[i] = pp
+        }
+    }
+
+    if s.phase == PHASE_GAME_OVER {
+        s.tractor_active = false
+        return
+    }
+
+    if s.phase == PHASE_SHOP {
+        s.tractor_active = false
+        s.phase_timer = s.phase_timer - dt
+        // Let player gently cruise in shop
+        let spd = 160.0f32
+        if (input & INPUT_LEFT) != 0u32 {
+            s.player_x = clamp_f32(s.player_x - spd * dt, 24.0f32, VIEW_W.to_f32() - 24.0f32)
+            s.player_bank = clamp_f32(s.player_bank - dt * 8.0f32, -1.0f32, 1.0f32)
+        } else if (input & INPUT_RIGHT) != 0u32 {
+            s.player_x = clamp_f32(s.player_x + spd * dt, 24.0f32, VIEW_W.to_f32() - 24.0f32)
+            s.player_bank = clamp_f32(s.player_bank + dt * 8.0f32, -1.0f32, 1.0f32)
+        } else {
+            s.player_bank = s.player_bank * (1.0f32 - dt * 10.0f32)
+        }
+        if s.phase_timer <= 0.0f32 {
+            let next = s.wave + 1u32
+            spawn_wave(mut s, next)
+        }
+        return
+    }
+
+    if s.phase == PHASE_WAVE_INTRO {
+        s.phase_timer = s.phase_timer - dt
+        if s.phase_timer <= 0.0f32 {
+            s.phase = PHASE_PLAYING
+        }
+    }
+
+    // Player respawn
+    if !s.player_alive {
+        s.respawn_timer = s.respawn_timer - dt
+        if s.respawn_timer <= 0.0f32 {
+            s.player_alive = true
+            s.player_x = VIEW_W.to_f32() * 0.5f32
+            s.player_y = 434.0f32
+            s.invuln_timer = 2.1f32
+        }
+    }
+
+    // Player movement, fire & smart bomb
+    let bomb_down = (input & INPUT_BOMB) != 0u32
+    if s.player_alive {
+        let move_spd = 195.0f32 + (s.speed_lv - 1u32).to_f32() * 34.0f32
+        let dx = 0.0f32
+        let dy = 0.0f32
+        if (input & INPUT_LEFT) != 0u32 { dx = dx - 1.0f32 }
+        if (input & INPUT_RIGHT) != 0u32 { dx = dx + 1.0f32 }
+        if (input & INPUT_UP) != 0u32 { dy = dy - 1.0f32 }
+        if (input & INPUT_DOWN) != 0u32 { dy = dy + 1.0f32 }
+
+        let margin = if s.dual_fighter { 30.0f32 } else { 18.0f32 }
+        s.player_x = clamp_f32(s.player_x + dx * move_spd * dt, margin, VIEW_W.to_f32() - margin)
+        s.player_y = clamp_f32(s.player_y + dy * (move_spd * 0.72f32) * dt, 386.0f32, 448.0f32)
+        if dx < -0.1f32 {
+            s.player_bank = clamp_f32(s.player_bank - dt * 10.0f32, -1.0f32, 1.0f32)
+        } else if dx > 0.1f32 {
+            s.player_bank = clamp_f32(s.player_bank + dt * 10.0f32, -1.0f32, 1.0f32)
+        } else {
+            s.player_bank = s.player_bank * (1.0f32 - dt * 12.0f32)
+        }
+
+        if s.fire_cd > 0.0f32 {
+            s.fire_cd = s.fire_cd - dt
+        }
+        if (input & INPUT_FIRE) != 0u32 && s.fire_cd <= 0.0f32 {
+            fire_player_weapons(mut s)
+        }
+        if bomb_down && !s.prev_bomb_down {
+            trigger_smart_bomb(mut s)
+        }
+    }
+    s.prev_bomb_down = bomb_down
+
+    // Update player bullets
+    for i in 0u64..s.bullets.len() {
+        if s.bullets[i].active {
+            let b = s.bullets[i]
+            b.x = b.x + b.vx * dt
+            b.y = b.y + b.vy * dt
+            if b.y < -16.0f32 || b.x < -16.0f32 || b.x > VIEW_W.to_f32() + 16.0f32 {
+                b.active = false
+            }
+            s.bullets[i] = b
+        }
+    }
+
+    // Update enemy bullets & collision with player
+    let p_half_w = if s.dual_fighter { 22.0f32 } else { 11.0f32 }
+    for i in 0u64..s.ebullets.len() {
+        if s.ebullets[i].active {
+            let b = s.ebullets[i]
+            b.x = b.x + b.vx * dt
+            b.y = b.y + b.vy * dt
+            if b.y > VIEW_H.to_f32() + 14.0f32 || b.y < -20.0f32 || b.x < -16.0f32 || b.x > VIEW_W.to_f32() + 16.0f32 {
+                b.active = false
+            } else if s.player_alive && s.invuln_timer <= 0.0f32 {
+                if abs_f32(b.x - s.player_x) < p_half_w && abs_f32(b.y - s.player_y) < 11.0f32 {
+                    b.active = false
+                    s.ebullets[i] = b
+                    hit_player(mut s)
+                    continue
+                }
+            }
+            s.ebullets[i] = b
+        }
+    }
+
+    // Dive & Tractor Beam directors (only during active play on alien waves)
+    if s.phase == PHASE_PLAYING && !s.is_meteor_wave {
+        s.dive_cd = s.dive_cd - dt
+        if s.dive_cd <= 0.0f32 {
+            launch_diver(mut s)
+            let base_cd = clamp_f32(1.55f32 - s.wave.to_f32() * 0.11f32, 0.48f32, 1.55f32)
+            s.dive_cd = base_cd + rng_f32(mut s) * 0.55f32
+        }
+        s.tractor_cd = s.tractor_cd - dt
+        if s.tractor_cd <= 0.0f32 {
+            launch_tractor_boss(mut s)
+            s.tractor_cd = 9.5f32 + rng_f32(mut s) * 4.5f32
+        }
+    }
+
+    // Update enemies
+    let any_tractor = false
+    let caught_this_frame = false
+    for i in 0u64..s.enemies.len() {
+        if !s.enemies[i].active {
+            continue
+        }
+        let e = s.enemies[i]
+        if e.hit_flash > 0.0f32 {
+            e.hit_flash = e.hit_flash - dt
+        }
+
+        if e.kind == ENEMY_CAPTURED_SHIP {
+            if e.state == ESTATE_RESCUE_DOCK {
+                let target_x = s.player_x + 13.0f32
+                let target_y = s.player_y
+                let dx = target_x - e.x
+                let dy = target_y - e.y
+                let dist = std.f32.sqrt(dx * dx + dy * dy)
+                if dist < 14.0f32 || !s.player_alive {
+                    e.active = false
+                    s.enemies[i] = e
+                    if s.player_alive {
+                        s.dual_fighter = true
+                        add_score(mut s, 500u32)
+                        s.sfx_flags = s.sfx_flags | SFX_RESCUE
+                        spawn_popup(mut s, POPUP_DUAL, s.player_x, s.player_y - 24.0f32)
+                    }
+                    continue
+                }
+                e.x = e.x + (dx / dist) * 195.0f32 * dt
+                e.y = e.y + (dy / dist) * 195.0f32 * dt
+                s.enemies[i] = e
+                continue
+            }
+            // Follow parent boss
+            if e.boss_idx >= 0i32 && s.enemies[e.boss_idx.to_u64()].active {
+                let b = s.enemies[e.boss_idx.to_u64()]
+                e.x = b.x
+                e.y = b.y - 22.0f32
+                s.enemies[i] = e
+            } else {
+                e.state = ESTATE_RESCUE_DOCK
+                e.boss_idx = -1i32
+                s.enemies[i] = e
+            }
+            continue
+        }
+
+        if e.state == ESTATE_METEOR_FALL {
+            if e.entry_delay > 0.0f32 {
+                e.entry_delay = e.entry_delay - dt
+                s.enemies[i] = e
+                continue
+            }
+            e.x = e.x + e.vx * dt
+            e.y = e.y + e.vy * dt
+            e.spin = e.spin + (if e.size_var == 1u8 { 2.4f32 } else { 4.2f32 }) * dt
+            if e.x < 14.0f32 {
+                e.x = 14.0f32
+                e.vx = abs_f32(e.vx)
+            } else if e.x > VIEW_W.to_f32() - 14.0f32 {
+                e.x = VIEW_W.to_f32() - 14.0f32
+                e.vx = -abs_f32(e.vx)
+            }
+            if e.y > VIEW_H.to_f32() + 28.0f32 {
+                e.active = false
+                s.enemies[i] = e
+                continue
+            }
+            s.enemies[i] = e
+        } else if e.state == ESTATE_ENTRY {
+            if e.entry_delay > 0.0f32 {
+                e.entry_delay = e.entry_delay - dt
+                s.enemies[i] = e
+                continue
+            }
+            let (hx, hy) = formation_pos(s, e.form_col, e.form_row)
+            e.p3x = hx
+            e.p3y = hy
+            e.curve_t = e.curve_t + dt / e.curve_dur
+            if e.curve_t >= 1.0f32 {
+                e.curve_t = 1.0f32
+                e.x = hx
+                e.y = hy
+                e.state = ESTATE_FORMATION
+            } else {
+                e.x = eval_cubic_bezier(e.p0x, e.p1x, e.p2x, e.p3x, e.curve_t)
+                e.y = eval_cubic_bezier(e.p0y, e.p1y, e.p2y, e.p3y, e.curve_t)
+            }
+            s.enemies[i] = e
+        } else if e.state == ESTATE_FORMATION {
+            let (hx, hy) = formation_pos(s, e.form_col, e.form_row)
+            e.x = hx
+            e.y = hy
+            // Occasional formation potshot on higher waves
+            if s.phase == PHASE_PLAYING {
+                e.fire_cd = e.fire_cd - dt
+                if e.fire_cd <= 0.0f32 {
+                    let fire_chance = 16u32 + s.wave * 4u32
+                    if (next_rng(mut s) % 100u32) < fire_chance {
+                        let bspd = 148.0f32 + s.wave.to_f32() * 10.0f32
+                        enemy_aimed_shot(mut s, e.x, e.y, bspd)
+                    }
+                    e.fire_cd = 2.4f32 + rng_f32(mut s) * 2.8f32
+                }
+            }
+            s.enemies[i] = e
+        } else if e.state == ESTATE_DIVING {
+            e.curve_t = e.curve_t + dt / e.curve_dur
+            if e.curve_t >= 1.0f32 {
+                // Wrap cleanly back from top into formation!
+                let (hx, hy) = formation_pos(s, e.form_col, e.form_row)
+                e.state = ESTATE_ENTRY
+                e.entry_delay = 0.0f32
+                e.curve_t = 0.0f32
+                e.curve_dur = 0.95f32
+                e.p0x = e.x
+                e.p0y = -24.0f32
+                e.p1x = e.x
+                e.p1y = 20.0f32
+                e.p2x = hx
+                e.p2y = hy - 35.0f32
+                e.p3x = hx
+                e.p3y = hy
+                e.x = e.p0x
+                e.y = e.p0y
+            } else {
+                e.x = eval_cubic_bezier(e.p0x, e.p1x, e.p2x, e.p3x, e.curve_t)
+                e.y = eval_cubic_bezier(e.p0y, e.p1y, e.p2y, e.p3y, e.curve_t)
+                e.fire_cd = e.fire_cd - dt
+                if e.fire_cd <= 0.0f32 && e.y < 340.0f32 && e.y > 40.0f32 {
+                    let bspd = 168.0f32 + s.wave.to_f32() * 12.0f32
+                    enemy_aimed_shot(mut s, e.x, e.y, bspd)
+                    e.fire_cd = 0.72f32 + rng_f32(mut s) * 0.45f32
+                }
+            }
+            s.enemies[i] = e
+        } else if e.state == ESTATE_TRACTOR_APPROACH {
+            e.curve_t = e.curve_t + dt / e.curve_dur
+            if e.curve_t >= 1.0f32 {
+                e.x = e.p3x
+                e.y = e.p3y
+                e.state = ESTATE_TRACTOR_BEAM
+                e.state_timer = 2.6f32
+                s.sfx_flags = s.sfx_flags | SFX_TRACTOR
+            } else {
+                e.x = eval_cubic_bezier(e.p0x, e.p1x, e.p2x, e.p3x, e.curve_t)
+                e.y = eval_cubic_bezier(e.p0y, e.p1y, e.p2y, e.p3y, e.curve_t)
+            }
+            s.enemies[i] = e
+        } else if e.state == ESTATE_TRACTOR_BEAM {
+            any_tractor = true
+            e.state_timer = e.state_timer - dt
+            // Check if player is inside the pulsing tractor cone!
+            if s.player_alive && s.invuln_timer <= 0.0f32 && !e.has_captured {
+                let dy = s.player_y - e.y
+                if dy > 20.0f32 && dy < 205.0f32 {
+                    let cone_hw = 14.0f32 + (dy / 200.0f32) * 34.0f32
+                    if abs_f32(s.player_x - e.x) < cone_hw {
+                        caught_this_frame = true
+                        // Gentle pull toward beam center
+                        s.player_x = s.player_x + (e.x - s.player_x) * dt * 2.4f32
+                        s.tractor_catch_timer = s.tractor_catch_timer + dt
+                        if s.tractor_catch_timer >= 0.75f32 {
+                            s.tractor_catch_timer = 0.0f32
+                            if s.shield > 0u32 {
+                                s.shield = s.shield - 1u32
+                                s.invuln_timer = 1.2f32
+                                emit_hit_sparks(mut s, s.player_x, s.player_y, 90u8, 225u8, 255u8)
+                                s.sfx_flags = s.sfx_flags | SFX_BOSS_CLANG
+                            } else {
+                                // Boss captures player's ship!
+                                e.has_captured = true
+                                e.state = ESTATE_TRACTOR_RETURN
+                                e.curve_t = 0.0f32
+                                e.curve_dur = 1.1f32
+                                e.p0x = e.x
+                                e.p0y = e.y
+                                let (hx, hy) = formation_pos(s, e.form_col, e.form_row)
+                                e.p1x = e.x
+                                e.p1y = e.y - 60.0f32
+                                e.p2x = hx
+                                e.p2y = hy + 55.0f32
+                                e.p3x = hx
+                                e.p3y = hy
+                                s.enemies[i] = e
+                                let cap = Enemy {
+                                    active: true,
+                                    kind: ENEMY_CAPTURED_SHIP,
+                                    state: ESTATE_FORMATION,
+                                    hp: 99i32,
+                                    max_hp: 99i32,
+                                    x: e.x,
+                                    y: e.y - 22.0f32,
+                                    vx: 0.0f32,
+                                    vy: 0.0f32,
+                                    home_x: hx,
+                                    home_y: hy - 22.0f32,
+                                    form_col: e.form_col,
+                                    form_row: -1i32,
+                                    p0x: 0.0f32,
+                                    p0y: 0.0f32,
+                                    p1x: 0.0f32,
+                                    p1y: 0.0f32,
+                                    p2x: 0.0f32,
+                                    p2y: 0.0f32,
+                                    p3x: 0.0f32,
+                                    p3y: 0.0f32,
+                                    curve_t: 0.0f32,
+                                    curve_dur: 1.0f32,
+                                    entry_delay: 0.0f32,
+                                    state_timer: 0.0f32,
+                                    fire_cd: 99.0f32,
+                                    hit_flash: 0.0f32,
+                                    spin: 0.0f32,
+                                    size_var: 0u8,
+                                    has_captured: false,
+                                    boss_idx: i.to_i32(),
+                                }
+                                let _ = spawn_enemy_slot(mut s, cap)
+                                spawn_popup(mut s, POPUP_CAPTURED, s.player_x, s.player_y - 18.0f32)
+                                hit_player(mut s)
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+            if e.state_timer <= 0.0f32 {
+                let (hx, hy) = formation_pos(s, e.form_col, e.form_row)
+                e.state = ESTATE_TRACTOR_RETURN
+                e.curve_t = 0.0f32
+                e.curve_dur = 1.15f32
+                e.p0x = e.x
+                e.p0y = e.y
+                e.p1x = e.x
+                e.p1y = e.y - 70.0f32
+                e.p2x = hx
+                e.p2y = hy + 60.0f32
+                e.p3x = hx
+                e.p3y = hy
+            }
+            s.enemies[i] = e
+        } else if e.state == ESTATE_TRACTOR_RETURN {
+            let (hx, hy) = formation_pos(s, e.form_col, e.form_row)
+            e.p3x = hx
+            e.p3y = hy
+            e.curve_t = e.curve_t + dt / e.curve_dur
+            if e.curve_t >= 1.0f32 {
+                e.x = hx
+                e.y = hy
+                e.state = ESTATE_FORMATION
+            } else {
+                e.x = eval_cubic_bezier(e.p0x, e.p1x, e.p2x, e.p3x, e.curve_t)
+                e.y = eval_cubic_bezier(e.p0y, e.p1y, e.p2y, e.p3y, e.curve_t)
+            }
+            s.enemies[i] = e
+        }
+
+        // Check player-enemy body collision
+        let cur = s.enemies[i]
+        if cur.active && s.player_alive && s.invuln_timer <= 0.0f32 && cur.y > 0.0f32 {
+            let er = if cur.kind == ENEMY_BOSS { 15.0f32 } else if cur.kind == ENEMY_METEOR && cur.size_var == 1u8 { 16.0f32 } else { 12.0f32 }
+            if abs_f32(cur.x - s.player_x) < p_half_w + er - 3.0f32 && abs_f32(cur.y - s.player_y) < 11.0f32 + er - 3.0f32 {
+                damage_enemy(mut s, i, 2i32, false)
+                hit_player(mut s)
+            }
+        }
+    }
+    s.tractor_active = any_tractor
+    if !caught_this_frame {
+        s.tractor_catch_timer = 0.0f32
+    }
+
+    // Player bullets vs enemies
+    for bi in 0u64..s.bullets.len() {
+        if !s.bullets[bi].active {
+            continue
+        }
+        let bx = s.bullets[bi].x
+        let by = s.bullets[bi].y
+        let bpow = s.bullets[bi].power
+        for ei in 0u64..s.enemies.len() {
+            let e = s.enemies[ei]
+            if !e.active || e.kind == ENEMY_CAPTURED_SHIP || e.entry_delay > 0.0f32 {
+                continue
+            }
+            let hr = if e.kind == ENEMY_BOSS { 16.0f32 } else if e.kind == ENEMY_METEOR && e.size_var == 1u8 { 17.0f32 } else { 13.0f32 }
+            if abs_f32(bx - e.x) < hr && abs_f32(by - e.y) < hr {
+                s.bullets[bi].active = false
+                damage_enemy(mut s, ei, bpow, false)
+                break
+            }
+        }
+    }
+
+    // Update drops & pickup collision
+    for i in 0u64..s.drops.len() {
+        if !s.drops[i].active {
+            continue
+        }
+        let d = s.drops[i]
+        d.age = d.age + dt
+        d.x = clamp_f32(d.x + d.vx * dt, 14.0f32, VIEW_W.to_f32() - 14.0f32)
+        d.y = d.y + d.vy * dt
+        d.vx = d.vx * (1.0f32 - dt * 1.8f32)
+        if d.y > VIEW_H.to_f32() + 18.0f32 {
+            d.active = false
+            s.drops[i] = d
+            continue
+        }
+        if s.player_alive {
+            let grab_w = if s.dual_fighter { 32.0f32 } else { 20.0f32 }
+            if abs_f32(d.x - s.player_x) < grab_w && abs_f32(d.y - s.player_y) < 20.0f32 {
+                d.active = false
+                s.drops[i] = d
+                collect_drop(mut s, d.kind, d.x, d.y)
+                continue
+            }
+        }
+        s.drops[i] = d
+    }
+
+    // Check wave completion!
+    if s.phase == PHASE_PLAYING && count_living_enemies(s) == 0u32 {
+        // Wave cleared! Award wave bonus cash and open intermission shop!
+        let bonus_cash = if s.is_meteor_wave { 140u32 } else { 65u32 + s.wave * 10u32 }
+        s.cash = s.cash + bonus_cash
+        add_score(mut s, if s.is_meteor_wave { 1500u32 } else { 500u32 })
+        spawn_popup(mut s, POPUP_BONUS, VIEW_W.to_f32() * 0.5f32, 220.0f32)
+        s.phase = PHASE_SHOP
+        s.phase_timer = 9.0f32
+        s.tractor_active = false
+        s.sfx_flags = s.sfx_flags | SFX_WAVE_FANFARE
+    }
+}
+
+pub fn fill_hud(s: GameState, mut hud: HudOut) {
+    hud.phase = s.phase
+    hud.score = s.score
+    hud.high_score = s.high_score
+    hud.wave = s.wave
+    hud.cash = s.cash
+    hud.lives = s.lives
+    hud.bombs = s.bombs
+    hud.shield = s.shield
+    hud.weapon_tier = s.weapon_tier
+    hud.dual_fighter = if s.dual_fighter { 1u32 } else { 0u32 }
+    hud.fire_rate_lv = s.fire_rate_lv
+    hud.speed_lv = s.speed_lv
+    hud.score_mult = if s.double_score_timer > 0.0f32 { 2u32 } else { 1u32 }
+    hud.is_meteor_wave = if s.is_meteor_wave { 1u32 } else { 0u32 }
+    hud.enemies_left = count_living_enemies(s)
+    hud.sfx_flags = s.sfx_flags
+    hud.tractor_active = if s.tractor_active { 1u32 } else { 0u32 }
+    hud.wave_timer_ms = if s.phase_timer > 0.0f32 { (s.phase_timer * 1000.0f32).to_u32() } else { 0u32 }
+}

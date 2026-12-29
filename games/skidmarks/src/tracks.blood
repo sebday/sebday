@@ -1,0 +1,567 @@
+namespace skidmarks
+
+fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let t2 = t * t
+    let t3 = t2 * t
+    0.5f32 * (
+        (2.0f32 * p1) +
+        (-p0 + p2) * t +
+        (2.0f32 * p0 - 5.0f32 * p1 + 4.0f32 * p2 - p3) * t2 +
+        (-p0 + 3.0f32 * p1 - 3.0f32 * p2 + p3) * t3
+    )
+}
+
+fn track_control_points(track_id: u32) -> Vec<Vec2> {
+    let base: Vec<Vec2> = match track_id {
+        // 0: ALPINE DIRT — classic Super Skidmarks snowy bank + wide muddy brown rally track!
+        0u32 => [
+            Vec2 { x: 310.0f32, y: 800.0f32 },
+            Vec2 { x: 525.0f32, y: 815.0f32 },
+            Vec2 { x: 750.0f32, y: 780.0f32 },
+            Vec2 { x: 865.0f32, y: 635.0f32 },
+            Vec2 { x: 830.0f32, y: 445.0f32 },
+            Vec2 { x: 720.0f32, y: 335.0f32 },
+            Vec2 { x: 630.0f32, y: 225.0f32 },
+            Vec2 { x: 485.0f32, y: 185.0f32 },
+            Vec2 { x: 310.0f32, y: 220.0f32 },
+            Vec2 { x: 185.0f32, y: 345.0f32 },
+            Vec2 { x: 165.0f32, y: 545.0f32 },
+            Vec2 { x: 195.0f32, y: 725.0f32 },
+        ],
+        // 1: DERBY OVAL — classic lush green grass + dark tarmac + sweeping corners
+        1u32 => [
+            Vec2 { x: 265.0f32, y: 830.0f32 },
+            Vec2 { x: 505.0f32, y: 845.0f32 },
+            Vec2 { x: 760.0f32, y: 810.0f32 },
+            Vec2 { x: 860.0f32, y: 650.0f32 },
+            Vec2 { x: 710.0f32, y: 540.0f32 },
+            Vec2 { x: 520.0f32, y: 590.0f32 },
+            Vec2 { x: 460.0f32, y: 445.0f32 },
+            Vec2 { x: 685.0f32, y: 380.0f32 },
+            Vec2 { x: 825.0f32, y: 255.0f32 },
+            Vec2 { x: 640.0f32, y: 165.0f32 },
+            Vec2 { x: 355.0f32, y: 195.0f32 },
+            Vec2 { x: 175.0f32, y: 315.0f32 },
+            Vec2 { x: 255.0f32, y: 495.0f32 },
+            Vec2 { x: 165.0f32, y: 680.0f32 },
+        ],
+        // 2: GLACIER DRIFT — icy alpine circuit with wide low-grip drift sections
+        2u32 => [
+            Vec2 { x: 290.0f32, y: 825.0f32 },
+            Vec2 { x: 560.0f32, y: 835.0f32 },
+            Vec2 { x: 825.0f32, y: 745.0f32 },
+            Vec2 { x: 855.0f32, y: 520.0f32 },
+            Vec2 { x: 720.0f32, y: 380.0f32 },
+            Vec2 { x: 835.0f32, y: 215.0f32 },
+            Vec2 { x: 650.0f32, y: 155.0f32 },
+            Vec2 { x: 480.0f32, y: 285.0f32 },
+            Vec2 { x: 325.0f32, y: 175.0f32 },
+            Vec2 { x: 165.0f32, y: 295.0f32 },
+            Vec2 { x: 215.0f32, y: 515.0f32 },
+            Vec2 { x: 165.0f32, y: 705.0f32 },
+        ],
+        // 3: SUPER CIRCUIT — big technical GP loop with S-bends and triple jumps
+        _ => [
+            Vec2 { x: 250.0f32, y: 840.0f32 },
+            Vec2 { x: 510.0f32, y: 850.0f32 },
+            Vec2 { x: 790.0f32, y: 830.0f32 },
+            Vec2 { x: 880.0f32, y: 675.0f32 },
+            Vec2 { x: 775.0f32, y: 545.0f32 },
+            Vec2 { x: 870.0f32, y: 385.0f32 },
+            Vec2 { x: 795.0f32, y: 200.0f32 },
+            Vec2 { x: 590.0f32, y: 160.0f32 },
+            Vec2 { x: 470.0f32, y: 315.0f32 },
+            Vec2 { x: 350.0f32, y: 185.0f32 },
+            Vec2 { x: 175.0f32, y: 225.0f32 },
+            Vec2 { x: 150.0f32, y: 425.0f32 },
+            Vec2 { x: 290.0f32, y: 545.0f32 },
+            Vec2 { x: 160.0f32, y: 695.0f32 },
+        ],
+    }
+    // Scale 1024-base coords cleanly to 1536 high-res world!
+    let scaled: Vec<Vec2> = Vec.with_capacity<Vec2>(base.len())
+    for i in 0u64..base.len() {
+        scaled.push(Vec2 { x: base[i].x * 1.5f32, y: base[i].y * 1.5f32 })
+    }
+    scaled
+}
+
+fn track_half_width(track_id: u32) -> f32 {
+    match track_id {
+        0u32 => 86.0f32,
+        1u32 => 75.0f32,
+        2u32 => 81.0f32,
+        _ => 72.0f32,
+    }
+}
+
+fn track_theme(track_id: u32) -> u32 {
+    match track_id {
+        0u32 => 0u32, // Amiga Super Skidmarks Winter Rally: snowy dithered terrain + rich brown dirt!
+        1u32 => 1u32, // Classic British Meadow: lush green grass + grey tarmac
+        2u32 => 2u32, // Glacier Ice: snowy banks + pale icy tarmac + blue/white kerbs
+        _ => 3u32,    // Sunset GP: warm meadow + dark tarmac
+    }
+}
+
+fn sample_closed_spline(ctrl: [Vec2], samples_per_seg: u64) -> Vec<Vec2> {
+    let n = ctrl.len()
+    let out: Vec<Vec2> = Vec.with_capacity<Vec2>(n * samples_per_seg)
+    for i in 0u64..n {
+        let p0 = ctrl[(i + n - 1u64) % n]
+        let p1 = ctrl[i]
+        let p2 = ctrl[(i + 1u64) % n]
+        let p3 = ctrl[(i + 2u64) % n]
+        for s in 0u64..samples_per_seg {
+            let t = s.to_f32() / samples_per_seg.to_f32()
+            out.push(Vec2 {
+                x: catmull_rom(p0.x, p1.x, p2.x, p3.x, t),
+                y: catmull_rom(p0.y, p1.y, p2.y, p3.y, t),
+            })
+        }
+    }
+    out
+}
+
+fn compute_tangents(pts: [Vec2]) -> Vec<Vec2> {
+    let n = pts.len()
+    let out: Vec<Vec2> = Vec.with_capacity<Vec2>(n)
+    for i in 0u64..n {
+        let prev = pts[(i + n - 1u64) % n]
+        let next = pts[(i + 1u64) % n]
+        let dx = next.x - prev.x
+        let dy = next.y - prev.y
+        let len = std.f32.sqrt(dx * dx + dy * dy)
+        if len > 0.001f32 {
+            out.push(Vec2 { x: dx / len, y: dy / len })
+        } else {
+            out.push(Vec2 { x: 1.0f32, y: 0.0f32 })
+        }
+    }
+    out
+}
+
+fn seg_curvature(tans: [Vec2], idx: u64) -> f32 {
+    let n = tans.len()
+    let t0 = tans[(idx + n - 2u64) % n]
+    let t1 = tans[(idx + 2u64) % n]
+    let dot = clamp_f32(t0.x * t1.x + t0.y * t1.y, -1.0f32, 1.0f32)
+    1.0f32 - dot
+}
+
+fn build_ramps(pts: [Vec2], tans: [Vec2], track_id: u32) -> Vec<Ramp> {
+    let n = pts.len()
+    let ramps: Vec<Ramp> = []
+    let idxs: Vec<u64> = match track_id {
+        0u32 => [n / 4u64, (n * 3u64) / 4u64],
+        1u32 => [n / 5u64, (n * 3u64) / 5u64],
+        2u32 => [n / 3u64, (n * 4u64) / 5u64],
+        _ => [n / 6u64, n / 2u64, (n * 5u64) / 6u64],
+    }
+    for k in 0u64..idxs.len() {
+        let i = idxs[k] % n
+        ramps.push(Ramp {
+            x: pts[i].x,
+            y: pts[i].y,
+            dx: tans[i].x,
+            dy: tans[i].y,
+            radius: 42.0f32,
+            power: 0.62f32,
+        })
+    }
+    ramps
+}
+
+fn is_clear_of_track(pts: [Vec2], x: f32, y: f32, min_dist: f32) -> bool {
+    let m2 = min_dist * min_dist
+    for j in 0u64..pts.len() {
+        let dx = x - pts[j].x
+        let dy = y - pts[j].y
+        if dx * dx + dy * dy < m2 {
+            break false
+        }
+    } else {
+        true
+    }
+}
+
+fn build_props(pts: [Vec2], tans: [Vec2], half_w: f32, theme: u32) -> Vec<Prop> {
+    let n = pts.len()
+    let props: Vec<Prop> = []
+
+    // 1. Place hay bales (rally/winter) or tyre stacks (tarmac) + spectators outside corners
+    let max_p = WORLD_W.to_f32() - 56.0f32
+    let i = 3u64
+    while i < n {
+        let curv = seg_curvature(tans, i)
+        if curv > 0.040f32 {
+            let t0 = tans[(i + n - 2u64) % n]
+            let t1 = tans[(i + 2u64) % n]
+            let cross = t0.x * t1.y - t0.y * t1.x
+            let nx = -tans[i].y
+            let ny = tans[i].x
+            let side = if cross >= 0.0f32 { -1.0f32 } else { 1.0f32 }
+            let dist = half_w + 30.0f32
+            let px = clamp_f32(pts[i].x + nx * side * dist, 56.0f32, max_p)
+            let py = clamp_f32(pts[i].y + ny * side * dist, 56.0f32, max_p)
+            if is_clear_of_track(pts, px, py, half_w + 20.0f32) {
+                let kind = if theme == 0u32 || theme == 2u32 { PROP_HAY } else { PROP_TYRE }
+                props.push(Prop {
+                    kind,
+                    variant: (i & 3u64).to_u8(),
+                    x: px,
+                    y: py,
+                    radius: 13.0f32,
+                })
+                // Add a pair of spectators watching safely behind the barrier
+                let sx = clamp_f32(px + nx * side * 30.0f32, 50.0f32, max_p)
+                let sy = clamp_f32(py + ny * side * 30.0f32, 50.0f32, max_p)
+                if is_clear_of_track(pts, sx, sy, half_w + 42.0f32) {
+                    props.push(Prop {
+                        kind: PROP_SPECTATOR,
+                        variant: ((i * 3u64) & 7u64).to_u8(),
+                        x: sx,
+                        y: sy,
+                        radius: 0.0f32,
+                    })
+                }
+            }
+        }
+        i = i + 4u64
+    }
+
+    // 2. Place trackside sponsor boards ("BLOOD")
+    let sign_idxs: Vec<u64> = [2u64, n / 3u64, (n * 2u64) / 3u64]
+    for si in 0u64..sign_idxs.len() {
+        let idx = sign_idxs[si] % n
+        let nx = -tans[idx].y
+        let ny = tans[idx].x
+        let sx = clamp_f32(pts[idx].x + nx * (half_w + 46.0f32), 76.0f32, WORLD_W.to_f32() - 76.0f32)
+        let sy = clamp_f32(pts[idx].y + ny * (half_w + 46.0f32), 76.0f32, WORLD_H.to_f32() - 76.0f32)
+        if is_clear_of_track(pts, sx, sy, half_w + 30.0f32) {
+            props.push(Prop {
+                kind: PROP_SIGN,
+                variant: si.to_u8(),
+                x: sx,
+                y: sy,
+                radius: 0.0f32,
+            })
+        }
+    }
+
+    // 3. Populate scenic pine / oak tree clusters around the outer terrain
+    let gy = 26u64
+    while gy < GRID_H - 26u64 {
+        let gx = 26u64
+        while gx < GRID_W - 26u64 {
+            let h = hash2d(gx.to_u32(), gy.to_u32(), theme + 131u32)
+            if (h & 15u32) < 3u32 {
+                let wx = (gx * 2u64).to_f32() + ((h >> 6u32) & 15u32).to_f32()
+                let wy = (gy * 2u64).to_f32() + ((h >> 10u32) & 15u32).to_f32()
+                if is_clear_of_track(pts, wx, wy, half_w + 54.0f32) {
+                    props.push(Prop {
+                        kind: PROP_TREE,
+                        variant: ((h >> 14u32) & 3u32).to_u8(),
+                        x: wx,
+                        y: wy,
+                        radius: 0.0f32,
+                    })
+                }
+            }
+            gx = gx + 16u64
+        }
+        gy = gy + 16u64
+    }
+
+    props
+}
+
+// 4x4 Bayer ordered dither matrix (-8..+7) for authentic Amiga pixel shading
+fn bayer4(x: u32, y: u32) -> i32 {
+    let idx = ((y & 3u32) << 2u32) | (x & 3u32)
+    match idx {
+        0u32 => -8i32,
+        1u32 => 0i32,
+        2u32 => -6i32,
+        3u32 => 2i32,
+        4u32 => 4i32,
+        5u32 => -4i32,
+        6u32 => 6i32,
+        7u32 => -2i32,
+        8u32 => -5i32,
+        9u32 => 3i32,
+        10u32 => -7i32,
+        11u32 => 1i32,
+        12u32 => 7i32,
+        13u32 => -1i32,
+        14u32 => 5i32,
+        _ => -3i32,
+    }
+}
+
+fn color_for_surface(surf: u8, theme: u32, seg: u64, wx: u32, wy: u32, dist: f32, perp: f32, half_w: f32, checker: bool) -> (u8, u8, u8) {
+    let dither = bayer4(wx, wy)
+    let noise = (hash2d(wx, wy, theme + 17u32) & 15u32).to_i32() - 8i32
+    match surf {
+        0u8 => {
+            // Outer barrier wall: red/white alternating panels
+            let stripe = ((wx + wy) / 22u32) & 1u32
+            if stripe == 0u32 { (208u8, 44u8, 42u8) } else { (236u8, 236u8, 240u8) }
+        },
+        7u8 => {
+            // Checkered start/finish line
+            if checker { (242u8, 242u8, 244u8) } else { (28u8, 30u8, 36u8) }
+        },
+        6u8 => {
+            // Jump ramp with yellow/dark chevrons
+            if checker { (246u8, 194u8, 36u8) } else { (72u8, 56u8, 42u8) }
+        },
+        3u8 => {
+            // Crisp Amiga red/white (or blue/white on glacier) kerbs
+            let alt = ((seg / 2u64) & 1u64) == 0u64
+            if theme == 2u32 {
+                if alt { (46u8, 134u8, 234u8) } else { (244u8, 246u8, 250u8) }
+            } else {
+                if alt { (222u8, 34u8, 32u8) } else { (246u8, 246u8, 248u8) }
+            }
+        },
+        5u8 => {
+            // Glacier ice sheen with crisp Bayer dither
+            let v = dither * 2i32 + noise / 2i32
+            let r = std.num.clamp(158i32 + v, 0i32, 255i32).to_u8()
+            let g = std.num.clamp(204i32 + v, 0i32, 255i32).to_u8()
+            let b = std.num.clamp(240i32 + v, 0i32, 255i32).to_u8()
+            (r, g, b)
+        },
+        4u8 => {
+            // Loose verge / muddy snow shoulder
+            let (br, bg, bb) = match theme {
+                0u32 => (124i32, 76i32, 48i32),
+                2u32 => (186i32, 198i32, 226i32),
+                _ => (144i32, 124i32, 92i32),
+            }
+            let v = dither * 2i32 + noise
+            let r = std.num.clamp(br + v, 0i32, 255i32).to_u8()
+            let g = std.num.clamp(bg + v, 0i32, 255i32).to_u8()
+            let b = std.num.clamp(bb + v, 0i32, 255i32).to_u8()
+            (r, g, b)
+        },
+        2u8 => {
+            if theme == 0u32 {
+                // Classic Super Skidmarks rich brown rally dirt with rutted racing-line dither!
+                let rut_band = if perp > 12.0f32 && perp < 48.0f32 { 10i32 } else { -4i32 }
+                let tone = dither * 2i32 + noise + rut_band
+                if tone > 6i32 {
+                    (158u8, 98u8, 62u8)
+                } else if tone < -6i32 {
+                    (116u8, 66u8, 38u8)
+                } else {
+                    (138u8, 82u8, 50u8)
+                }
+            } else {
+                // Tarmac / alpine road with crisp white edge lines + yellow center dashes
+                let edge_line = dist > half_w - 4.5f32
+                let center_dash = perp < 2.2f32 && ((seg & 3u64) < 2u64)
+                if edge_line {
+                    (222u8, 224u8, 228u8)
+                } else if center_dash {
+                    (226u8, 206u8, 118u8)
+                } else {
+                    let (br, bg, bb) = match theme {
+                        2u32 => (108i32, 122i32, 146i32),
+                        3u32 => (56i32, 60i32, 70i32),
+                        _ => (68i32, 72i32, 80i32),
+                    }
+                    let v = dither + noise / 2i32
+                    let r = std.num.clamp(br + v, 0i32, 255i32).to_u8()
+                    let g = std.num.clamp(bg + v, 0i32, 255i32).to_u8()
+                    let b = std.num.clamp(bb + v, 0i32, 255i32).to_u8()
+                    (r, g, b)
+                }
+            }
+        },
+        _ => {
+            // Outer terrain: Amiga blue-tinted dithered snow (themes 0 & 2) or meadow grass (1 & 3)
+            if theme == 0u32 || theme == 2u32 {
+                let drift = (((wx + wy * 2u32) / 56u32) & 1u32).to_i32() * 6i32
+                let checker2 = (((wx >> 1u32) + (wy >> 1u32)) & 1u32).to_i32() * 7i32 - 3i32
+                let t = checker2 + noise + drift
+                if t > 7i32 {
+                    (230u8, 236u8, 250u8)
+                } else if t < -5i32 {
+                    (178u8, 186u8, 226u8)
+                } else {
+                    (204u8, 212u8, 240u8)
+                }
+            } else {
+                let band = (((wx / 32u32) + (wy / 32u32)) & 1u32).to_i32() * 8i32
+                let t = dither + band
+                let (br, bg, bb) = if theme == 3u32 { (56i32, 94i32, 46i32) } else { (52i32, 122i32, 48i32) }
+                let r = std.num.clamp(br + t, 0i32, 255i32).to_u8()
+                let g = std.num.clamp(bg + t, 0i32, 255i32).to_u8()
+                let b = std.num.clamp(bb + t, 0i32, 255i32).to_u8()
+                (r, g, b)
+            }
+        },
+    }
+}
+
+pub fn build_track(mut s: GameState, track_id: u32) {
+    let tid = track_id % 4u32
+    s.track_id = tid
+    s.theme_id = track_theme(tid)
+    s.half_width = track_half_width(tid)
+
+    let ctrl = track_control_points(tid)
+    s.spline = sample_closed_spline(ctrl.view_of(), 8u64)
+    s.tangents = compute_tangents(s.spline.view_of())
+    s.ramps = build_ramps(s.spline.view_of(), s.tangents.view_of(), tid)
+    s.props = build_props(s.spline.view_of(), s.tangents.view_of(), s.half_width, s.theme_id)
+
+    let n = s.spline.len()
+    let hw = s.half_width
+    let theme = s.theme_id
+
+    let curvs: Vec<f32> = Vec.with_capacity<f32>(n)
+    for i in 0u64..n {
+        curvs.push(seg_curvature(s.tangents.view_of(), i))
+    }
+
+    for gy in 0u64..GRID_H {
+        let wy = gy.to_f32() * 2.0f32 + 1.0f32
+        for gx in 0u64..GRID_W {
+            let wx = gx.to_f32() * 2.0f32 + 1.0f32
+            let surf = SURF_GRASS
+            let best_d2 = 1e12f32
+            let best_i = 0u64
+
+            if gx < 10u64 || gx >= GRID_W - 10u64 || gy < 10u64 || gy >= GRID_H - 10u64 {
+                surf = SURF_WALL
+            } else {
+                for i in 0u64..n {
+                    let pt = s.spline[i]
+                    let dx = wx - pt.x
+                    let dy = wy - pt.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < best_d2 {
+                        best_d2 = d2
+                        best_i = i
+                    }
+                }
+                let dist = std.f32.sqrt(best_d2)
+                // Refine distance using projection onto nearest spline segment for silky smooth curves!
+                let p_a = s.spline[best_i]
+                let p_b = s.spline[(best_i + 1u64) % n]
+                let abx = p_b.x - p_a.x
+                let aby = p_b.y - p_a.y
+                let ab2 = abx * abx + aby * aby
+                let smooth_dist = if ab2 > 0.01f32 {
+                    let t_proj = clamp_f32(((wx - p_a.x) * abx + (wy - p_a.y) * aby) / ab2, 0.0f32, 1.0f32)
+                    let cx_p = p_a.x + abx * t_proj
+                    let cy_p = p_a.y + aby * t_proj
+                    let ddx = wx - cx_p
+                    let ddy = wy - cy_p
+                    let d_seg = std.f32.sqrt(ddx * ddx + ddy * ddy)
+                    if d_seg < dist { d_seg } else { dist }
+                } else {
+                    dist
+                }
+                if smooth_dist <= hw {
+                    surf = SURF_ROAD
+                    let sp = s.spline[0u64]
+                    let st = s.tangents[0u64]
+                    let along = (wx - sp.x) * st.x + (wy - sp.y) * st.y
+                    if along > -14.0f32 && along < 14.0f32 && (best_i < 4u64 || best_i > n - 4u64) {
+                        surf = SURF_START
+                    } else if theme == 2u32 && (best_i > n / 5u64 && best_i < (n * 3u64) / 5u64) {
+                        surf = SURF_ICE
+                    }
+                    for r_i in 0u64..s.ramps.len() {
+                        let rm = s.ramps[r_i]
+                        let rdx = wx - rm.x
+                        let rdy = wy - rm.y
+                        let along_r = rdx * rm.dx + rdy * rm.dy
+                        let across_r = -rdx * rm.dy + rdy * rm.dx
+                        if along_r > -26.0f32 && along_r < 26.0f32 && across_r > -rm.radius && across_r < rm.radius {
+                            surf = SURF_RAMP
+                        }
+                    }
+                } else if smooth_dist <= hw + 11.0f32 && (theme == 0u32 || curvs[best_i] > 0.025f32) {
+                    surf = SURF_KERB
+                } else if smooth_dist <= hw + 22.0f32 && theme != 0u32 {
+                    surf = SURF_GRAVEL
+                }
+            }
+
+            s.surface[gy * GRID_W + gx] = surf
+            let dist = if best_d2 < 1e11f32 { std.f32.sqrt(best_d2) } else { 999.0f32 }
+            let bpt = s.spline[best_i]
+            let btan = s.tangents[best_i]
+
+            let base_x = gx * 2u64
+            let base_y = gy * 2u64
+            for oy in 0u64..2u64 {
+                let py = base_y + oy
+                let row_off = py * WORLD_W
+                let fpy = py.to_f32()
+                for ox in 0u64..2u64 {
+                    let px = base_x + ox
+                    let fpx = px.to_f32()
+                    let raw_perp = -(fpx - bpt.x) * btan.y + (fpy - bpt.y) * btan.x
+                    let perp = if raw_perp < 0.0f32 { -raw_perp } else { raw_perp }
+                    let checker = (((px / 9u64) + (py / 9u64)) & 1u64) == 0u64
+                    let (r, g, b) = color_for_surface(surf, theme, best_i, px.to_u32(), py.to_u32(), dist, perp, hw, checker)
+                    let idx = (row_off + px) * 4u64
+                    s.track_rgba[idx] = r
+                    s.track_rgba[idx + 1u64] = g
+                    s.track_rgba[idx + 2u64] = b
+                    s.track_rgba[idx + 3u64] = 255u8
+                }
+            }
+        }
+    }
+}
+
+pub fn surface_at(s: GameState, wx: f32, wy: f32) -> u8 {
+    let gx = (wx * 0.5f32).to_i32()
+    let gy = (wy * 0.5f32).to_i32()
+    if gx < 0i32 || gy < 0i32 || gx >= GRID_W.to_i32() || gy >= GRID_H.to_i32() {
+        return SURF_WALL
+    }
+    s.surface[gy.to_u64() * GRID_W + gx.to_u64()]
+}
+
+pub fn stamp_skidmark(mut s: GameState, wx: f32, wy: f32, surf: u8, intensity: f32) {
+    let cx = wx.to_i32()
+    let cy = wy.to_i32()
+    if cx < 2i32 || cy < 2i32 || cx >= WORLD_W.to_i32() - 2i32 || cy >= WORLD_H.to_i32() - 2i32 {
+        return
+    }
+    let alpha = clamp_f32(intensity * 0.44f32, 0.10f32, 0.48f32)
+    let inv = 1.0f32 - alpha
+    let (sr, sg, sb) = if s.theme_id == 0u32 && surf == SURF_ROAD {
+        (78.0f32, 42.0f32, 24.0f32) // Deep dark dirt churned ruts
+    } else {
+        match surf {
+            5u8 => (235.0f32, 246.0f32, 255.0f32),
+            4u8 => (72.0f32, 44.0f32, 26.0f32),
+            1u8 => (108.0f32, 74.0f32, 48.0f32),
+            _ => (20.0f32, 22.0f32, 26.0f32),
+        }
+    }
+    let dy = -1i32
+    while dy <= 1i32 {
+        let dx = -1i32
+        while dx <= 1i32 {
+            let idx = ((cy + dy).to_u64() * WORLD_W + (cx + dx).to_u64()) * 4u64
+            let or = s.track_rgba[idx].to_f32()
+            let og = s.track_rgba[idx + 1u64].to_f32()
+            let ob = s.track_rgba[idx + 2u64].to_f32()
+            s.track_rgba[idx] = std.num.clamp((or * inv + sr * alpha).to_i32(), 0i32, 255i32).to_u8()
+            s.track_rgba[idx + 1u64] = std.num.clamp((og * inv + sg * alpha).to_i32(), 0i32, 255i32).to_u8()
+            s.track_rgba[idx + 2u64] = std.num.clamp((ob * inv + sb * alpha).to_i32(), 0i32, 255i32).to_u8()
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}

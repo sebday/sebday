@@ -1,0 +1,906 @@
+namespace zeewolf
+
+fn spawn_particle(
+    mut s: GameState,
+    kind: u8,
+    x: f32,
+    y: f32,
+    z: f32,
+    vx: f32,
+    vy: f32,
+    vz: f32,
+    life: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+    size: f32,
+) {
+    let n = s.particles.len()
+    for i in 0u64..n {
+        if !s.particles[i].active {
+            s.particles[i] = Particle {
+                active: true,
+                kind,
+                x,
+                y,
+                z,
+                vx,
+                vy,
+                vz,
+                life,
+                max_life: life,
+                r,
+                g,
+                b,
+                size,
+            }
+            return
+        }
+    }
+}
+
+priv fn spawn_projectile(
+    mut s: GameState,
+    is_enemy: bool,
+    is_missile: bool,
+    x: f32,
+    y: f32,
+    z: f32,
+    vx: f32,
+    vy: f32,
+    vz: f32,
+    life: f32,
+    damage: f32,
+    target_idx: i32,
+) {
+    let n = s.projectiles.len()
+    for i in 0u64..n {
+        if !s.projectiles[i].active {
+            s.projectiles[i] = Projectile {
+                active: true,
+                is_enemy,
+                is_missile,
+                x,
+                y,
+                z,
+                vx,
+                vy,
+                vz,
+                life,
+                damage,
+                target_idx,
+            }
+            return
+        }
+    }
+}
+
+fn emit_splash(mut s: GameState, x: f32, z: f32, count: u64) {
+    for _ in 0u64..count {
+        let a = rng_f32(mut s) * 6.283185f32
+        let spd = 8.0f32 + rng_f32(mut s) * 16.0f32
+        let vy = 14.0f32 + rng_f32(mut s) * 18.0f32
+        let bright = (210u32 + (next_rng(mut s) & 45u32)).to_u8()
+        spawn_particle(
+            mut s,
+            PART_SPLASH,
+            x,
+            0.6f32,
+            z,
+            std.f32.cos(a) * spd,
+            vy,
+            std.f32.sin(a) * spd,
+            0.55f32 + rng_f32(mut s) * 0.25f32,
+            180u8,
+            bright,
+            255u8,
+            1.6f32,
+        )
+    }
+}
+
+fn emit_sparks(mut s: GameState, x: f32, y: f32, z: f32, count: u64) {
+    for _ in 0u64..count {
+        let a = rng_f32(mut s) * 6.283185f32
+        let spd = 10.0f32 + rng_f32(mut s) * 24.0f32
+        let vy = 8.0f32 + rng_f32(mut s) * 20.0f32
+        let g = (140u32 + (next_rng(mut s) % 110u32)).to_u8()
+        spawn_particle(
+            mut s,
+            PART_SPARK,
+            x,
+            y,
+            z,
+            std.f32.cos(a) * spd,
+            vy,
+            std.f32.sin(a) * spd,
+            0.35f32 + rng_f32(mut s) * 0.25f32,
+            255u8,
+            g,
+            42u8,
+            1.3f32,
+        )
+    }
+}
+
+fn emit_explosion(mut s: GameState, x: f32, y: f32, z: f32, large: bool) {
+    let fire_n = if large { 22u64 } else { 10u64 }
+    let debris_n = if large { 14u64 } else { 4u64 }
+    let smoke_n = if large { 14u64 } else { 6u64 }
+
+    for _ in 0u64..fire_n {
+        let a = rng_f32(mut s) * 6.283185f32
+        let spd = (if large { 14.0f32 } else { 8.0f32 }) + rng_f32(mut s) * (if large { 34.0f32 } else { 18.0f32 })
+        let vy = 10.0f32 + rng_f32(mut s) * (if large { 32.0f32 } else { 16.0f32 })
+        let g = (95u32 + (next_rng(mut s) % 150u32)).to_u8()
+        spawn_particle(
+            mut s,
+            PART_SPARK,
+            x + (rng_f32(mut s) - 0.5f32) * 3.0f32,
+            y + 1.0f32,
+            z + (rng_f32(mut s) - 0.5f32) * 3.0f32,
+            std.f32.cos(a) * spd,
+            vy,
+            std.f32.sin(a) * spd,
+            0.42f32 + rng_f32(mut s) * 0.35f32,
+            255u8,
+            g,
+            32u8,
+            if large { 2.8f32 } else { 1.8f32 },
+        )
+    }
+
+    for _ in 0u64..debris_n {
+        let a = rng_f32(mut s) * 6.283185f32
+        let spd = 12.0f32 + rng_f32(mut s) * 32.0f32
+        let vy = 22.0f32 + rng_f32(mut s) * 34.0f32
+        let tone = (72u32 + (next_rng(mut s) % 85u32)).to_u8()
+        spawn_particle(
+            mut s,
+            PART_DEBRIS,
+            x,
+            y + 1.8f32,
+            z,
+            std.f32.cos(a) * spd,
+            vy,
+            std.f32.sin(a) * spd,
+            0.85f32 + rng_f32(mut s) * 0.65f32,
+            tone,
+            (tone.to_u32() * 92u32 / 100u32).to_u8(),
+            (tone.to_u32() * 86u32 / 100u32).to_u8(),
+            2.4f32,
+        )
+    }
+
+    for _ in 0u64..smoke_n {
+        let a = rng_f32(mut s) * 6.283185f32
+        let spd = 2.0f32 + rng_f32(mut s) * 9.0f32
+        let vy = 6.0f32 + rng_f32(mut s) * 11.0f32
+        let shade = (46u32 + (next_rng(mut s) % 44u32)).to_u8()
+        spawn_particle(
+            mut s,
+            PART_SMOKE,
+            x + (rng_f32(mut s) - 0.5f32) * 4.5f32,
+            y + 2.0f32,
+            z + (rng_f32(mut s) - 0.5f32) * 4.5f32,
+            std.f32.cos(a) * spd,
+            vy,
+            std.f32.sin(a) * spd,
+            1.15f32 + rng_f32(mut s) * 0.95f32,
+            shade,
+            shade,
+            (shade.to_u32() + 6u32).to_u8(),
+            if large { 3.4f32 } else { 2.2f32 },
+        )
+    }
+}
+
+fn damage_target(mut s: GameState, idx: u64, dmg: f32) {
+    if idx >= s.targets.len() {
+        return
+    }
+    if !s.targets[idx].alive {
+        return
+    }
+    s.targets[idx].hp = s.targets[idx].hp - dmg
+    s.targets[idx].hit_flash = 0.16f32
+    if s.targets[idx].hp <= 0.0f32 {
+        s.targets[idx].alive = false
+        s.targets[idx].hp = 0.0f32
+        let tx = s.targets[idx].x
+        let ty = s.targets[idx].y
+        let tz = s.targets[idx].z
+        let kind = s.targets[idx].kind
+        s.score = s.score + s.targets[idx].score_val
+        s.sfx_flags = s.sfx_flags | SFX_EXPLODE_LG
+        emit_explosion(mut s, tx, ty + 1.5f32, tz, true)
+        if kind == TGT_BOAT {
+            emit_splash(mut s, tx, tz, 14u64)
+        } else {
+            scorch_crater(mut s, tx, tz, 1i32)
+        }
+        // Fuel depots trigger a secondary shockwave blast!
+        if kind == TGT_DEPOT {
+            emit_explosion(mut s, tx + 3.0f32, ty + 4.0f32, tz - 2.0f32, true)
+            for j in 0u64..s.targets.len() {
+                if j != idx && s.targets[j].alive {
+                    let dx = s.targets[j].x - tx
+                    let dz = s.targets[j].z - tz
+                    if dx * dx + dz * dz < 42.0f32 * 42.0f32 {
+                        s.targets[j].hp = s.targets[j].hp - 25.0f32
+                        s.targets[j].hit_flash = 0.2f32
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn damage_player(mut s: GameState, dmg: f32) {
+    if s.phase != PHASE_PLAYING {
+        return
+    }
+    s.player.armor = max_f32(0.0f32, s.player.armor - dmg)
+    s.player.hit_flash = 0.35f32
+    s.sfx_flags = s.sfx_flags | SFX_HIT_PLAYER
+    emit_sparks(mut s, s.player.x, s.player.y, s.player.z, 8u64)
+    if s.player.armor <= 0.0f32 {
+        s.phase = PHASE_DESTROYED
+        s.sfx_flags = s.sfx_flags | SFX_LOSE | SFX_EXPLODE_LG
+        emit_explosion(mut s, s.player.x, s.player.y, s.player.z, true)
+    }
+}
+
+fn compute_aim_and_lock(mut s: GameState) {
+    let px = s.player.x
+    let py = s.player.y
+    let pz = s.player.z
+    let fx = std.f32.sin(s.player.yaw)
+    let fz = std.f32.cos(s.player.yaw)
+
+    // Find best alive target in forward lock cone
+    let best_idx = -1i32
+    let best_score = 1e9f32
+    for i in 0u64..s.targets.len() {
+        let t = s.targets[i]
+        if t.alive {
+            let dx = t.x - px
+            let dz = t.z - pz
+            let d2 = dx * dx + dz * dz
+            if d2 > 64.0f32 && d2 < 185.0f32 * 185.0f32 {
+                let d = std.f32.sqrt(d2)
+                let align = (dx * fx + dz * fz) / d
+                if align > 0.72f32 {
+                    let metric = d * (1.55f32 - align)
+                    if metric < best_score {
+                        best_score = metric
+                        best_idx = i.to_i32()
+                    }
+                }
+            }
+        }
+    }
+    s.player.lock_idx = best_idx
+
+    if best_idx >= 0i32 {
+        let t = s.targets[best_idx.to_u64()]
+        s.player.aim_x = t.x
+        s.player.aim_y = t.y + 3.0f32
+        s.player.aim_z = t.z
+    } else {
+        // Trace forward-downward aim ray onto terrain/sea surface
+        let slope = -0.24f32 - clamp_f32(s.player.pitch, -0.25f32, 0.35f32) * 0.45f32
+        let ax = px + fx * 88.0f32
+        let az = pz + fz * 88.0f32
+        let ay = terrain_height(s, ax, az)
+        let step_d = 12.0f32
+        while step_d <= 110.0f32 {
+            let rx = px + fx * step_d
+            let rz = pz + fz * step_d
+            let ry = py - 1.0f32 + slope * step_d
+            let gy = terrain_height(s, rx, rz)
+            if ry <= gy + 0.5f32 {
+                ax = rx
+                ay = gy + 0.4f32
+                az = rz
+                break
+            }
+            step_d = step_d + 6.0f32
+        }
+        s.player.aim_x = ax
+        s.player.aim_y = ay
+        s.player.aim_z = az
+    }
+}
+
+fn step_player(mut s: GameState, dt: f32, input: u32) {
+    let p = s.player
+    p.rotor_ang = wrap_angle(p.rotor_ang + dt * (25.0f32 + p.throttle * 12.0f32))
+    if p.cannon_cd > 0.0f32 { p.cannon_cd = max_f32(0.0f32, p.cannon_cd - dt) }
+    if p.missile_cd > 0.0f32 { p.missile_cd = max_f32(0.0f32, p.missile_cd - dt) }
+    if p.hit_flash > 0.0f32 { p.hit_flash = max_f32(0.0f32, p.hit_flash - dt) }
+
+    let turn_in = 0.0f32
+    if (input & INPUT_LEFT) != 0u32 { turn_in = turn_in - 1.0f32 }
+    if (input & INPUT_RIGHT) != 0u32 { turn_in = turn_in + 1.0f32 }
+
+    let thrust_in = 0.0f32
+    if (input & INPUT_FWD) != 0u32 { thrust_in = thrust_in + 1.0f32 }
+    if (input & INPUT_BACK) != 0u32 { thrust_in = thrust_in - 1.0f32 }
+
+    let climb_in = 0.0f32
+    if (input & INPUT_UP) != 0u32 { climb_in = climb_in + 1.0f32 }
+    if (input & INPUT_DOWN) != 0u32 { climb_in = climb_in - 1.0f32 }
+
+    let has_fuel = p.fuel > 0.0f32
+
+    // Yaw rotation + expressive bank roll
+    p.yaw = wrap_angle(p.yaw + turn_in * 2.15f32 * dt)
+    let roll_tgt = turn_in * 0.42f32
+    let pitch_tgt = if has_fuel { thrust_in * 0.30f32 } else { -0.05f32 }
+    let lerp_r = clamp_f32(dt * 7.5f32, 0.0f32, 1.0f32)
+    p.roll = p.roll + (roll_tgt - p.roll) * lerp_r
+    p.pitch = p.pitch + (pitch_tgt - p.pitch) * lerp_r
+
+    let fx = std.f32.sin(p.yaw)
+    let fz = std.f32.cos(p.yaw)
+
+    if has_fuel {
+        let accel = if thrust_in >= 0.0f32 { thrust_in * 92.0f32 } else { thrust_in * 66.0f32 }
+        p.vx = p.vx + fx * accel * dt
+        p.vz = p.vz + fz * accel * dt
+
+        // Slight lateral stabilization so banked turns feel tight & crisp
+        let rx = fz
+        let rz = -fx
+        let lat = p.vx * rx + p.vz * rz
+        let lat_damp = clamp_f32(dt * 2.8f32, 0.0f32, 0.9f32)
+        p.vx = p.vx - rx * lat * lat_damp
+        p.vz = p.vz - rz * lat * lat_damp
+
+        // Collective vertical control with smooth auto-hover
+        if climb_in != 0.0f32 {
+            let v_accel = if climb_in > 0.0f32 { 64.0f32 } else { -58.0f32 }
+            p.vy = clamp_f32(p.vy + v_accel * dt, -26.0f32, 28.0f32)
+        } else {
+            let hover_damp = max_f32(0.0f32, 1.0f32 - dt * 5.2f32)
+            p.vy = p.vy * hover_damp
+        }
+    } else {
+        // Out of fuel: gentle autorotation descent
+        p.vy = max_f32(-14.0f32, p.vy - 18.0f32 * dt)
+    }
+
+    // Smooth air drag + top speed cap
+    let drag = max_f32(0.0f32, 1.0f32 - dt * 1.55f32)
+    p.vx = p.vx * drag
+    p.vz = p.vz * drag
+    let hspd = std.f32.sqrt(p.vx * p.vx + p.vz * p.vz)
+    if hspd > 66.0f32 {
+        let sc = 66.0f32 / hspd
+        p.vx = p.vx * sc
+        p.vz = p.vz * sc
+    }
+
+    p.x = p.x + p.vx * dt
+    p.y = p.y + p.vy * dt
+    p.z = p.z + p.vz * dt
+
+    // Soft ocean arena boundaries
+    let margin = 36.0f32
+    if p.x < margin { p.x = margin; p.vx = max_f32(0.0f32, p.vx) }
+    if p.x > WORLD_SIZE - margin { p.x = WORLD_SIZE - margin; p.vx = min_f32(0.0f32, p.vx) }
+    if p.z < margin { p.z = margin; p.vz = max_f32(0.0f32, p.vz) }
+    if p.z > WORLD_SIZE - margin { p.z = WORLD_SIZE - margin; p.vz = min_f32(0.0f32, p.vz) }
+    if p.y > 68.0f32 { p.y = 68.0f32; p.vy = min_f32(0.0f32, p.vy) }
+
+    // Ground, Helipad & Sea collision
+    let ground_y = terrain_height(s, p.x, p.z)
+    let pad_dx = p.x - s.pad_x
+    let pad_dz = p.z - s.pad_z
+    let over_pad = (pad_dx * pad_dx + pad_dz * pad_dz) <= (s.pad_radius * s.pad_radius)
+    let min_y = ground_y + 2.4f32
+    p.on_pad = false
+
+    let impact_dmg = 0.0f32
+    let splash_now = false
+    let spark_now = false
+
+    if p.y <= min_y + 0.35f32 {
+        if over_pad && p.vy > -20.0f32 {
+            // Clean helipad touchdown!
+            p.y = min_y
+            if p.vy < 0.0f32 { p.vy = 0.0f32 }
+            p.vx = p.vx * max_f32(0.0f32, 1.0f32 - dt * 5.0f32)
+            p.vz = p.vz * max_f32(0.0f32, 1.0f32 - dt * 5.0f32)
+            p.pitch = p.pitch * 0.85f32
+            p.roll = p.roll * 0.85f32
+            p.on_pad = true
+        } else if ground_y <= 0.15f32 {
+            // Ocean surface skim/impact!
+            p.y = 2.6f32
+            if p.vy < -6.5f32 {
+                impact_dmg = 10.0f32
+            }
+            p.vy = 9.0f32
+            splash_now = true
+        } else {
+            // Island terrain collision
+            if p.vy < -10.5f32 || hspd > 28.0f32 {
+                impact_dmg = 12.0f32
+                p.y = min_y + 0.8f32
+                p.vy = 11.0f32
+                p.vx = p.vx * 0.45f32
+                p.vz = p.vz * 0.45f32
+                spark_now = true
+            } else {
+                p.y = min_y
+                if p.vy < 0.0f32 { p.vy = 2.5f32 }
+                p.vx = p.vx * 0.82f32
+                p.vz = p.vz * 0.82f32
+            }
+        }
+    }
+
+    // Throttle metric (for audio rotor modulation & fuel drain)
+    let thr = clamp_f32(
+        0.30f32 + (hspd / 66.0f32) * 0.42f32 + (if climb_in > 0.0f32 { 0.28f32 } else { 0.0f32 }),
+        0.15f32,
+        1.0f32,
+    )
+    p.throttle = if p.on_pad { 0.18f32 } else { thr }
+
+    // Fuel consumption or Home Helipad repair/refuel/rearm!
+    let refuel_ping = false
+    if p.on_pad {
+        let needs_service = p.fuel < p.max_fuel || p.armor < p.max_armor || p.missiles < p.max_missiles
+        p.fuel = min_f32(p.max_fuel, p.fuel + 32.0f32 * dt)
+        p.armor = min_f32(p.max_armor, p.armor + 26.0f32 * dt)
+        if needs_service {
+            p.refuel_timer = p.refuel_timer + dt
+            if p.refuel_timer >= 0.34f32 {
+                p.refuel_timer = 0.0f32
+                if p.missiles < p.max_missiles {
+                    p.missiles = p.missiles + 1u32
+                }
+                refuel_ping = true
+            }
+        }
+    } else {
+        p.fuel = max_f32(0.0f32, p.fuel - (0.48f32 + p.throttle * 0.46f32) * dt)
+        p.refuel_timer = 0.0f32
+    }
+
+    s.player = p
+
+    if splash_now {
+        s.sfx_flags = s.sfx_flags | SFX_SPLASH
+        emit_splash(mut s, s.player.x, s.player.z, 10u64)
+    }
+    if spark_now {
+        emit_sparks(mut s, s.player.x, s.player.y - 1.5f32, s.player.z, 8u64)
+    }
+    if impact_dmg > 0.0f32 {
+        damage_player(mut s, impact_dmg)
+    }
+    if refuel_ping {
+        s.sfx_flags = s.sfx_flags | SFX_REFUEL
+    }
+
+    // Update target lock & ground reticle
+    compute_aim_and_lock(mut s)
+
+    // Firing Vulcan Cannon
+    if (input & INPUT_FIRE) != 0u32 && s.player.cannon_cd <= 0.0f32 && !s.player.on_pad {
+        s.player.cannon_cd = 0.105f32
+        let muzzle_x = s.player.x + fx * 5.2f32
+        let muzzle_y = s.player.y - 1.1f32
+        let muzzle_z = s.player.z + fz * 5.2f32
+        let dx = s.player.aim_x - muzzle_x
+        let dy = s.player.aim_y - muzzle_y
+        let dz = s.player.aim_z - muzzle_z
+        let d = max_f32(1.0f32, std.f32.sqrt(dx * dx + dy * dy + dz * dz))
+        let spd = 215.0f32
+        let jit_x = (rng_f32(mut s) - 0.5f32) * 4.0f32
+        let jit_z = (rng_f32(mut s) - 0.5f32) * 4.0f32
+        spawn_projectile(
+            mut s,
+            false,
+            false,
+            muzzle_x,
+            muzzle_y,
+            muzzle_z,
+            (dx / d) * spd + jit_x,
+            (dy / d) * spd,
+            (dz / d) * spd + jit_z,
+            0.95f32,
+            14.0f32,
+            -1i32,
+        )
+        s.sfx_flags = s.sfx_flags | SFX_CANNON
+    }
+
+    // Firing Air-to-Ground Homing Missile
+    if (input & INPUT_MISSILE) != 0u32 && s.player.missile_cd <= 0.0f32 && s.player.missiles > 0u32 && !s.player.on_pad {
+        s.player.missile_cd = 0.52f32
+        s.player.missiles = s.player.missiles - 1u32
+        let side = if (s.player.missiles & 1u32) == 0u32 { 2.8f32 } else { -2.8f32 }
+        let rx = fz * side
+        let rz = -fx * side
+        let mx = s.player.x + fx * 2.5f32 + rx
+        let my = s.player.y - 1.3f32
+        let mz = s.player.z + fz * 2.5f32 + rz
+        let dx = s.player.aim_x - mx
+        let dy = s.player.aim_y - my
+        let dz = s.player.aim_z - mz
+        let d = max_f32(1.0f32, std.f32.sqrt(dx * dx + dy * dy + dz * dz))
+        let spd = 112.0f32
+        spawn_projectile(
+            mut s,
+            false,
+            true,
+            mx,
+            my,
+            mz,
+            (dx / d) * spd,
+            (dy / d) * spd,
+            (dz / d) * spd,
+            2.4f32,
+            56.0f32,
+            s.player.lock_idx,
+        )
+        s.sfx_flags = s.sfx_flags | SFX_MISSILE
+    }
+}
+
+fn step_targets(mut s: GameState, dt: f32) {
+    let alive_count = 0u32
+    let px = s.player.x
+    let py = s.player.y
+    let pz = s.player.z
+    let safe_on_pad = s.player.on_pad
+
+    let n = s.targets.len()
+    for i in 0u64..n {
+        let t = s.targets[i]
+        if !t.alive {
+            // Destroyed ruins emit occasional lazy dark smoke
+            if (next_rng(mut s) & 31u32) == 0u32 && t.kind != TGT_BOAT {
+                spawn_particle(
+                    mut s,
+                    PART_SMOKE,
+                    t.x + (rng_f32(mut s) - 0.5f32) * 3.0f32,
+                    t.y + 1.6f32,
+                    t.z + (rng_f32(mut s) - 0.5f32) * 3.0f32,
+                    (rng_f32(mut s) - 0.5f32) * 2.0f32,
+                    6.5f32 + rng_f32(mut s) * 3.0f32,
+                    (rng_f32(mut s) - 0.5f32) * 2.0f32,
+                    1.3f32,
+                    48u8,
+                    48u8,
+                    52u8,
+                    2.1f32,
+                )
+            }
+            continue
+        }
+
+        alive_count = alive_count + 1u32
+        t.anim = t.anim + dt
+        if t.hit_flash > 0.0f32 {
+            t.hit_flash = max_f32(0.0f32, t.hit_flash - dt)
+        }
+
+        if t.kind == TGT_RADAR {
+            t.yaw = wrap_angle(t.yaw + dt * 1.45f32)
+        } else if t.kind == TGT_BOAT {
+            t.patrol_ang = t.patrol_ang + t.patrol_spd * dt
+            let nx = t.patrol_cx + std.f32.cos(t.patrol_ang) * t.patrol_r
+            let nz = t.patrol_cz + std.f32.sin(t.patrol_ang) * t.patrol_r
+            let dx = nx - t.x
+            let dz = nz - t.z
+            t.vx = dx / dt
+            t.vz = dz / dt
+            t.x = nx
+            t.z = nz
+            t.y = 0.25f32 + std.f32.sin(s.time * 2.4f32 + t.anim) * 0.22f32
+            t.yaw = std.f32.atan2(dx, dz)
+
+            // Subtle white stern wake particles
+            if (next_rng(mut s) & 7u32) == 0u32 {
+                let bx = t.x - std.f32.sin(t.yaw) * 6.0f32
+                let bz = t.z - std.f32.cos(t.yaw) * 6.0f32
+                spawn_particle(
+                    mut s,
+                    PART_SPLASH,
+                    bx,
+                    0.3f32,
+                    bz,
+                    0.0f32,
+                    0.8f32,
+                    0.0f32,
+                    0.48f32,
+                    198u8,
+                    236u8,
+                    255u8,
+                    1.8f32,
+                )
+            }
+        }
+
+        // Hostile AI firing (SAM, Boat, Fortress)
+        if t.kind == TGT_SAM || t.kind == TGT_BOAT || t.kind == TGT_FORTRESS {
+            let dx = px - t.x
+            let dy = py - (t.y + 3.2f32)
+            let dz = pz - t.z
+            let d2 = dx * dx + dz * dz
+            let range = if t.kind == TGT_FORTRESS { 195.0f32 } else { 172.0f32 }
+            if d2 < range * range && s.phase == PHASE_PLAYING && !safe_on_pad {
+                if t.kind != TGT_BOAT {
+                    t.yaw = std.f32.atan2(dx, dz)
+                }
+                t.fire_cd = t.fire_cd - dt
+                if t.fire_cd <= 0.0f32 {
+                    let base_cd = if t.kind == TGT_FORTRESS {
+                        1.55f32
+                    } else if t.kind == TGT_SAM {
+                        2.15f32
+                    } else {
+                        2.45f32
+                    }
+                    t.fire_cd = base_cd + rng_f32(mut s) * 0.65f32
+                    // Lead player slightly so dodging feels dynamic and fun
+                    let dist3 = max_f32(1.0f32, std.f32.sqrt(dx * dx + dy * dy + dz * dz))
+                    let p_spd = if t.kind == TGT_FORTRESS { 66.0f32 } else { 56.0f32 }
+                    let lead_t = min_f32(0.45f32, dist3 / p_spd * 0.35f32)
+                    let tx = px + s.player.vx * lead_t - t.x
+                    let ty = py + s.player.vy * lead_t - (t.y + 3.5f32)
+                    let tz = pz + s.player.vz * lead_t - t.z
+                    let ld = max_f32(1.0f32, std.f32.sqrt(tx * tx + ty * ty + tz * tz))
+                    let dmg = if t.kind == TGT_FORTRESS { 14.0f32 } else { 10.0f32 }
+                    spawn_projectile(
+                        mut s,
+                        true,
+                        t.kind == TGT_SAM,
+                        t.x,
+                        t.y + 3.5f32,
+                        t.z,
+                        (tx / ld) * p_spd,
+                        (ty / ld) * p_spd,
+                        (tz / ld) * p_spd,
+                        3.4f32,
+                        dmg,
+                        -1i32,
+                    )
+                    s.sfx_flags = s.sfx_flags | SFX_ENEMY_FIRE
+                }
+            } else {
+                t.fire_cd = max_f32(0.75f32, t.fire_cd - dt * 0.5f32)
+            }
+        }
+
+        s.targets[i] = t
+    }
+
+    if alive_count == 0u32 && s.phase == PHASE_PLAYING {
+        s.phase = PHASE_COMPLETE
+        s.score = s.score + 1500u32
+        s.sfx_flags = s.sfx_flags | SFX_WIN
+    }
+}
+
+fn step_projectiles(mut s: GameState, dt: f32) {
+    let n = s.projectiles.len()
+    for i in 0u64..n {
+        let pr = s.projectiles[i]
+        if !pr.active {
+            continue
+        }
+        pr.life = pr.life - dt
+        if pr.life <= 0.0f32 {
+            s.projectiles[i].active = false
+            continue
+        }
+
+        // Gentle homing guidance for player missiles
+        if !pr.is_enemy && pr.is_missile && pr.target_idx >= 0i32 {
+            let tidx = pr.target_idx.to_u64()
+            if tidx < s.targets.len() && s.targets[tidx].alive {
+                let tgt = s.targets[tidx]
+                let dx = tgt.x - pr.x
+                let dy = (tgt.y + 2.5f32) - pr.y
+                let dz = tgt.z - pr.z
+                let d = max_f32(1.0f32, std.f32.sqrt(dx * dx + dy * dy + dz * dz))
+                let spd = std.f32.sqrt(pr.vx * pr.vx + pr.vy * pr.vy + pr.vz * pr.vz)
+                let steer = clamp_f32(dt * 5.2f32, 0.0f32, 0.5f32)
+                pr.vx = pr.vx + ((dx / d) * spd - pr.vx) * steer
+                pr.vy = pr.vy + ((dy / d) * spd - pr.vy) * steer
+                pr.vz = pr.vz + ((dz / d) * spd - pr.vz) * steer
+            }
+        }
+
+        pr.x = pr.x + pr.vx * dt
+        pr.y = pr.y + pr.vy * dt
+        pr.z = pr.z + pr.vz * dt
+        s.projectiles[i] = pr
+
+        // Missile smoke trail
+        if pr.is_missile {
+            let shade = if pr.is_enemy { 230u8 } else { 215u8 }
+            spawn_particle(
+                mut s,
+                PART_SMOKE,
+                pr.x,
+                pr.y,
+                pr.z,
+                (rng_f32(mut s) - 0.5f32) * 3.0f32,
+                2.5f32,
+                (rng_f32(mut s) - 0.5f32) * 3.0f32,
+                0.38f32,
+                shade,
+                shade,
+                if pr.is_enemy { 180u8 } else { 224u8 },
+                1.4f32,
+            )
+        }
+
+        // Check collision with enemy targets (player shots)
+        let hit = false
+        if !pr.is_enemy {
+            let hit_rad = if pr.is_missile { 9.0f32 } else { 7.0f32 }
+            for j in 0u64..s.targets.len() {
+                let t = s.targets[j]
+                if t.alive {
+                    let dx = pr.x - t.x
+                    let dy = pr.y - (t.y + 3.0f32)
+                    let dz = pr.z - t.z
+                    if dx * dx + dy * dy + dz * dz <= hit_rad * hit_rad {
+                        hit = true
+                        damage_target(mut s, j, pr.damage)
+                        if pr.is_missile {
+                            emit_explosion(mut s, pr.x, pr.y, pr.z, false)
+                            s.sfx_flags = s.sfx_flags | SFX_EXPLODE_SM
+                        } else {
+                            emit_sparks(mut s, pr.x, pr.y, pr.z, 5u64)
+                        }
+                        break
+                    }
+                }
+            }
+        } else if s.phase == PHASE_PLAYING {
+            // Check collision with player chopper
+            let dx = pr.x - s.player.x
+            let dy = pr.y - s.player.y
+            let dz = pr.z - s.player.z
+            if dx * dx + dy * dy + dz * dz <= 4.8f32 * 4.8f32 {
+                hit = true
+                damage_player(mut s, pr.damage)
+            }
+        }
+
+        if hit {
+            s.projectiles[i].active = false
+            continue
+        }
+
+        // Check terrain / ocean impact
+        let gy = terrain_height(s, pr.x, pr.z)
+        if pr.y <= gy + 0.35f32 {
+            s.projectiles[i].active = false
+            if gy <= 0.15f32 {
+                emit_splash(mut s, pr.x, pr.z, if pr.is_missile { 10u64 } else { 4u64 })
+                s.sfx_flags = s.sfx_flags | SFX_SPLASH
+            } else if pr.is_missile {
+                emit_explosion(mut s, pr.x, gy + 0.8f32, pr.z, false)
+                scorch_crater(mut s, pr.x, pr.z, 1i32)
+                s.sfx_flags = s.sfx_flags | SFX_EXPLODE_SM
+                // Splash damage from missile blast radius
+                if !pr.is_enemy {
+                    for j in 0u64..s.targets.len() {
+                        if s.targets[j].alive {
+                            let dx = s.targets[j].x - pr.x
+                            let dz = s.targets[j].z - pr.z
+                            if dx * dx + dz * dz <= 18.0f32 * 18.0f32 {
+                                damage_target(mut s, j, pr.damage * 0.7f32)
+                            }
+                        }
+                    }
+                }
+            } else {
+                emit_sparks(mut s, pr.x, gy + 0.6f32, pr.z, 3u64)
+            }
+        }
+    }
+}
+
+fn step_particles(mut s: GameState, dt: f32) {
+    let n = s.particles.len()
+    for i in 0u64..n {
+        let pt = s.particles[i]
+        if !pt.active {
+            continue
+        }
+        pt.life = pt.life - dt
+        if pt.life <= 0.0f32 {
+            s.particles[i].active = false
+            continue
+        }
+        if pt.kind == PART_SMOKE {
+            pt.vx = pt.vx * max_f32(0.0f32, 1.0f32 - dt * 1.4f32)
+            pt.vz = pt.vz * max_f32(0.0f32, 1.0f32 - dt * 1.4f32)
+            pt.size = pt.size + dt * 1.8f32
+        } else {
+            pt.vy = pt.vy - 42.0f32 * dt
+        }
+        pt.x = pt.x + pt.vx * dt
+        pt.y = pt.y + pt.vy * dt
+        pt.z = pt.z + pt.vz * dt
+        if pt.y < 0.1f32 && pt.kind != PART_SMOKE {
+            pt.active = false
+        }
+        s.particles[i] = pt
+    }
+}
+
+fn step_camera(mut s: GameState, dt: f32) {
+    let lead_x = std.f32.sin(s.player.yaw) * 14.0f32 + s.player.vx * 0.18f32
+    let lead_z = std.f32.cos(s.player.yaw) * 14.0f32 + s.player.vz * 0.18f32
+    let tgt_fx = s.player.x + lead_x
+    let tgt_fy = clamp_f32(s.player.y * 0.52f32, 3.0f32, 28.0f32)
+    let tgt_fz = s.player.z + lead_z + 10.0f32
+
+    let k = clamp_f32(dt * 5.5f32, 0.0f32, 1.0f32)
+    s.cam_fx = s.cam_fx + (tgt_fx - s.cam_fx) * k
+    s.cam_fy = s.cam_fy + (tgt_fy - s.cam_fy) * k
+    s.cam_fz = s.cam_fz + (tgt_fz - s.cam_fz) * k
+
+    s.cam_x = s.cam_fx
+    s.cam_y = s.cam_fy + 45.0f32
+    s.cam_z = s.cam_fz - 84.0f32
+}
+
+pub fn step_game(mut s: GameState, raw_dt: f32, input: u32) {
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    s.sfx_flags = 0u32
+    s.time = s.time + dt
+
+    if s.phase == PHASE_PLAYING {
+        step_player(mut s, dt, input)
+    }
+    step_targets(mut s, dt)
+    step_projectiles(mut s, dt)
+    step_particles(mut s, dt)
+    step_camera(mut s, dt)
+}
+
+pub fn fill_hud(s: GameState, mut hud: HudOut) {
+    let alive = 0u32
+    let total = s.targets.len().to_u32()
+    for i in 0u64..s.targets.len() {
+        if s.targets[i].alive {
+            alive = alive + 1u32
+        }
+    }
+    let ground_y = terrain_height(s, s.player.x, s.player.z)
+    let agl = max_f32(0.0f32, s.player.y - ground_y - 2.2f32)
+    let spd = std.f32.sqrt(s.player.vx * s.player.vx + s.player.vz * s.player.vz)
+    let deg_raw = (s.player.yaw * 57.29578f32).to_i32() % 360i32
+    let deg = if deg_raw < 0i32 { (deg_raw + 360i32).to_u32() } else { deg_raw.to_u32() }
+
+    hud.phase = s.phase
+    hud.mission_id = s.mission_id
+    hud.targets_left = alive
+    hud.targets_total = total
+    hud.altitude = (agl * 10.0f32).to_u32()
+    hud.speed = (spd * 3.2f32).to_u32()
+    hud.armor_pct = clamp_f32(s.player.armor, 0.0f32, 100.0f32).to_u32()
+    hud.fuel_pct = clamp_f32(s.player.fuel, 0.0f32, 100.0f32).to_u32()
+    hud.missiles = s.player.missiles
+    hud.score = s.score
+    hud.mission_ms = (s.time * 1000.0f32).to_u32()
+    hud.on_pad = if s.player.on_pad { 1u32 } else { 0u32 }
+    hud.throttle_pct = (s.player.throttle * 100.0f32).to_u32()
+    hud.sfx_flags = s.sfx_flags
+    hud.heading_deg = deg
+    hud.hit_flash = if s.player.hit_flash > 0.0f32 { 1u32 } else { 0u32 }
+}

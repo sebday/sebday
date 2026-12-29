@@ -1,0 +1,685 @@
+namespace skidmarks
+
+fn spawn_particle(
+    mut s: GameState,
+    x: f32,
+    y: f32,
+    z: f32,
+    vx: f32,
+    vy: f32,
+    vz: f32,
+    life: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+    size: i32,
+) {
+    let n = s.particles.len()
+    for i in 0u64..n {
+        if !s.particles[i].active {
+            s.particles[i] = Particle {
+                active: true,
+                x,
+                y,
+                z,
+                vx,
+                vy,
+                vz,
+                life,
+                max_life: life,
+                r,
+                g,
+                b,
+                size,
+            }
+            return
+        }
+    }
+}
+
+fn emit_skid_particles(mut s: GameState, wx: f32, wy: f32, surf: u8) {
+    let r1 = next_rng(mut s)
+    if (r1 & 3u32) != 0u32 {
+        return
+    }
+    let jx = ((r1 >> 4u32) & 31u32).to_f32() - 16.0f32
+    let jy = ((r1 >> 10u32) & 31u32).to_f32() - 16.0f32
+    let (cr, cg, cb) = match surf {
+        5u8 => (220u8, 240u8, 255u8),
+        4u8 => (148u8, 122u8, 86u8),
+        1u8 => (108u8, 84u8, 52u8),
+        _ => (205u8, 208u8, 214u8),
+    }
+    spawn_particle(mut s, wx, wy, 2.0f32, jx, jy, 18.0f32, 0.36f32, cr, cg, cb, 2i32)
+}
+
+fn emit_sparks(mut s: GameState, wx: f32, wy: f32) {
+    for _ in 0u64..6u64 {
+        let r1 = next_rng(mut s)
+        let vx = ((r1 & 63u32).to_f32() - 32.0f32) * 3.0f32
+        let vy = (((r1 >> 6u32) & 63u32).to_f32() - 32.0f32) * 3.0f32
+        spawn_particle(mut s, wx, wy, 4.0f32, vx, vy, 45.0f32, 0.28f32, 255u8, 212u8, 64u8, 2i32)
+    }
+}
+
+fn emit_landing_dust(mut s: GameState, wx: f32, wy: f32, surf: u8) {
+    let (cr, cg, cb) = match surf {
+        5u8 => (228u8, 242u8, 255u8),
+        _ => (182u8, 168u8, 140u8),
+    }
+    for _ in 0u64..8u64 {
+        let r1 = next_rng(mut s)
+        let vx = ((r1 & 63u32).to_f32() - 32.0f32) * 2.2f32
+        let vy = (((r1 >> 6u32) & 63u32).to_f32() - 32.0f32) * 2.2f32
+        spawn_particle(mut s, wx, wy, 1.0f32, vx, vy, 26.0f32, 0.42f32, cr, cg, cb, 3i32)
+    }
+}
+
+pub fn reset_race(mut s: GameState) {
+    s.phase = PHASE_COUNTDOWN
+    s.countdown = 3.2f32
+    s.last_beep = 4u32
+    s.race_time = 0.0f32
+    s.finished_count = 0u32
+    s.sfx_flags = 0u32
+
+    for i in 0u64..s.particles.len() {
+        s.particles[i].active = false
+    }
+
+    let n = s.spline.len()
+    let sp0 = s.spline[0u64]
+    let t0 = s.tangents[0u64]
+    let nx = -t0.y
+    let ny = t0.x
+    let start_angle = std.f32.atan2(t0.y, t0.x)
+
+    let vehicles: Vec<u32> = [
+        s.p1_vehicle % 4u32,
+        s.p2_vehicle % 4u32,
+        (s.p1_vehicle + 2u32) % 4u32,
+        (s.p1_vehicle + 3u32) % 4u32,
+    ]
+    if vehicles[1u64] == vehicles[0u64] && !s.two_player {
+        vehicles[1u64] = (vehicles[0u64] + 1u32) % 4u32
+    }
+    let lanes: Vec<f32> = [-24.0f32, 24.0f32, -20.0f32, 20.0f32]
+    let skills: Vec<f32> = [1.0f32, 0.96f32, 0.92f32, 0.88f32]
+
+    s.cars = Vec.with_capacity<Car>(NUM_CARS)
+    for i in 0u64..NUM_CARS {
+        let row = (i / 2u64).to_f32()
+        let col = if (i & 1u64) == 0u64 { -1.0f32 } else { 1.0f32 }
+        let back = 32.0f32 + row * 42.0f32 + (if col > 0.0f32 { 12.0f32 } else { 0.0f32 })
+        let side = col * 24.0f32
+        let cx = sp0.x - t0.x * back + nx * side
+        let cy = sp0.y - t0.y * back + ny * side
+        let is_ai = if i == 0u64 {
+            false
+        } else if i == 1u64 {
+            !s.two_player
+        } else {
+            true
+        }
+        s.cars.push(Car {
+            x: cx,
+            y: cy,
+            z: 0.0f32,
+            vx: 0.0f32,
+            vy: 0.0f32,
+            vz: 0.0f32,
+            angle: start_angle,
+            steer_vis: 0.0f32,
+            vehicle: vehicles[i],
+            is_ai,
+            braking: false,
+            skid: 0.0f32,
+            surface: SURF_ROAD,
+            seg_idx: n - 2u64,
+            checkpoint: 0u32,
+            lap: 1u32,
+            progress: 0.0f32,
+            lane_offset: lanes[i],
+            ai_skill: skills[i],
+            lap_start_ms: 0u32,
+            best_lap_ms: 0u32,
+            finished: false,
+            finish_ms: 0u32,
+            finish_rank: 0u32,
+        })
+    }
+
+    s.cam_x = s.cars[0u64].x
+    s.cam_y = s.cars[0u64].y
+}
+
+fn ai_input_for(s: GameState, car_idx: u64) -> u32 {
+    let car = s.cars[car_idx]
+    let n = s.spline.len()
+    let speed = std.f32.sqrt(car.vx * car.vx + car.vy * car.vy)
+    let look = if speed > 220.0f32 { 6u64 } else { 4u64 }
+    let tgt_idx = (car.seg_idx + look) % n
+    let pt = s.spline[tgt_idx]
+    let tan = s.tangents[tgt_idx]
+    let nx = -tan.y
+    let ny = tan.x
+
+    let tx = pt.x + nx * car.lane_offset
+    let ty = pt.y + ny * car.lane_offset
+    let desired = std.f32.atan2(ty - car.y, tx - car.x)
+    let diff = wrap_angle(desired - car.angle)
+
+    let bits = INPUT_UP
+    if diff < -0.10f32 {
+        bits = bits | INPUT_LEFT
+    } else if diff > 0.10f32 {
+        bits = bits | INPUT_RIGHT
+    }
+
+    // Check upcoming corner sharpness to modulate speed slightly
+    let far_idx = (car.seg_idx + 10u64) % n
+    let t_now = s.tangents[car.seg_idx % n]
+    let t_far = s.tangents[far_idx]
+    let corner = 1.0f32 - clamp_f32(t_now.x * t_far.x + t_now.y * t_far.y, -1.0f32, 1.0f32)
+    if corner > 0.55f32 && speed > 245.0f32 {
+        bits = bits & ~INPUT_UP
+        bits = bits | INPUT_DRIFT
+    }
+    bits
+}
+
+fn nearest_seg(spline: [Vec2], hint: u64, x: f32, y: f32) -> u64 {
+    let n = spline.len()
+    let best_i = hint % n
+    let best_d2 = 1e12f32
+    // Local window search around hint for speed and monotonic lap tracking
+    for off in 0u64..25u64 {
+        let i = (hint + n - 8u64 + off) % n
+        let dx = x - spline[i].x
+        let dy = y - spline[i].y
+        let d2 = dx * dx + dy * dy
+        if d2 < best_d2 {
+            best_d2 = d2
+            best_i = i
+        }
+    }
+    if best_d2 > 210.0f32 * 210.0f32 {
+        // Fallback full search if car went way off-track
+        for i in 0u64..n {
+            let dx = x - spline[i].x
+            let dy = y - spline[i].y
+            let d2 = dx * dx + dy * dy
+            if d2 < best_d2 {
+                best_d2 = d2
+                best_i = i
+            }
+        }
+    }
+    best_i
+}
+
+fn step_car(mut s: GameState, idx: u64, input: u32, dt: f32) {
+    let car = s.cars[idx]
+    let spec = vehicle_spec(car.vehicle)
+    let surf = surface_at(s, car.x, car.y)
+    car.surface = surf
+
+    let accel_in = (input & INPUT_UP) != 0u32
+    let brake_in = (input & INPUT_DOWN) != 0u32
+    let left_in = (input & INPUT_LEFT) != 0u32
+    let right_in = (input & INPUT_RIGHT) != 0u32
+    let drift_in = (input & INPUT_DRIFT) != 0u32
+
+    let steer = (if right_in { 1.0f32 } else { 0.0f32 }) - (if left_in { 1.0f32 } else { 0.0f32 })
+    car.steer_vis = car.steer_vis + (steer - car.steer_vis) * clamp_f32(dt * 14.0f32, 0.0f32, 1.0f32)
+    car.braking = brake_in || drift_in
+
+    let fx = std.f32.cos(car.angle)
+    let fy = std.f32.sin(car.angle)
+    let rx = -fy
+    let ry = fx
+
+    let v_fwd = car.vx * fx + car.vy * fy
+    let v_lat = car.vx * rx + car.vy * ry
+    let speed = std.f32.sqrt(car.vx * car.vx + car.vy * car.vy)
+
+    let was_air = car.z > 0.1f32
+
+    if !was_air {
+        // Surface modifiers
+        let (speed_mul, grip_mul, drag_mul) = match surf {
+            1u8 => (spec.offroad_keep, 0.52f32, 2.5f32),  // Grass / mud
+            4u8 => (0.86f32 + (spec.offroad_keep - 0.5f32) * 0.25f32, 0.58f32, 1.45f32), // Gravel
+            5u8 => (0.94f32, 0.22f32, 0.65f32),           // Ice!
+            3u8 => (0.96f32, 0.92f32, 1.15f32),           // Kerbs
+            _ => (1.0f32, 1.0f32, 1.0f32),                // Tarmac / Ramp / Start
+        }
+
+        // Mild AI skill & rubber-banding so races stay exciting
+        let ai_mul = if car.is_ai {
+            let p1_prog = s.cars[0u64].progress
+            let gap = p1_prog - car.progress
+            let boost = clamp_f32(gap * 0.16f32, -0.07f32, 0.10f32)
+            clamp_f32(car.ai_skill + boost, 0.80f32, 1.06f32)
+        } else {
+            1.0f32
+        }
+
+        let max_v = spec.top_speed * speed_mul * ai_mul
+        let accel = spec.accel * ai_mul
+
+        if accel_in {
+            v_fwd = v_fwd + accel * dt
+        } else if brake_in {
+            if v_fwd > 12.0f32 {
+                v_fwd = v_fwd - accel * 1.45f32 * dt
+            } else {
+                v_fwd = v_fwd - accel * 0.65f32 * dt
+            }
+        } else {
+            // Engine coasting drag
+            let coast = 68.0f32 * drag_mul * dt
+            if v_fwd > coast {
+                v_fwd = v_fwd - coast
+            } else if v_fwd < -coast {
+                v_fwd = v_fwd + coast
+            } else {
+                v_fwd = 0.0f32
+            }
+        }
+
+        // Aerodynamic & off-road top-speed drag
+        if v_fwd > max_v {
+            v_fwd = v_fwd - (v_fwd - max_v) * clamp_f32(dt * 3.8f32 * drag_mul, 0.0f32, 1.0f32)
+        }
+        if v_fwd < -78.0f32 {
+            v_fwd = -78.0f32
+        }
+
+        // Arcade steering: snappy turn-in, slightly tighter with handbrake drift
+        let steer_factor = clamp_f32(speed / 48.0f32, 0.0f32, 1.0f32)
+        let dir_sign = if v_fwd >= -5.0f32 { 1.0f32 } else { -1.0f32 }
+        let turn_rate = if drift_in { 4.25f32 } else { 3.55f32 }
+        car.angle = wrap_angle(car.angle + steer * turn_rate * steer_factor * dir_sign * dt)
+
+        // Re-project velocity onto new heading so turning induces natural lateral slip!
+        let nfx = std.f32.cos(car.angle)
+        let nfy = std.f32.sin(car.angle)
+        let nrx = -nfy
+        let nry = nfx
+
+        // Blend old heading direction with new heading to compute slip
+        let world_vx = fx * v_fwd + rx * v_lat
+        let world_vy = fy * v_fwd + ry * v_lat
+        let new_fwd = world_vx * nfx + world_vy * nfy
+        let new_lat = world_vx * nrx + world_vy * nry
+
+        let lat_grip = spec.grip * grip_mul * (if drift_in { 0.34f32 } else { 1.0f32 })
+        let decay = clamp_f32(1.0f32 - lat_grip * dt, 0.0f32, 0.985f32)
+        new_lat = new_lat * decay
+
+        car.vx = nfx * new_fwd + nrx * new_lat
+        car.vy = nfy * new_fwd + nry * new_lat
+
+        let abs_lat = if new_lat < 0.0f32 { -new_lat } else { new_lat }
+        let skidding = (abs_lat > 24.0f32 && speed > 45.0f32) || (drift_in && speed > 65.0f32) || (brake_in && v_fwd > 125.0f32)
+        if skidding {
+            car.skid = clamp_f32((abs_lat - 18.0f32) / 95.0f32 + (if drift_in { 0.35f32 } else { 0.15f32 }), 0.15f32, 1.0f32)
+        } else {
+            car.skid = car.skid * clamp_f32(1.0f32 - dt * 10.0f32, 0.0f32, 1.0f32)
+        }
+
+        // Launch off ramp!
+        if surf == SURF_RAMP && new_fwd > 120.0f32 {
+            car.vz = new_fwd * 0.52f32 * spec.jump_mul
+            car.z = 0.5f32
+            if idx == 0u64 || (idx == 1u64 && s.two_player) {
+                s.sfx_flags = s.sfx_flags | SFX_JUMP
+            }
+        }
+    } else {
+        // Airborne ballistic arc
+        car.skid = 0.0f32
+        car.vz = car.vz - 440.0f32 * dt
+        car.z = car.z + car.vz * dt
+        if car.z <= 0.0f32 {
+            car.z = 0.0f32
+            car.vz = 0.0f32
+            emit_landing_dust(mut s, car.x, car.y, surf)
+            if idx == 0u64 || (idx == 1u64 && s.two_player) {
+                s.sfx_flags = s.sfx_flags | SFX_LAND
+            }
+        }
+    }
+
+    // Integrate position
+    car.x = car.x + car.vx * dt
+    car.y = car.y + car.vy * dt
+
+    // Outer boundary bounce
+    let margin = 38.0f32
+    let max_x = WORLD_W.to_f32() - margin
+    let max_y = WORLD_H.to_f32() - margin
+    let hit_wall = false
+    if car.x < margin {
+        car.x = margin
+        car.vx = (if car.vx < 0.0f32 { -car.vx } else { car.vx }) * 0.55f32 + 12.0f32
+        hit_wall = true
+    } else if car.x > max_x {
+        car.x = max_x
+        car.vx = -(if car.vx > 0.0f32 { car.vx } else { -car.vx }) * 0.55f32 - 12.0f32
+        hit_wall = true
+    }
+    if car.y < margin {
+        car.y = margin
+        car.vy = (if car.vy < 0.0f32 { -car.vy } else { car.vy }) * 0.55f32 + 12.0f32
+        hit_wall = true
+    } else if car.y > max_y {
+        car.y = max_y
+        car.vy = -(if car.vy > 0.0f32 { car.vy } else { -car.vy }) * 0.55f32 - 12.0f32
+        hit_wall = true
+    }
+    if hit_wall {
+        emit_sparks(mut s, car.x, car.y)
+        if idx == 0u64 || (idx == 1u64 && s.two_player) {
+            s.sfx_flags = s.sfx_flags | SFX_BUMP
+        }
+    }
+
+    // Solid prop collisions (hay bales / tyre stacks; skip if jumping high over them!)
+    if car.z < 18.0f32 {
+        for pi in 0u64..s.props.len() {
+            let prop = s.props[pi]
+            if prop.radius <= 0.1f32 {
+                continue
+            }
+            let dx = car.x - prop.x
+            let dy = car.y - prop.y
+            let min_d = prop.radius + 14.0f32
+            let d2 = dx * dx + dy * dy
+            if d2 < min_d * min_d && d2 > 0.001f32 {
+                let d = std.f32.sqrt(d2)
+                let nx = dx / d
+                let ny = dy / d
+                car.x = prop.x + nx * min_d
+                car.y = prop.y + ny * min_d
+                let vn = car.vx * nx + car.vy * ny
+                if vn < 0.0f32 {
+                    car.vx = car.vx - 1.65f32 * vn * nx
+                    car.vy = car.vy - 1.65f32 * vn * ny
+                    car.vx = car.vx * 0.80f32
+                    car.vy = car.vy * 0.80f32
+                    emit_sparks(mut s, car.x - nx * 8.0f32, car.y - ny * 8.0f32)
+                    if idx == 0u64 || (idx == 1u64 && s.two_player) {
+                        s.sfx_flags = s.sfx_flags | SFX_BUMP
+                    }
+                }
+            }
+        }
+    }
+
+    // Stamp persistent skidmarks at both rear tyres
+    if car.skid > 0.12f32 && car.z <= 0.1f32 {
+        let cf = std.f32.cos(car.angle)
+        let sf = std.f32.sin(car.angle)
+        let cr = -sf
+        let sr = cf
+        let rear_x = car.x - cf * (spec.half_len - 2.5f32)
+        let rear_y = car.y - sf * (spec.half_len - 2.5f32)
+        let tw = spec.half_wid - 1.5f32
+        let lx = rear_x - cr * tw
+        let ly = rear_y - sr * tw
+        let rxw = rear_x + cr * tw
+        let ryw = rear_y + sr * tw
+        stamp_skidmark(mut s, lx, ly, surf, car.skid)
+        stamp_skidmark(mut s, rxw, ryw, surf, car.skid)
+        emit_skid_particles(mut s, lx, ly, surf)
+        emit_skid_particles(mut s, rxw, ryw, surf)
+    }
+
+    // Update spline progress & checkpoints
+    let n = s.spline.len()
+    let prev_seg = car.seg_idx
+    let seg = nearest_seg(s.spline.view_of(), prev_seg, car.x, car.y)
+    car.seg_idx = seg
+
+    let q = ((seg * 4u64) / n).to_u32()
+    if q == 1u32 && car.checkpoint == 0u32 {
+        car.checkpoint = 1u32
+    } else if q == 2u32 && car.checkpoint == 1u32 {
+        car.checkpoint = 2u32
+    } else if q == 3u32 && car.checkpoint == 2u32 {
+        car.checkpoint = 3u32
+    } else if q == 0u32 && car.checkpoint == 3u32 {
+        // Completed a lap!
+        car.checkpoint = 0u32
+        let now_ms = (s.race_time * 1000.0f32).to_u32()
+        let lap_ms = if now_ms > car.lap_start_ms { now_ms - car.lap_start_ms } else { 0u32 }
+        if lap_ms > 0u32 && (car.best_lap_ms == 0u32 || lap_ms < car.best_lap_ms) {
+            car.best_lap_ms = lap_ms
+        }
+        car.lap_start_ms = now_ms
+        if car.lap >= TOTAL_LAPS && !car.finished {
+            car.finished = true
+            car.finish_ms = now_ms
+            s.finished_count = s.finished_count + 1u32
+            car.finish_rank = s.finished_count
+            if idx == 0u64 || (idx == 1u64 && s.two_player) {
+                s.sfx_flags = s.sfx_flags | SFX_FINISH
+            }
+        } else if !car.finished {
+            car.lap = car.lap + 1u32
+            if idx == 0u64 || (idx == 1u64 && s.two_player) {
+                s.sfx_flags = s.sfx_flags | SFX_LAP
+            }
+        }
+    }
+
+    // Continuous race progress score for standings
+    let frac = seg.to_f32() / n.to_f32()
+    let eff_frac = if car.checkpoint == 0u32 && frac > 0.75f32 {
+        frac - 1.0f32
+    } else {
+        frac
+    }
+    car.progress = if car.finished {
+        (TOTAL_LAPS + 10u32 - car.finish_rank).to_f32()
+    } else {
+        (car.lap - 1u32).to_f32() + eff_frac
+    }
+
+    s.cars[idx] = car
+}
+
+fn resolve_car_collisions(mut s: GameState) {
+    let n = s.cars.len()
+    for i in 0u64..n {
+        let j = i + 1u64
+        while j < n {
+            let a = s.cars[i]
+            let b = s.cars[j]
+            let dz = a.z - b.z
+            let abs_dz = if dz < 0.0f32 { -dz } else { dz }
+            if abs_dz < 18.0f32 {
+                let dx = b.x - a.x
+                let dy = b.y - a.y
+                let min_d = 26.0f32
+                let d2 = dx * dx + dy * dy
+                if d2 < min_d * min_d && d2 > 0.001f32 {
+                    let d = std.f32.sqrt(d2)
+                    let nx = dx / d
+                    let ny = dy / d
+                    let ma = vehicle_spec(a.vehicle).mass
+                    let mb = vehicle_spec(b.vehicle).mass
+                    let inv_a = 1.0f32 / ma
+                    let inv_b = 1.0f32 / mb
+                    let inv_sum = inv_a + inv_b
+                    let pen = (min_d - d) / inv_sum
+
+                    a.x = a.x - nx * pen * inv_a
+                    a.y = a.y - ny * pen * inv_a
+                    b.x = b.x + nx * pen * inv_b
+                    b.y = b.y + ny * pen * inv_b
+
+                    let rvx = b.vx - a.vx
+                    let rvy = b.vy - a.vy
+                    let vn = rvx * nx + rvy * ny
+                    if vn < 0.0f32 {
+                        let imp = -(1.55f32 * vn) / inv_sum
+                        a.vx = a.vx - imp * inv_a * nx
+                        a.vy = a.vy - imp * inv_a * ny
+                        b.vx = b.vx + imp * inv_b * nx
+                        b.vy = b.vy + imp * inv_b * ny
+                        emit_sparks(mut s, (a.x + b.x) * 0.5f32, (a.y + b.y) * 0.5f32)
+                        if i == 0u64 || j == 0u64 || (s.two_player && (i == 1u64 || j == 1u64)) {
+                            s.sfx_flags = s.sfx_flags | SFX_BUMP
+                        }
+                    }
+                    s.cars[i] = a
+                    s.cars[j] = b
+                }
+            }
+            j = j + 1u64
+        }
+    }
+}
+
+fn step_particles(mut s: GameState, dt: f32) {
+    for i in 0u64..s.particles.len() {
+        let p = s.particles[i]
+        if p.active {
+            p.life = p.life - dt
+            if p.life <= 0.0f32 {
+                p.active = false
+            } else {
+                p.x = p.x + p.vx * dt
+                p.y = p.y + p.vy * dt
+                p.vz = p.vz - 90.0f32 * dt
+                p.z = p.z + p.vz * dt
+                if p.z < 0.0f32 { p.z = 0.0f32 }
+                p.vx = p.vx * clamp_f32(1.0f32 - dt * 3.0f32, 0.0f32, 1.0f32)
+                p.vy = p.vy * clamp_f32(1.0f32 - dt * 3.0f32, 0.0f32, 1.0f32)
+            }
+            s.particles[i] = p
+        }
+    }
+}
+
+pub fn step_game(mut s: GameState, raw_dt: f32, p1_in: u32, p2_in: u32) {
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    s.sfx_flags = 0u32
+
+    if s.phase == PHASE_COUNTDOWN {
+        s.countdown = s.countdown - dt
+        let step_num = if s.countdown > 2.0f32 {
+            3u32
+        } else if s.countdown > 1.0f32 {
+            2u32
+        } else if s.countdown > 0.0f32 {
+            1u32
+        } else {
+            0u32
+        }
+        if step_num < s.last_beep {
+            s.last_beep = step_num
+            if step_num > 0u32 {
+                s.sfx_flags = s.sfx_flags | SFX_BEEP_LOW
+            } else {
+                s.sfx_flags = s.sfx_flags | SFX_BEEP_GO
+                s.phase = PHASE_RACING
+            }
+        }
+    } else {
+        if s.phase == PHASE_RACING {
+            s.race_time = s.race_time + dt
+        }
+        for i in 0u64..s.cars.len() {
+            let inp = if s.cars[i].finished {
+                ai_input_for(s, i)
+            } else if i == 0u64 {
+                p1_in
+            } else if i == 1u64 && s.two_player {
+                p2_in
+            } else {
+                ai_input_for(s, i)
+            }
+            step_car(mut s, i, inp, dt)
+        }
+        resolve_car_collisions(mut s)
+
+        // End race once all human players have finished
+        let all_humans_done = if s.two_player {
+            s.cars[0u64].finished && s.cars[1u64].finished
+        } else {
+            s.cars[0u64].finished
+        }
+        if all_humans_done && s.phase == PHASE_RACING {
+            s.phase = PHASE_FINISHED
+        }
+    }
+
+    step_particles(mut s, dt)
+
+    // Smooth camera tracking world-space focal point (works cleanly for both isometric & top-down)
+    let focus_x = if s.two_player {
+        (s.cars[0u64].x + s.cars[1u64].x) * 0.5f32
+    } else {
+        s.cars[0u64].x + s.cars[0u64].vx * 0.22f32
+    }
+    let focus_y = if s.two_player {
+        (s.cars[0u64].y + s.cars[1u64].y) * 0.5f32
+    } else {
+        s.cars[0u64].y + s.cars[0u64].vy * 0.22f32
+    }
+    let follow = clamp_f32(dt * 7.5f32, 0.0f32, 1.0f32)
+    s.cam_x = s.cam_x + (focus_x - s.cam_x) * follow
+    s.cam_y = s.cam_y + (focus_y - s.cam_y) * follow
+}
+
+pub fn rank_of(s: GameState, idx: u64) -> u32 {
+    let my_prog = s.cars[idx].progress
+    let rank = 1u32
+    for i in 0u64..s.cars.len() {
+        if i != idx && s.cars[i].progress > my_prog {
+            rank = rank + 1u32
+        }
+    }
+    rank
+}
+
+pub fn fill_hud(s: GameState, mut hud: HudOut) {
+    let c1 = s.cars[0u64]
+    let c2 = s.cars[1u64]
+    let sp1 = std.f32.sqrt(c1.vx * c1.vx + c1.vy * c1.vy)
+    let sp2 = std.f32.sqrt(c2.vx * c2.vx + c2.vy * c2.vy)
+
+    let winner = 0u32
+    let best_prog = -100.0f32
+    for i in 0u64..s.cars.len() {
+        if s.cars[i].progress > best_prog {
+            best_prog = s.cars[i].progress
+            winner = i.to_u32()
+        }
+    }
+
+    hud.phase = s.phase
+    hud.countdown_step = s.last_beep
+    hud.track_id = s.track_id
+    hud.two_player = if s.two_player { 1u32 } else { 0u32 }
+    hud.total_laps = TOTAL_LAPS
+    hud.race_ms = (s.race_time * 1000.0f32).to_u32()
+    hud.p1_lap = c1.lap
+    hud.p1_pos = rank_of(s, 0u64)
+    hud.p1_speed = (sp1 * 0.52f32).to_u32()
+    hud.p1_skid_pct = (c1.skid * 100.0f32).to_u32()
+    hud.p1_air = if c1.z > 0.5f32 { 1u32 } else { 0u32 }
+    hud.p1_surface = c1.surface.to_u32()
+    hud.p1_best_lap_ms = c1.best_lap_ms
+    hud.p1_finish_ms = c1.finish_ms
+    hud.p2_lap = c2.lap
+    hud.p2_pos = rank_of(s, 1u64)
+    hud.p2_speed = (sp2 * 0.52f32).to_u32()
+    hud.p2_finish_ms = c2.finish_ms
+    hud.sfx_flags = s.sfx_flags
+    hud.winner_idx = winner
+}

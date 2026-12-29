@@ -8,7 +8,7 @@ import sharp from "sharp";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outImage = join(root, "public", "wallpaper.webp");
-const outMeta = join(root, "src", "data", "wallpaper.json");
+const outMeta = join(root, "data", "wallpaper.json");
 const linkPath = join(homedir(), ".local/state/omarchy/current/background");
 
 function run(cmd, args) {

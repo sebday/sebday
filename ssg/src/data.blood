@@ -1,0 +1,275 @@
+namespace ssg
+
+pub const SITE_URL: str = "https://sebday.dev"
+pub const SITE_TITLE: str = "Sebastien Day"
+pub const SITE_DESC: str = "A blog about techie stuff"
+pub const SITE_AUTHOR: str = "Sebastien Day"
+pub const NOW_URL: str = "https://now.sebday.dev"
+pub const GITHUB_USER: str = "sebday"
+pub const HOME_CITY: str = "Derby"
+pub const HOME_LAT: str = "52.9225"
+pub const HOME_LON: str = "-1.4746"
+pub const POSTS_PER_PAGE: u64 = 8u64
+
+@derive(std.Json)
+pub struct FastfetchSnapshot {
+    pub capturedAt: str = "",
+    pub host: str = "",
+    pub cpu: str = "",
+    pub gpu: str = "",
+    pub displays: str = "",
+    pub os: str = "",
+    pub kernel: str = "",
+    pub wm: str = "",
+    pub packages: str = "",
+    pub theme: str = "",
+}
+
+@derive(std.Json)
+pub struct PlayBook {
+    pub id: str = "",
+    pub title: str = "",
+    pub author: str = "",
+    pub kind: str = "",
+    pub href: str = "",
+    pub cover: str = "",
+}
+
+@derive(std.Json)
+pub struct PlayBooksSnapshot {
+    pub capturedAt: str = "",
+    pub books: Vec<PlayBook> = [],
+}
+
+@derive(std.Json)
+pub struct WallpaperSnapshot {
+    pub src: str = "",
+    pub name: str = "",
+    pub capturedAt: str = "",
+}
+
+pub struct Post {
+    pub id: str,
+    pub url_path: str,
+    pub title: str,
+    pub date: str,
+    pub description: str,
+    pub tags: Vec<str>,
+    pub draft: bool,
+    pub featured: bool,
+    pub body_md: str,
+    pub body_html: str,
+    pub first_media_kind: str,
+    pub first_media_src: str,
+}
+
+pub struct SearchEntry {
+    pub title: str,
+    pub url: str,
+    pub date: str,
+    pub tags: str,
+    pub excerpt: str,
+}
+
+pub struct HistoryItem {
+    pub age: str,
+    pub mark: str,
+    pub text: str,
+    pub href: str,
+}
+
+pub fn about_history() -> Vec<HistoryItem> {
+    [
+        HistoryItem { age: "08", mark: "origin", text: "Gifted an Amiga A600 after my father's death. Became obsessed.", href: "" },
+        HistoryItem { age: "10", mark: "beat", text: "Gifted a Psion 3a.", href: "" },
+        HistoryItem { age: "12", mark: "beat", text: "Bought an HTML book on holiday in Wales.", href: "" },
+        HistoryItem { age: "13", mark: "beat", text: "Bought my first PC.", href: "" },
+        HistoryItem { age: "16", mark: "beat", text: "Installed Slackware.", href: "" },
+        HistoryItem { age: "17", mark: "beat", text: "Inherited £10k and built a dual-processor Athlon MP beast.", href: "" },
+        HistoryItem { age: "18", mark: "beat", text: "Learnt PHP and did some work for local businesses.", href: "" },
+        HistoryItem { age: "19", mark: "beat", text: "Spent a year partying at Brunel before dropping out.", href: "" },
+        HistoryItem { age: "20", mark: "beat", text: "Built Status Fluid Power.", href: "https://day.marketing/assets/img/portfolio/sgs-2003-640w.webp" },
+        HistoryItem { age: "23", mark: "beat", text: "Started at SGS and managed the site, among many roles.", href: "https://day.marketing/assets/img/portfolio/sgs-2009-640w.webp" },
+        HistoryItem { age: "24", mark: "beat", text: "Got properly into AdWords as a revenue source.", href: "" },
+        HistoryItem { age: "26", mark: "beat", text: "Built a Magento 1 site that did over £100m turnover.", href: "" },
+        HistoryItem { age: "29", mark: "beat", text: "Met my wife.", href: "" },
+        HistoryItem { age: "30", mark: "beat", text: "Ran a team of 5 managing IT and marketing.", href: "" },
+        HistoryItem { age: "31", mark: "beat", text: "Implemented ERP.", href: "" },
+        HistoryItem { age: "33", mark: "beat", text: "Networked a 77,000 sqft new-build office and warehouse.", href: "" },
+        HistoryItem { age: "38", mark: "beat", text: "Assisted in the acquisition of SGS by Storskogen.", href: "" },
+        HistoryItem { age: "39", mark: "beat", text: "Left SGS to start my own business.", href: "" },
+        HistoryItem { age: "40", mark: "beat", text: "Ran a toy business for my wife.", href: "" },
+        HistoryItem { age: "42", mark: "now", text: "Full ricer. Hyprland, Arch, quad-monitor battle station. What I wanted at 8.", href: "" },
+    ]
+}
+
+pub fn about_heroes() -> Vec<str> {
+    [
+        "Casey Muratori",
+        "DHH",
+        "The Primeagen",
+        "Katharine Birbalsingh",
+        "gingerBill",
+        "Eric S. Raymond",
+        "Palmer Luckey",
+        "Elon Musk",
+    ]
+}
+
+pub fn about_setup() -> Vec<str> {
+    ["Arch Linux", "Hyprland", "Ghostty", "Blood", "Walker", "Obsidian"]
+}
+
+pub fn escape_html(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 16u64)
+    let raw = std.bytes.of_str(text)
+    for i in 0u64..raw.len() {
+        let b = raw[i]
+        if b == 38u8 {
+            out.push_str("&amp;")
+        } else if b == 60u8 {
+            out.push_str("&lt;")
+        } else if b == 62u8 {
+            out.push_str("&gt;")
+        } else if b == 34u8 {
+            out.push_str("&quot;")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+pub fn escape_json(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 16u64)
+    let raw = std.bytes.of_str(text)
+    for i in 0u64..raw.len() {
+        let b = raw[i]
+        if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str(" ")
+        } else if b == 13u8 {
+            // skip CR
+        } else if b == 9u8 {
+            out.push_str(" ")
+        } else if b >= 32u8 {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+pub fn escape_json_multiline(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 32u64)
+    let raw = std.bytes.of_str(text)
+    for i in 0u64..raw.len() {
+        let b = raw[i]
+        if b == 34u8 {
+            out.push_str("\\\"")
+        } else if b == 92u8 {
+            out.push_str("\\\\")
+        } else if b == 10u8 {
+            out.push_str("\\n")
+        } else if b == 13u8 {
+            // skip CR
+        } else if b == 9u8 {
+            out.push_str("\\t")
+        } else if b >= 32u8 {
+            out.push_byte(b)
+        }
+    }
+    try { out.to_str()? } catch { _ => "" }
+}
+
+pub fn slugify(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let raw = std.bytes.of_str(text)
+    let last_dash = true
+    for i in 0u64..raw.len() {
+        let b = raw[i]
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+            last_dash = false
+        } else if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) {
+            out.push_byte(b)
+            last_dash = false
+        } else if !last_dash {
+            out.push_byte(45u8)
+            last_dash = true
+        }
+    }
+    let s = try { out.to_str()? } catch { _ => "" }
+    if s.ends_with("-") && s.len() > 1u64 {
+        s[0u64..s.len() - 1u64].clone()
+    } else {
+        s
+    }
+}
+
+pub fn format_date_human(iso: str) -> str {
+    // Converts "2026-12-28" -> "28 Dec, 2026"
+    if iso.len() < 10u64 {
+        return iso.clone()
+    }
+    let year = iso[0u64..4u64]
+    let month = iso[5u64..7u64]
+    let day = iso[8u64..10u64]
+    let d_clean = if day.starts_with("0") { day[1u64..2u64] } else { day }
+    let m_name = match month {
+        "01" => "Jan",
+        "02" => "Feb",
+        "03" => "Mar",
+        "04" => "Apr",
+        "05" => "May",
+        "06" => "Jun",
+        "07" => "Jul",
+        "08" => "Aug",
+        "09" => "Sep",
+        "10" => "Oct",
+        "11" => "Nov",
+        "12" => "Dec",
+        _ => month,
+    }
+    "$d_clean $m_name, $year"
+}
+
+pub fn top_authors(books: [PlayBook]) -> Vec<str> {
+    let counts: Map<str, u64> = Map.new<str, u64>()
+    let order: Vec<str> = []
+    for b in books {
+        if b.author.len() > 0u64 {
+            let cur = counts.get_view(b.author)
+            if cur is .Some(n) {
+                counts.insert(b.author.clone(), n + 1u64)
+            } else {
+                counts.insert(b.author.clone(), 1u64)
+                order.push(b.author.clone())
+            }
+        }
+    }
+    // Bubble top 4 authors by count
+    let n = order.len()
+    for i in 0u64..n {
+        let j = i + 1u64
+        while j < n {
+            let ci = counts.get_view(order[i]) ?? 0u64
+            let cj = counts.get_view(order[j]) ?? 0u64
+            if cj > ci {
+                let a = order[i].clone()
+                let b = order[j].clone()
+                order[i] = move b
+                order[j] = move a
+            }
+            j = j + 1u64
+        }
+    }
+    let out: Vec<str> = []
+    let lim = if order.len() > 4u64 { 4u64 } else { order.len() }
+    for i in 0u64..lim {
+        out.push(order[i].clone())
+    }
+    out
+}

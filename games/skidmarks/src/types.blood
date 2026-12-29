@@ -1,0 +1,288 @@
+namespace skidmarks
+
+pub const WORLD_W: u64 = 1536u64
+pub const WORLD_H: u64 = 1536u64
+pub const GRID_W: u64 = 768u64
+pub const GRID_H: u64 = 768u64
+pub const VIEW_W: u64 = 640u64
+pub const VIEW_H: u64 = 400u64
+
+pub const SURF_WALL: u8 = 0u8
+pub const SURF_GRASS: u8 = 1u8
+pub const SURF_ROAD: u8 = 2u8
+pub const SURF_KERB: u8 = 3u8
+pub const SURF_GRAVEL: u8 = 4u8
+pub const SURF_ICE: u8 = 5u8
+pub const SURF_RAMP: u8 = 6u8
+pub const SURF_START: u8 = 7u8
+
+pub const PROP_TREE: u8 = 0u8
+pub const PROP_HAY: u8 = 1u8
+pub const PROP_TYRE: u8 = 2u8
+pub const PROP_SPECTATOR: u8 = 3u8
+pub const PROP_SIGN: u8 = 4u8
+
+pub const PHASE_COUNTDOWN: u32 = 0u32
+pub const PHASE_RACING: u32 = 1u32
+pub const PHASE_FINISHED: u32 = 2u32
+
+pub const SFX_BEEP_LOW: u32 = 1u32
+pub const SFX_BEEP_GO: u32 = 2u32
+pub const SFX_BUMP: u32 = 4u32
+pub const SFX_JUMP: u32 = 8u32
+pub const SFX_LAND: u32 = 16u32
+pub const SFX_LAP: u32 = 32u32
+pub const SFX_FINISH: u32 = 64u32
+
+pub const INPUT_UP: u32 = 1u32
+pub const INPUT_DOWN: u32 = 2u32
+pub const INPUT_LEFT: u32 = 4u32
+pub const INPUT_RIGHT: u32 = 8u32
+pub const INPUT_DRIFT: u32 = 16u32
+
+pub const TOTAL_LAPS: u32 = 3u32
+pub const NUM_CARS: u64 = 4u64
+pub const MAX_PARTICLES: u64 = 240u64
+
+@derive(Copy)
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+@derive(Copy)
+pub struct VehicleSpec {
+    pub top_speed: f32,
+    pub accel: f32,
+    pub grip: f32,
+    pub offroad_keep: f32,
+    pub mass: f32,
+    pub jump_mul: f32,
+    pub body_r: u8,
+    pub body_g: u8,
+    pub body_b: u8,
+    pub roof_r: u8,
+    pub roof_g: u8,
+    pub roof_b: u8,
+    pub half_len: f32,
+    pub half_wid: f32,
+    pub height_layers: i32,
+}
+
+@derive(Copy)
+pub struct Ramp {
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub radius: f32,
+    pub power: f32,
+}
+
+@derive(Copy)
+pub struct Prop {
+    pub kind: u8,
+    pub variant: u8,
+    pub x: f32,
+    pub y: f32,
+    pub radius: f32,
+}
+
+@derive(Copy)
+pub struct Car {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub angle: f32,
+    pub steer_vis: f32,
+    pub vehicle: u32,
+    pub is_ai: bool,
+    pub braking: bool,
+    pub skid: f32,
+    pub surface: u8,
+    pub seg_idx: u64,
+    pub checkpoint: u32,
+    pub lap: u32,
+    pub progress: f32,
+    pub lane_offset: f32,
+    pub ai_skill: f32,
+    pub lap_start_ms: u32,
+    pub best_lap_ms: u32,
+    pub finished: bool,
+    pub finish_ms: u32,
+    pub finish_rank: u32,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: i32,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub countdown_step: u32,
+    pub track_id: u32,
+    pub two_player: u32,
+    pub total_laps: u32,
+    pub race_ms: u32,
+    pub p1_lap: u32,
+    pub p1_pos: u32,
+    pub p1_speed: u32,
+    pub p1_skid_pct: u32,
+    pub p1_air: u32,
+    pub p1_surface: u32,
+    pub p1_best_lap_ms: u32,
+    pub p1_finish_ms: u32,
+    pub p2_lap: u32,
+    pub p2_pos: u32,
+    pub p2_speed: u32,
+    pub p2_finish_ms: u32,
+    pub sfx_flags: u32,
+    pub winner_idx: u32,
+}
+
+pub struct GameState {
+    pub track_id: u32,
+    pub theme_id: u32,
+    pub iso_mode: bool,
+    pub two_player: bool,
+    pub p1_vehicle: u32,
+    pub p2_vehicle: u32,
+    pub phase: u32,
+    pub countdown: f32,
+    pub last_beep: u32,
+    pub race_time: f32,
+    pub finished_count: u32,
+    pub cam_x: f32,
+    pub cam_y: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub half_width: f32,
+    pub spline: Vec<Vec2>,
+    pub tangents: Vec<Vec2>,
+    pub ramps: Vec<Ramp>,
+    pub props: Vec<Prop>,
+    pub surface: Vec<u8>,
+    pub track_rgba: Vec<u8>,
+    pub cars: Vec<Car>,
+    pub particles: Vec<Particle>,
+}
+
+pub fn vehicle_spec(id: u32) -> VehicleSpec {
+    match id {
+        // 0: MINI (classic nimble red hatchback with white roof & racing stripe)
+        0u32 => VehicleSpec {
+            top_speed: 315.0f32,
+            accel: 355.0f32,
+            grip: 6.3f32,
+            offroad_keep: 0.68f32,
+            mass: 1.0f32,
+            jump_mul: 1.12f32,
+            body_r: 224u8,
+            body_g: 32u8,
+            body_b: 34u8,
+            roof_r: 246u8,
+            roof_g: 246u8,
+            roof_b: 250u8,
+            half_len: 17.0f32,
+            half_wid: 10.2f32,
+            height_layers: 16i32,
+        },
+        // 1: BUGGY (bright yellow rally buggy with exposed roll cage & driver helmet)
+        1u32 => VehicleSpec {
+            top_speed: 306.0f32,
+            accel: 395.0f32,
+            grip: 6.8f32,
+            offroad_keep: 0.86f32,
+            mass: 0.88f32,
+            jump_mul: 1.32f32,
+            body_r: 244u8,
+            body_g: 204u8,
+            body_b: 24u8,
+            roof_r: 44u8,
+            roof_g: 48u8,
+            roof_b: 56u8,
+            half_len: 16.5f32,
+            half_wid: 10.0f32,
+            height_layers: 15i32,
+        },
+        // 2: GT TURBO (Amiga cobalt blue coupe with gold stripes & rear spoiler)
+        2u32 => VehicleSpec {
+            top_speed: 348.0f32,
+            accel: 335.0f32,
+            grip: 5.2f32,
+            offroad_keep: 0.58f32,
+            mass: 1.10f32,
+            jump_mul: 1.00f32,
+            body_r: 32u8,
+            body_g: 124u8,
+            body_b: 244u8,
+            roof_r: 248u8,
+            roof_g: 208u8,
+            roof_b: 64u8,
+            half_len: 18.5f32,
+            half_wid: 10.5f32,
+            height_layers: 15i32,
+        },
+        // 3: CAMPER (heavy retro cream/orange van, barges rivals!)
+        _ => VehicleSpec {
+            top_speed: 296.0f32,
+            accel: 320.0f32,
+            grip: 5.7f32,
+            offroad_keep: 0.74f32,
+            mass: 1.55f32,
+            jump_mul: 0.86f32,
+            body_r: 238u8,
+            body_g: 122u8,
+            body_b: 38u8,
+            roof_r: 248u8,
+            roof_g: 240u8,
+            roof_b: 218u8,
+            half_len: 19.0f32,
+            half_wid: 11.0f32,
+            height_layers: 18i32,
+        },
+    }
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+@overflow(wrap)
+pub fn hash2d(x: u32, y: u32, seed: u32) -> u32 {
+    let h = x * 374761393u32 + y * 668265263u32 + seed * 1442695041u32
+    let h2 = (h ^ (h >> 13u32)) * 1274126177u32
+    h2 ^ (h2 >> 16u32)
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn wrap_angle(a: f32) -> f32 {
+    let pi = 3.14159265f32
+    let two_pi = 6.2831853f32
+    let r = a
+    while r > pi { r = r - two_pi }
+    while r < -pi { r = r + two_pi }
+    r
+}

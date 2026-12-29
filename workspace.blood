@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "ssg",
+        "games/skidmarks",
+        "games/galaga",
+        "games/zeewolf",
+    ],
+}
