@@ -124,6 +124,12 @@
     };
     window.addEventListener("pointerdown", notifyFocus, { passive: true });
     window.addEventListener("focus", notifyFocus);
+    window.addEventListener("message", e => {
+      if (e.origin !== location.origin || !e.data) return;
+      if (e.data.type === "evoshell:set-theme" && typeof e.data.theme === "string") {
+        applyTheme(e.data.theme);
+      }
+    });
   } else if (isBrowserTile) {
     // Keep home links inside the Brave browser tile pointing at /site/ (never nesting the whole desktop!)
     document.querySelectorAll('a[href="/"]').forEach(a => {
@@ -207,7 +213,10 @@
       returnToTerminal();
     } else if (e.key === "t" || e.key === "T") {
       e.preventDefault();
-      openModal();
+      if (backdrop) openModal();
+      else if (isBrowserTile) {
+        try { window.parent.postMessage({ type: "evoshell:open-theme" }, location.origin); } catch {}
+      }
     }
   });
 

@@ -263,7 +263,8 @@ printf '__SEB_READY__'
       const w = termHost.clientWidth || 500;
       if (w >= 960) return 15;
       if (w >= 640) return 14;
-      return 13;
+      if (w >= 460) return 13;
+      return 10;
     }
 
     const term = new TerminalCtor({
@@ -573,6 +574,19 @@ printf '__SEB_READY__'
     }
 
     let fastfetchPrinted = false;
+    let activeTile = "browser";
+    let vmPausedForGame = false;
+    let vmPausedForHidden = false;
+    const latin1Dec = new TextDecoder("latin1");
+
+    function syncVmRunState() {
+      if (!emulator) return;
+      const shouldPause = overlayOpen || vmPausedForGame || vmPausedForHidden;
+      try {
+        if (shouldPause) emulator.stop?.();
+        else emulator.run?.();
+      } catch {}
+    }
 
     function finishBootToShell() {
       if (bootStage === "ready") return;
@@ -596,7 +610,10 @@ printf '__SEB_READY__'
         );
       }
       emulator?.serial0_send("\n");
-      if (!isTiledDesktop || window.__evodesktop?.isTerminalFocused?.()) {
+      if (activeTile === "game") {
+        vmPausedForGame = true;
+        syncVmRunState();
+      } else if (!isTiledDesktop || window.__evodesktop?.isTerminalFocused?.()) {
         term.focus();
       }
     }
@@ -821,7 +838,7 @@ printf '__SEB_READY__'
           if (currentSuggestion) positionGhost();
         });
         // Detect prompt arrival + CWD cleanly so autocomplete adapts to `~`, `~/posts`, `~/posts/2026`!
-        const txtReady = new TextDecoder("latin1").decode(chunk);
+        const txtReady = latin1Dec.decode(chunk);
         const cleanReady = txtReady.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
         serialTail = (serialTail + cleanReady).slice(-160);
         const promptMatch = /seb@shed:([^\n$]*)\$\s*$/.exec(serialTail);
@@ -835,7 +852,7 @@ printf '__SEB_READY__'
       }
 
       // Strip ANSI escapes before checking prompt/ready markers
-      const txt = new TextDecoder("latin1").decode(chunk);
+      const txt = latin1Dec.decode(chunk);
       const clean = txt.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
       serialTail = (serialTail + clean).slice(-240);
 
@@ -915,9 +932,6 @@ printf '__SEB_READY__'
       emulator.serial0_send(data);
     });
 
-    let resizeTimer = 0;
-    let vmPausedForGame = false;
-
     function refitTerminal() {
       try {
         const nextFont = calcFontSize();
@@ -927,14 +941,6 @@ printf '__SEB_READY__'
         fitAddon?.fit();
         if (currentSuggestion) positionGhost();
       } catch {}
-      if (bootStage === "ready" && emulator) {
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          if (!overlayOpen && term.cols && term.rows) {
-            // fitAddon handles visual wrapping cleanly without disrupting active prompt
-          }
-        }, 200);
-      }
     }
 
     window.addEventListener("resize", refitTerminal);
@@ -945,35 +951,33 @@ printf '__SEB_READY__'
       ro.observe(termHost);
     }
 
+    document.addEventListener("visibilitychange", () => {
+      vmPausedForHidden = document.hidden;
+      syncVmRunState();
+    });
+
     window.addEventListener("evodesktop:focus", e => {
-      if (e.detail === "terminal") {
-        if (vmPausedForGame) {
-          vmPausedForGame = false;
-          try { emulator?.run?.(); } catch {}
-        }
+      activeTile = String(e.detail || "browser");
+      if (activeTile === "terminal") {
+        vmPausedForGame = false;
+        syncVmRunState();
         term.focus();
         if (currentSuggestion) positionGhost();
       } else {
         hideGhost();
-        if (e.detail === "game" && !vmPausedForGame && bootStage === "ready") {
+        if (activeTile === "game" && bootStage === "ready") {
           vmPausedForGame = true;
-          try { emulator?.stop?.(); } catch {}
-        } else if (e.detail === "browser" && vmPausedForGame) {
+          syncVmRunState();
+        } else if (activeTile === "browser" && vmPausedForGame) {
           vmPausedForGame = false;
-          try { emulator?.run?.(); } catch {}
+          syncVmRunState();
         }
       }
     });
 
     window.addEventListener("evodesktop:browser-game", e => {
-      const isGame = Boolean(e.detail);
-      if (isGame && !vmPausedForGame) {
-        vmPausedForGame = true;
-        try { emulator?.stop?.(); } catch {}
-      } else if (!isGame && vmPausedForGame) {
-        vmPausedForGame = false;
-        try { emulator?.run?.(); } catch {}
-      }
+      vmPausedForGame = Boolean(e.detail);
+      syncVmRunState();
     });
 
     window.addEventListener("evoshell:theme", () => {

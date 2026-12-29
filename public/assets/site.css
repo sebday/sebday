@@ -1447,7 +1447,7 @@ button.evobar-pill:hover,
   gap: 0;
   position: relative;
   z-index: 10;
-  --split-pct: 62%;
+  --split-pct: 54%;
 }
 
 .hypr-stage[data-swapped="true"] {
@@ -1477,7 +1477,7 @@ button.evobar-pill:hover,
 }
 
 .hypr-browser {
-  flex: 0 0 calc(var(--split-pct, 62%) - 6px);
+  flex: 0 0 calc(var(--split-pct, 54%) - 6px);
 }
 
 .hypr-terminal {
@@ -1492,23 +1492,6 @@ button.evobar-pill:hover,
 
 .hypr-terminal .xterm-viewport {
   background-color: transparent !important;
-}
-
-/* Maximized (Hyprland monocle) states */
-.hypr-stage[data-maximized="browser"] .hypr-terminal,
-.hypr-stage[data-maximized="browser"] .hypr-split {
-  display: none;
-}
-.hypr-stage[data-maximized="browser"] .hypr-browser {
-  flex: 1 1 100%;
-}
-
-.hypr-stage[data-maximized="terminal"] .hypr-browser,
-.hypr-stage[data-maximized="terminal"] .hypr-split {
-  display: none;
-}
-.hypr-stage[data-maximized="terminal"] .hypr-terminal {
-  flex: 1 1 100%;
 }
 
 /* Draggable Hyprland inner gap */
@@ -1623,21 +1606,6 @@ button.evobar-pill:hover,
   background: color-mix(in srgb, var(--fg) 10%, transparent);
 }
 
-.term-max-btn {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 15;
-  opacity: 0;
-  background: color-mix(in srgb, var(--mantle) 85%, transparent);
-  border: 1px solid var(--border);
-}
-
-.hypr-terminal:hover .term-max-btn,
-.term-max-btn:focus-visible {
-  opacity: 1;
-}
-
 .brave-toolbar {
   flex: 0 0 36px;
   height: 36px;
@@ -1740,8 +1708,16 @@ button.evobar-pill:hover,
 }
 
 @media (max-width: 860px) {
+  .evobar {
+    display: flex;
+    justify-content: space-between;
+    padding: 0 6px;
+  }
+  .evobar-left { display: none; }
   .evobar-now { display: none !important; }
-  #bar-btc { display: none; }
+  .evobar-center { gap: 2px; }
+  .evobar-tray-btn { width: 26px; height: 24px; }
+  .evobar-pill { padding: 0 5px; font-size: 12px; }
   .hypr-stage {
     flex-direction: column;
     padding: 8px;
@@ -1751,20 +1727,16 @@ button.evobar-pill:hover,
     flex-direction: column-reverse;
   }
   .hypr-browser {
-    flex: 1 1 58%;
-  }
-  .hypr-terminal {
-    flex: 1 1 42%;
+    flex: 1 1 54%;
   }
   .hypr-split {
     display: none;
   }
-  .brave-tab:not(.is-active) {
-    display: none;
-  }
-  .term-max-btn {
-    opacity: 0.85;
-  }
+}
+
+@media (max-width: 520px) {
+  .game-tile-cmd { display: none; }
+  #bar-clock { display: none; }
 }
 
 /* ==========================================================================
@@ -1848,23 +1820,6 @@ html.seb-classic body.seb-body::after {
   max-width: 72rem;
   margin: 0 auto;
   padding: 1.25rem 1rem 2.25rem;
-}
-
-.seb-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 5px;
-}
-
-@media (min-width: 560px) {
-  .seb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .seb-span-2 { grid-column: span 2; }
-}
-
-@media (min-width: 960px) {
-  .seb-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .seb-span-2 { grid-column: span 2; }
-  .seb-row-span-2 { grid-row: span 2; }
 }
 
 .seb-tile {
@@ -1998,80 +1953,6 @@ html.seb-classic body.seb-body::after {
   overflow: hidden;
 }
 
-.seb-now-wrap {
-  margin: -0.9rem -1rem;
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-  align-items: stretch;
-}
-
-.seb-now-art {
-  height: 100%;
-  width: 6.5rem;
-  object-fit: cover;
-  flex-shrink: 0;
-  border-right: 2px solid var(--border);
-}
-
-.seb-now-meta {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 0;
-  padding: 0.9rem 1rem;
-}
-
-.seb-now-track {
-  margin: 0.22rem 0 0;
-  font-weight: 600;
-  font-size: 0.94rem;
-}
-
-.seb-book-covers {
-  display: flex;
-  gap: 4px;
-  overflow: hidden;
-}
-
-.seb-book-cover {
-  height: 4.8rem;
-  width: 3.3rem;
-  flex-shrink: 0;
-  object-fit: cover;
-  border: 2px solid var(--border);
-}
-
-.seb-books-count {
-  margin: 0.65rem 0 0;
-  font-weight: 600;
-  font-size: 0.92rem;
-}
-
-.seb-gh-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  font-size: 0.84rem;
-}
-
-.seb-gh-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.6rem;
-}
-
-.seb-gh-time {
-  color: var(--muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
 .seb-gh-dots {
   margin-top: 0.9rem;
   display: flex;
@@ -2092,46 +1973,6 @@ html.seb-classic body.seb-body::after {
 .seb-gh-dots [data-gh-level="2"] { background: var(--accent); }
 .seb-gh-dots [data-gh-level="3"] { background: var(--cyan); }
 .seb-gh-dots [data-gh-level="4"] { background: var(--green); }
-
-.seb-ff-grid {
-  margin: 0;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.25rem 0.8rem;
-  font-size: 0.85rem;
-}
-
-.seb-ff-grid dd {
-  margin: 0;
-  min-width: 0;
-}
-
-.seb-socials {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.seb-social-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.3rem;
-  height: 2.3rem;
-  color: var(--fg);
-  transition: color 120ms ease, transform 120ms ease;
-}
-
-.seb-social-btn:hover {
-  color: var(--accent);
-  transform: rotate(6deg);
-}
-
-.seb-social-btn svg {
-  width: 1.45rem;
-  height: 1.45rem;
-}
 
 /* ==========================================================================
    Full-Screen Real-Terminal BIOS -> Arch Linux 6.8 -> Hyprland Boot Splash
@@ -2217,12 +2058,8 @@ html.seb-classic body.seb-body::after {
 }
 
 /* ==========================================================================
-   3-Tile Hyprland Dwindle Right Stack (Ghostty + 3D Shed Model)
+   3-Tile Hyprland Dwindle Right Stack (Ghostty + Blood WASM Game)
    ========================================================================== */
-
-.hypr-stage {
-  --split-pct: 54%;
-}
 
 .hypr-right-stack {
   flex: 1 1 0%;
@@ -2377,6 +2214,9 @@ html.seb-classic body.seb-body::after {
 .hypr-stage[data-maximized="browser"] .hypr-right-stack,
 .hypr-stage[data-maximized="browser"] .hypr-split {
   display: none;
+}
+.hypr-stage[data-maximized="browser"] .hypr-browser {
+  flex: 1 1 100%;
 }
 .hypr-stage[data-maximized="terminal"] .hypr-browser,
 .hypr-stage[data-maximized="terminal"] .hypr-split,

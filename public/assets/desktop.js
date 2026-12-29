@@ -69,6 +69,18 @@
       biosSplash.classList.add("is-done");
       setTimeout(() => biosSplash.classList.add("hidden"), 340);
     }
+
+    // Boot the 3rd-tile WASM game right after BIOS finishes so v86 + BIOS don't contend on load
+    if (
+      gameFrame instanceof HTMLIFrameElement &&
+      stage.dataset.gameClosed !== "true" &&
+      (!gameFrame.src || gameFrame.src === "about:blank")
+    ) {
+      const initialGame = gameFrame.dataset.src || currentGamePath;
+      currentGamePath = initialGame;
+      gameFrame.src = initialGame;
+    }
+
     setTimeout(() => {
       desktop.classList.remove("is-hypr-entering");
       emitResize();
@@ -416,7 +428,12 @@
       else tabTitleEl.textContent = clean.replace(/^\/|\/$/g, "") || "sebday.dev";
     }
 
-    window.dispatchEvent(new CustomEvent("evodesktop:browser-game", { detail: GAME_PATHS.has(clean) }));
+    const isGameInBrowser = GAME_PATHS.has(clean);
+    if (isGameInBrowser && stage.dataset.gameClosed !== "true") {
+      // Avoid running two WASM games / audio engines simultaneously
+      closeGameTile();
+    }
+    window.dispatchEvent(new CustomEvent("evodesktop:browser-game", { detail: isGameInBrowser }));
   }
 
   function normalizeTargetPath(raw) {
@@ -472,11 +489,16 @@
     if (urlInput instanceof HTMLInputElement) urlInput.select();
   });
 
-  function syncThemeToBrowser() {
+  function syncThemeToFrames() {
     const theme = window.__evoshell?.currentTheme?.() || document.documentElement.dataset.theme || "blood";
     try {
       browserFrame.contentWindow?.postMessage({ type: "evoshell:set-theme", theme }, location.origin);
     } catch {}
+    if (gameFrame instanceof HTMLIFrameElement && gameFrame.src && gameFrame.src !== "about:blank") {
+      try {
+        gameFrame.contentWindow?.postMessage({ type: "evoshell:set-theme", theme }, location.origin);
+      } catch {}
+    }
   }
 
   browserFrame.addEventListener("load", () => {
@@ -485,10 +507,12 @@
       const doc = browserFrame.contentDocument;
       if (loc && loc.origin === location.origin) updateBrowserChrome(loc.pathname, doc?.title || "");
     } catch {}
-    syncThemeToBrowser();
+    syncThemeToFrames();
   });
 
-  window.addEventListener("evoshell:theme", syncThemeToBrowser);
+  gameFrame?.addEventListener("load", syncThemeToFrames);
+
+  window.addEventListener("evoshell:theme", syncThemeToFrames);
 
   window.addEventListener("message", e => {
     if (e.origin !== location.origin || !e.data) return;
@@ -501,6 +525,8 @@
         setTimeout(emitResize, 30);
       }
       focusTile("terminal");
+    } else if (e.data.type === "evoshell:open-theme") {
+      desktop.querySelector("[data-theme-trigger]")?.click();
     } else if (e.data.type === "browser:nav") {
       updateBrowserChrome(e.data.path || "/site/", e.data.title || "");
     } else if (e.data.type === "browser:go" && typeof e.data.path === "string") {
@@ -519,8 +545,25 @@
   };
 
   let cachedWeather = null;
+  let cachedWeatherAt = 0;
   let cachedGithubEvents = null;
   let cachedGithubContribs = null;
+  let cachedGithubAt = 0;
+  const WEATHER_TTL_MS = 10 * 60 * 1000;
+  const GITHUB_TTL_MS = 5 * 60 * 1000;
+
+  function londonNowHourIso() {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/London",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date());
+    const get = type => parts.find(p => p.type === type)?.value || "00";
+    return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}`;
+  }
 
   function setPanelTriggerActive(name) {
     desktop.querySelectorAll("[data-panel-toggle]").forEach(btn => {
@@ -585,10 +628,11 @@
     panelBodyEl.innerHTML = fieldsetHtml("¹", "Weather", "Derby · 52.92°N", `<p class="muted-sm">⠋ Loading Open-Meteo…</p>`);
 
     try {
-      if (!cachedWeather) {
+      if (!cachedWeather || Date.now() - cachedWeatherAt > WEATHER_TTL_MS) {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,apparent_temperature,wind_speed_10m,relative_humidity_2m,precipitation,weather_code&hourly=temperature_2m,precipitation_probability&forecast_days=2&timezone=Europe%2FLondon`;
         const res = await fetch(url);
         cachedWeather = await res.json();
+        cachedWeatherAt = Date.now();
       }
       if (activePanel !== "weather") return;
       const c = cachedWeather?.current || {};
@@ -613,11 +657,11 @@
         </div>
       `;
 
-      // Next 8 hours strip
+      // Next 8 hours strip (matched in Europe/London local time, BST-safe)
       const times = cachedWeather?.hourly?.time || [];
       const temps = cachedWeather?.hourly?.temperature_2m || [];
       const probs = cachedWeather?.hourly?.precipitation_probability || [];
-      const nowIso = new Date().toISOString().slice(0, 13);
+      const nowIso = londonNowHourIso();
       let startIdx = times.findIndex(t => t >= nowIso);
       if (startIdx < 0) startIdx = 0;
       const slice = [];
@@ -762,16 +806,18 @@
     panelBodyEl.innerHTML = fieldsetHtml("¹", "GitHub", `@${escapeHtml(githubUser)}`, `<p class="muted-sm">⠋ Fetching GitHub activity…</p>`);
 
     try {
+      const ghFresh = cachedGithubEvents && Date.now() - cachedGithubAt <= GITHUB_TTL_MS;
       const [events, contribs] = await Promise.all([
-        cachedGithubEvents
+        ghFresh
           ? Promise.resolve(cachedGithubEvents)
           : fetch(`https://api.github.com/users/${encodeURIComponent(githubUser)}/events/public?per_page=15`).then(r => r.ok ? r.json() : []).catch(() => []),
-        cachedGithubContribs
+        ghFresh && cachedGithubContribs
           ? Promise.resolve(cachedGithubContribs)
           : fetch(`https://github-contributions-api.jogruber.de/v4/${encodeURIComponent(githubUser)}?y=last`).then(r => r.ok ? r.json() : null).catch(() => null),
       ]);
       cachedGithubEvents = Array.isArray(events) ? events : [];
       cachedGithubContribs = contribs;
+      cachedGithubAt = Date.now();
       if (activePanel !== "github") return;
 
       const seen = new Set();
@@ -848,7 +894,8 @@
   document.addEventListener("pointerdown", e => {
     if (!activePanel || panelPinned || !(panelEl instanceof HTMLElement)) return;
     const t = e.target;
-    if (t instanceof Node && (panelEl.contains(t) || t.closest?.("[data-panel-toggle]"))) return;
+    const el = t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
+    if (el && (panelEl.contains(el) || el.closest("[data-panel-toggle]"))) return;
     closePanel();
   });
 
@@ -892,7 +939,7 @@
   const nowTextEl = desktop.querySelector("[data-bar-now]");
   const nowUrl = (desktop.dataset.nowUrl || "").replace(/\/+$/, "");
   function pollNowPlaying() {
-    if (!nowUrl || !(nowBtn instanceof HTMLElement) || !(nowTextEl instanceof HTMLElement)) return;
+    if (document.hidden || !nowUrl || !(nowBtn instanceof HTMLElement) || !(nowTextEl instanceof HTMLElement)) return;
     fetch(`${nowUrl}/now`)
       .then(r => (r.ok ? r.json() : null))
       .then(d => {

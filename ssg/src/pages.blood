@@ -7,8 +7,7 @@ pub fn render_home(
     wall: WallpaperSnapshot,
 ) -> str {
     let out = std.bytes.Bytes.with_capacity(12288u64)
-    out.push_str(render_head("", SITE_DESC, "$SITE_URL/", wall.src))
-    out.push_str("<link rel=\"stylesheet\" href=\"/vm/xterm.min.css\" />\n")
+    out.push_str(render_head_extra("", SITE_DESC, "$SITE_URL/", "  <link rel=\"stylesheet\" href=\"/vm/xterm.min.css\" />\n"))
 
     // Full-Screen Real-Terminal BIOS -> Arch Linux 6.8 -> Hyprland Boot Splash
     out.push_str("<div id=\"bios-splash\" class=\"bios-splash\" role=\"status\" aria-label=\"Booting sebday.dev Hyprland desktop\">\n")
@@ -100,7 +99,7 @@ pub fn render_home(
     out.push_str("          </div>\n")
     out.push_str("        </div>\n")
     out.push_str("        <div class=\"game-viewport\">\n")
-    out.push_str("          <iframe id=\"game-frame\" name=\"evogame\" src=\"/skidmarks/\" class=\"game-frame\" title=\"Skidmarks — Blood WASM Arcade\"></iframe>\n")
+    out.push_str("          <iframe id=\"game-frame\" name=\"evogame\" src=\"about:blank\" data-src=\"/skidmarks/\" class=\"game-frame\" title=\"Skidmarks — Blood WASM Arcade\"></iframe>\n")
     out.push_str("        </div>\n")
     out.push_str("      </section>\n")
 
