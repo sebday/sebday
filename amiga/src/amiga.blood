@@ -123,17 +123,21 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
         content: about_body,
     })
     // Clean gridded Workbench columns matching local AmiBlood:
-    // Col 1 (x=26):  Ram Disk, BloodBench, Demoscene, Posts
+    // Col 1 (x=26):  Ram Disk, BloodBench, Shell, Prefs, ReadMe
     // Col 2 (x=152): The Settlers, Zeewolf 2, Deluxe Galaga, Skidmarks, Worms
-    // Col 3 (x=278): DeluxePaint, OctaMED
-    // Right (x=530): About Seb, 3D Shed
+    // Col 3 (x=278): DeluxePaint, OctaMED, Demoscene
+    // Right (x=530): About Seb, 3D Shed, Posts
     os.icons.push(amigabos.DeskIcon {
-        x: 26i32, y: 112i32, kind: amigabos.ICON_DRAWER, label: "Demoscene",
-        volume: "Demos:", app_id: amigabos.APP_NONE, selected: false,
+        x: 26i32, y: 112i32, kind: amigabos.ICON_SHELL, label: "Shell",
+        volume: "", app_id: amigabos.APP_SHELL, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
-        x: 26i32, y: 154i32, kind: amigabos.ICON_DRAWER, label: "Posts",
-        volume: "Posts:", app_id: amigabos.APP_NONE, selected: false,
+        x: 26i32, y: 154i32, kind: amigabos.ICON_PREFS, label: "Prefs",
+        volume: "", app_id: amigabos.APP_PREFS, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 26i32, y: 196i32, kind: amigabos.ICON_DOC, label: "ReadMe",
+        volume: "", app_id: amigabos.APP_ABOUT, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
         x: 152i32, y: 28i32, kind: amigabos.ICON_GAME, label: "The Settlers",
@@ -164,12 +168,20 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
         volume: "", app_id: amigabos.APP_ADF_BASE + 0u8, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
+        x: 278i32, y: 112i32, kind: amigabos.ICON_DRAWER, label: "Demoscene",
+        volume: "Demos:", app_id: amigabos.APP_NONE, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
         x: 530i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
         volume: "", app_id: APP_WEB_ABOUT, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
         x: 530i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
         volume: "", app_id: amigabos.APP_SHED, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 530i32, y: 112i32, kind: amigabos.ICON_DRAWER, label: "Posts",
+        volume: "Posts:", app_id: amigabos.APP_NONE, selected: false,
     })
     add_demo_entry(mut os, "State of the Art", 7u8)
     add_demo_entry(mut os, "Jesus on E's", 8u8)

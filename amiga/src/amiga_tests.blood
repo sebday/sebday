@@ -53,7 +53,7 @@ test "web desktop injects posts and personal icons into BloodBench" {
         if os.icons[i].label == "Demoscene" {
             found_demos = true
             assert os.icons[i].volume == "Demos:"
-            assert os.icons[i].x == 26i32
+            assert os.icons[i].x == 278i32
         }
         if os.icons[i].label == "OctaMED" { found_octamed = true }
         if os.icons[i].label == "DeluxePaint" { found_dpaint = true }

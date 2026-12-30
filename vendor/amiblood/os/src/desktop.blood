@@ -719,7 +719,7 @@ fn AmigaBos.launch_app(mut os: AmigaBos, app_id: u8) {
     } else if app_id == APP_SHED {
         os.actions.push(.OpenShed)
     } else if app_id == APP_ABOUT {
-        os.open_text("About AmiBench", "", default_amibench_text())
+        os.open_text("ReadMe", "", default_readme_text())
     } else if app_id >= APP_ADF_BASE {
         os.actions.push(.BootAdf(app_id - APP_ADF_BASE))
     }

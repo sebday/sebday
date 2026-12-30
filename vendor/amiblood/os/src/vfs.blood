@@ -1,7 +1,7 @@
 namespace amigabos
 
 // Virtual Filesystem for amigabos:
-// - SYS:   System utilities (Shell, Prefs, ReadMe, About AmiBench)
+// - SYS:   System utilities (Shell, Prefs, ReadMe)
 // - Posts: Blog posts injected from sebday.dev (or default welcome notes)
 // - Games: Real Amiga ADF games scanned from disk
 // - RAM:   Live writable in-memory RAM Disk (makedir, echo, copy, delete, type, dir)
@@ -59,13 +59,12 @@ pub fn default_about_text() -> str {
     try { b.to_str()? } catch { std.Malformed => "" }
 }
 
-pub fn default_amibench_text() -> str {
+pub fn default_readme_text() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("ABOUT AMIBENCH / BLOODBENCH RELEASE 3.1.0\n")
+    b.push_str("AMIBLOOD  //  BLOODBENCH RELEASE 3.1.0\n")
     b.push_str("====================================================================\n\n")
-    b.push_str("AmiBench (BloodBench release 3.1.0) is a clean-room Amiga A1200\n")
-    b.push_str("desktop environment and full hardware emulator written from scratch\n")
-    b.push_str("in Blood.\n\n")
+    b.push_str("Clean-room Amiga A1200 emulator, Kickstart 40.68 ROM, and desktop\n")
+    b.push_str("OS written from scratch in pure Blood.\n\n")
     b.push_str("THE STACK\n")
     b.push_str("--------------------------------------------------------------------\n")
     b.push_str("  amiblood      : Pure Blood Amiga A1200 emulator (MC68EC020 CPU,\n")
@@ -76,31 +75,26 @@ pub fn default_amibench_text() -> str {
     b.push_str("                  trackdisk, timer, scsi, gadtools, icon, keymap).\n")
     b.push_str("  BloodBench    : 640x256 PAL HiRes desktop with Intuition windows,\n")
     b.push_str("                  Topaz 8 font, MultiView, AmigaShell, RAM Disk,\n")
-    b.push_str("                  and instant screen-flip into live A1200 software.\n\n")
-    b.push_str("QUICK CONTROLS\n")
+    b.push_str("                  Classic 3.1 / Enhanced modes, and instant flip\n")
+    b.push_str("                  into live A1200 software.\n\n")
+    b.push_str("CONTROLS\n")
     b.push_str("--------------------------------------------------------------------\n")
-    b.push_str("  - Double-click any title bar (or zoom gadget) to maximize.\n")
-    b.push_str("  - Hold RIGHT MOUSE BUTTON for the top menu bar.\n")
-    b.push_str("  - Double-click any game to boot it on the emulated A1200.\n")
-    b.push_str("  - In-game: Esc/F9 flip back, F5/F6 swap disks, Tab fast-forward,\n")
-    b.push_str("    F10 toggle BloodKick 40.68 / Kickstart 3.1.\n")
+    b.push_str("  - Double-click any disk or demo to boot on the emulated A1200.\n")
+    b.push_str("  - Drag & drop any .adf onto the web stage to boot it live.\n")
+    b.push_str("  - Hold RIGHT MOUSE BUTTON for the Workbench menu bar.\n")
+    b.push_str("  - Enhanced mode: double-click title bars to maximize, mouse\n")
+    b.push_str("    wheel scroll, Light/Dark palettes, Shell Up/Down history.\n")
+    b.push_str("  - In-game: Esc/F9 returns, F5/F6 swaps disks, Tab fast-forwards,\n")
+    b.push_str("    F10 toggles BloodKick 40.68 / Kickstart 3.1.\n\n")
+    b.push_str("TRY THE AMIGADOS SHELL\n")
+    b.push_str("--------------------------------------------------------------------\n")
+    b.push_str("  Open 'Shell' and try: dir, list SYS:, avail, info, date,\n")
+    b.push_str("  copy SYS:ReadMe RAM:ReadMe, run zeewolf, version, reboot.\n")
     try { b.to_str()? } catch { std.Malformed => "" }
 }
 
-pub fn default_readme_text() -> str {
-    let b = std.bytes.Bytes.new()
-    b.push_str("WELCOME TO BLOODBENCH RELEASE 3.1.0\n")
-    b.push_str("====================================================================\n\n")
-    b.push_str("Everything you are looking at is written in pure Blood.\n\n")
-    b.push_str("CONTROLS\n")
-    b.push_str("  - Double-click any real game in Games: to boot on A1200.\n")
-    b.push_str("  - Hold RIGHT MOUSE BUTTON for the classic BloodBench menu bar.\n")
-    b.push_str("  - While running a game: Esc/F9 returns, F5/F6 swaps disks,\n")
-    b.push_str("    Tab fast-forwards, F10 switches BloodKick / Kickstart 3.1.\n\n")
-    b.push_str("TRY THE AMIGADOS SHELL\n")
-    b.push_str("  Open 'Shell' and try: dir Games:, run skidmarks, run zeewolf,\n")
-    b.push_str("  rom bloodkick, rom kick31, avail, cpu, version, reboot.\n")
-    try { b.to_str()? } catch { std.Malformed => "" }
+pub fn default_amibench_text() -> str {
+    default_readme_text()
 }
 
 pub fn Vfs.new() -> Vfs {
@@ -118,10 +112,6 @@ pub fn Vfs.new() -> Vfs {
     entries.push(VfsEntry {
         volume: "SYS:", name: "ReadMe", kind: ENTRY_FILE, icon: ICON_DOC,
         app_id: APP_NONE, slug: "", content: default_readme_text(),
-    })
-    entries.push(VfsEntry {
-        volume: "SYS:", name: "About AmiBench", kind: ENTRY_FILE, icon: ICON_DOC,
-        app_id: APP_NONE, slug: "", content: default_amibench_text(),
     })
 
     Vfs { entries: move entries }
