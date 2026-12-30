@@ -1,0 +1,301 @@
+namespace chaosengine
+
+fn set_tile(mut s: GameState, tx: i32, ty: i32, t: u8) {
+    if in_map(tx, ty) {
+        s.tiles[tile_index(tx, ty)] = t
+    }
+}
+
+fn fill_brick(mut s: GameState) {
+    s.tiles = Vec.filled<u8>((MAP_W * MAP_H).to_u64(), TILE_BRICK)
+}
+
+fn carve_rect(mut s: GameState, x: i32, y: i32, w: i32, h: i32, floor: u8) {
+    let ty = y
+    while ty < y + h {
+        let tx = x
+        while tx < x + w {
+            if tx > 0i32 && ty > 0i32 && tx < MAP_W - 1i32 && ty < MAP_H - 1i32 {
+                set_tile(mut s, tx, ty, floor)
+            }
+            tx = tx + 1i32
+        }
+        ty = ty + 1i32
+    }
+}
+
+fn carve_h(mut s: GameState, x0: i32, x1: i32, y: i32) {
+    let xa = if x0 < x1 { x0 } else { x1 }
+    let xb = if x0 < x1 { x1 } else { x0 }
+    let tx = xa
+    while tx <= xb {
+        set_tile(mut s, tx, y, TILE_FLOOR)
+        set_tile(mut s, tx, y + 1i32, TILE_FLOOR)
+        tx = tx + 1i32
+    }
+}
+
+fn carve_v(mut s: GameState, y0: i32, y1: i32, x: i32) {
+    let ya = if y0 < y1 { y0 } else { y1 }
+    let yb = if y0 < y1 { y1 } else { y0 }
+    let ty = ya
+    while ty <= yb {
+        set_tile(mut s, x, ty, TILE_FLOOR)
+        set_tile(mut s, x + 1i32, ty, TILE_FLOOR)
+        ty = ty + 1i32
+    }
+}
+
+fn metal_border_room(mut s: GameState, x: i32, y: i32, w: i32, h: i32) {
+    let tx = x
+    while tx < x + w {
+        if tile_at(s, tx, y - 1i32) == TILE_BRICK {
+            set_tile(mut s, tx, y - 1i32, TILE_METAL)
+        }
+        if tile_at(s, tx, y + h) == TILE_BRICK {
+            set_tile(mut s, tx, y + h, TILE_METAL)
+        }
+        tx = tx + 1i32
+    }
+    let ty = y
+    while ty < y + h {
+        if tile_at(s, x - 1i32, ty) == TILE_BRICK {
+            set_tile(mut s, x - 1i32, ty, TILE_METAL)
+        }
+        if tile_at(s, x + w, ty) == TILE_BRICK {
+            set_tile(mut s, x + w, ty, TILE_METAL)
+        }
+        ty = ty + 1i32
+    }
+}
+
+fn place_pickup(mut s: GameState, kind: u8, tx: i32, ty: i32) {
+    for i in 0u64..s.pickups.len() {
+        if !s.pickups[i].active {
+            s.pickups[i] = Pickup {
+                active: true,
+                kind,
+                x: tx.to_f32() * TILE.to_f32() + 8.0f32,
+                y: ty.to_f32() * TILE.to_f32() + 8.0f32,
+                age: 0.0f32,
+            }
+            return
+        }
+    }
+}
+
+fn place_spawner(mut s: GameState, tx: i32, ty: i32) {
+    set_tile(mut s, tx, ty, TILE_SPAWNER)
+    for i in 0u64..s.spawners.len() {
+        if !s.spawners[i].active {
+            s.spawners[i] = Spawner {
+                active: true,
+                x: tx.to_f32() * TILE.to_f32() + 8.0f32,
+                y: ty.to_f32() * TILE.to_f32() + 8.0f32,
+                hp: 7i32 + s.world.to_i32(),
+                cd: 1.4f32,
+                hit_flash: 0.0f32,
+            }
+            return
+        }
+    }
+}
+
+fn place_node(mut s: GameState, tx: i32, ty: i32) {
+    set_tile(mut s, tx, ty, TILE_NODE)
+    s.nodes_total = s.nodes_total + 1u32
+    s.nodes_left = s.nodes_left + 1u32
+}
+
+fn spawn_enemy_at(mut s: GameState, kind: u8, x: f32, y: f32) {
+    for i in 0u64..s.enemies.len() {
+        if !s.enemies[i].active {
+            let hp = match kind {
+                0u8 => 2i32 + s.world.to_i32(),
+                1u8 => 3i32 + s.world.to_i32(),
+                2u8 => 6i32 + s.world.to_i32() * 2i32,
+                _ => 28i32,
+            }
+            s.enemies[i] = Enemy {
+                active: true,
+                kind,
+                x,
+                y,
+                vx: 0.0f32,
+                vy: 0.0f32,
+                hp,
+                max_hp: hp,
+                fire_cd: 0.6f32 + rng_f32(mut s) * 0.8f32,
+                hit_flash: 0.0f32,
+                wander: rng_f32(mut s) * 6.28f32,
+                aim: 0u8,
+            }
+            return
+        }
+    }
+}
+
+fn reset_pools(mut s: GameState) {
+    s.enemies = Vec.filled<Enemy>(MAX_ENEMIES, empty_enemy())
+    s.bullets = Vec.filled<Bullet>(MAX_BULLETS, empty_bullet())
+    s.ebullets = Vec.filled<Bullet>(MAX_EBULLETS, empty_bullet())
+    s.pickups = Vec.filled<Pickup>(MAX_PICKUPS, empty_pickup())
+    s.particles = Vec.filled<Particle>(MAX_PARTICLES, empty_particle())
+    s.spawners = Vec.filled<Spawner>(MAX_SPAWNERS, empty_spawner())
+}
+
+fn build_world0(mut s: GameState) {
+    fill_brick(mut s)
+    carve_rect(mut s, 2i32, 16i32, 10i32, 6i32, TILE_FLOOR)
+    carve_rect(mut s, 15i32, 15i32, 12i32, 7i32, TILE_FLOOR)
+    carve_rect(mut s, 28i32, 3i32, 10i32, 8i32, TILE_FLOOR)
+    carve_rect(mut s, 2i32, 3i32, 11i32, 8i32, TILE_FLOOR)
+    carve_h(mut s, 12i32, 15i32, 18i32)
+    carve_v(mut s, 11i32, 15i32, 19i32)
+    carve_h(mut s, 13i32, 28i32, 6i32)
+    metal_border_room(mut s, 15i32, 15i32, 12i32, 7i32)
+    s.start_x = 5.5f32 * 16.0f32
+    s.start_y = 18.5f32 * 16.0f32
+    place_node(mut s, 20i32, 18i32)
+    place_node(mut s, 33i32, 6i32)
+    place_node(mut s, 6i32, 6i32)
+    set_tile(mut s, 4i32, 5i32, TILE_EXIT)
+    place_spawner(mut s, 24i32, 17i32)
+    place_spawner(mut s, 31i32, 8i32)
+    place_pickup(mut s, PICK_GOLD, 8i32, 18i32)
+    place_pickup(mut s, PICK_FOOD, 18i32, 19i32)
+    place_pickup(mut s, PICK_WEAPON, 34i32, 8i32)
+    place_pickup(mut s, PICK_GOLD, 9i32, 8i32)
+    spawn_enemy_at(mut s, MON_CRAWLER, 20.5f32 * 16.0f32, 17.5f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_GUNNER, 32.5f32 * 16.0f32, 7.5f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_CRAWLER, 8.5f32 * 16.0f32, 7.5f32 * 16.0f32)
+}
+
+fn build_world1(mut s: GameState) {
+    fill_brick(mut s)
+    carve_rect(mut s, 2i32, 17i32, 9i32, 5i32, TILE_FLOOR)
+    carve_rect(mut s, 14i32, 16i32, 10i32, 6i32, TILE_FLOOR)
+    carve_rect(mut s, 27i32, 16i32, 11i32, 6i32, TILE_FLOOR)
+    carve_rect(mut s, 27i32, 3i32, 11i32, 8i32, TILE_FLOOR)
+    carve_rect(mut s, 14i32, 3i32, 10i32, 7i32, TILE_FLOOR)
+    carve_rect(mut s, 2i32, 3i32, 9i32, 7i32, TILE_FLOOR)
+    carve_rect(mut s, 2i32, 11i32, 8i32, 4i32, TILE_FLOOR)
+    carve_h(mut s, 11i32, 14i32, 18i32)
+    carve_h(mut s, 24i32, 27i32, 18i32)
+    carve_v(mut s, 11i32, 16i32, 31i32)
+    carve_h(mut s, 24i32, 27i32, 6i32)
+    carve_h(mut s, 11i32, 14i32, 6i32)
+    carve_v(mut s, 10i32, 17i32, 5i32)
+    metal_border_room(mut s, 27i32, 3i32, 11i32, 8i32)
+    metal_border_room(mut s, 14i32, 16i32, 10i32, 6i32)
+    set_tile(mut s, 25i32, 18i32, TILE_DOOR)
+    set_tile(mut s, 25i32, 19i32, TILE_DOOR)
+    s.start_x = 5.5f32 * 16.0f32
+    s.start_y = 19.5f32 * 16.0f32
+    place_node(mut s, 18i32, 18i32)
+    place_node(mut s, 32i32, 18i32)
+    place_node(mut s, 32i32, 6i32)
+    place_node(mut s, 6i32, 6i32)
+    set_tile(mut s, 4i32, 5i32, TILE_EXIT)
+    place_spawner(mut s, 20i32, 17i32)
+    place_spawner(mut s, 34i32, 8i32)
+    place_spawner(mut s, 17i32, 6i32)
+    place_pickup(mut s, PICK_KEY, 5i32, 12i32)
+    place_pickup(mut s, PICK_GOLD, 8i32, 19i32)
+    place_pickup(mut s, PICK_FOOD, 16i32, 19i32)
+    place_pickup(mut s, PICK_WEAPON, 35i32, 5i32)
+    place_pickup(mut s, PICK_GOLD, 16i32, 5i32)
+    spawn_enemy_at(mut s, MON_CRAWLER, 18.5f32 * 16.0f32, 17.5f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_BRUTE, 32.5f32 * 16.0f32, 18.5f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_GUNNER, 32.5f32 * 16.0f32, 7.5f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_CRAWLER, 7.5f32 * 16.0f32, 6.5f32 * 16.0f32)
+}
+
+fn build_world2(mut s: GameState) {
+    fill_brick(mut s)
+    carve_rect(mut s, 2i32, 17i32, 10i32, 5i32, TILE_FLOOR)
+    carve_rect(mut s, 14i32, 8i32, 13i32, 10i32, TILE_FLOOR)
+    carve_rect(mut s, 29i32, 16i32, 9i32, 6i32, TILE_FLOOR)
+    carve_rect(mut s, 29i32, 3i32, 9i32, 7i32, TILE_FLOOR)
+    carve_rect(mut s, 2i32, 3i32, 10i32, 7i32, TILE_FLOOR)
+    carve_h(mut s, 12i32, 14i32, 18i32)
+    carve_v(mut s, 18i32, 20i32, 18i32)
+    carve_h(mut s, 27i32, 29i32, 18i32)
+    carve_v(mut s, 10i32, 16i32, 32i32)
+    carve_h(mut s, 12i32, 29i32, 5i32)
+    carve_v(mut s, 5i32, 8i32, 19i32)
+    metal_border_room(mut s, 14i32, 8i32, 13i32, 10i32)
+    s.start_x = 5.5f32 * 16.0f32
+    s.start_y = 19.5f32 * 16.0f32
+    place_node(mut s, 16i32, 10i32)
+    place_node(mut s, 24i32, 10i32)
+    place_node(mut s, 20i32, 16i32)
+    place_node(mut s, 33i32, 6i32)
+    set_tile(mut s, 4i32, 5i32, TILE_EXIT)
+    place_spawner(mut s, 31i32, 18i32)
+    place_spawner(mut s, 6i32, 6i32)
+    place_pickup(mut s, PICK_FOOD, 8i32, 19i32)
+    place_pickup(mut s, PICK_WEAPON, 34i32, 18i32)
+    place_pickup(mut s, PICK_GOLD, 33i32, 8i32)
+    place_pickup(mut s, PICK_KEY, 8i32, 8i32)
+    spawn_enemy_at(mut s, MON_BOSS, 20.5f32 * 16.0f32, 13.0f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_GUNNER, 32.5f32 * 16.0f32, 18.5f32 * 16.0f32)
+    spawn_enemy_at(mut s, MON_BRUTE, 7.5f32 * 16.0f32, 6.5f32 * 16.0f32)
+    s.boss_alive = true
+}
+
+pub fn load_world(mut s: GameState, world: u32) {
+    reset_pools(mut s)
+    s.world = world % WORLD_COUNT
+    s.nodes_left = 0u32
+    s.nodes_total = 0u32
+    s.exit_open = false
+    s.boss_alive = false
+    s.keys = 0u32
+    s.special_wave = 0.0f32
+    s.flash = 0.0f32
+    s.shake = 0.0f32
+    match s.world {
+        0u32 => build_world0(mut s),
+        1u32 => build_world1(mut s),
+        _ => build_world2(mut s),
+    }
+    s.player.x = s.start_x
+    s.player.y = s.start_y
+    s.player.aim = 0u8
+    s.player.hp = s.player.max_hp
+    s.player.alive = true
+    s.player.invuln = 1.4f32
+    s.player.fire_cd = 0.0f32
+    s.player.special_cd = 0.0f32
+    s.partner.x = s.start_x - 14.0f32
+    s.partner.y = s.start_y + 8.0f32
+    s.partner.aim = 0u8
+    s.partner.hp = 8i32
+    s.partner.max_hp = 8i32
+    s.partner.alive = s.partner_on
+    s.partner.invuln = 1.4f32
+    s.cam_x = clamp_f32(s.player.x - VIEW_W.to_f32() * 0.5f32, 0.0f32, WORLD_W - VIEW_W.to_f32())
+    s.cam_y = clamp_f32(s.player.y - (VIEW_H.to_i32() - HUD_H).to_f32() * 0.5f32, 0.0f32, WORLD_H - (VIEW_H.to_i32() - HUD_H).to_f32())
+    s.phase = PHASE_INTRO
+    s.phase_timer = 1.5f32
+}
+
+pub fn count_nodes_on_map(s: GameState) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.tiles.len() {
+        if s.tiles[i] == TILE_NODE {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn map_has_exit(s: GameState) -> bool {
+    for i in 0u64..s.tiles.len() {
+        if s.tiles[i] == TILE_EXIT {
+            return true
+        }
+    }
+    false
+}

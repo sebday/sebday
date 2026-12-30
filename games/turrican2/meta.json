@@ -1,0 +1,17 @@
+{
+  "slug": "turrican2",
+  "prefix": "tur",
+  "title": "TURRICAN 2",
+  "page_title": "Turrican 2",
+  "desc": "Amiga-inspired armored run-and-gun platformer written in Blood and compiled to WebAssembly.",
+  "view_w": 480,
+  "view_h": 270,
+  "year": 1991,
+  "sub": "armored assault",
+  "spec": "480x270 · 3 stages · wheel morph",
+  "keys": "arrows/wasd move+jump · z/space fire · x whip · c wheel · r restart",
+  "blurb": "Pilot an original armored suit through jungle ruins, ice caverns, and a fortress core. Jump, shoot, morph into a wheel, and crack the last guardian.",
+  "root_attr": "data-turrican2-root",
+  "canvas_attr": "data-tur-canvas",
+  "restart_attr": "data-tur-restart"
+}

@@ -45,73 +45,166 @@ pub enum Msg {
     SetMobileTab(u8)
 }
 
+pub const GAME_COUNT: u8 = 15u8
+
+pub fn game_num(id: u8) -> str {
+    match id {
+        0u8 => "01",
+        1u8 => "02",
+        2u8 => "03",
+        3u8 => "04",
+        4u8 => "05",
+        5u8 => "06",
+        6u8 => "07",
+        7u8 => "08",
+        8u8 => "09",
+        9u8 => "10",
+        10u8 => "11",
+        11u8 => "12",
+        12u8 => "13",
+        13u8 => "14",
+        14u8 => "15",
+        _ => "01",
+    }
+}
+
 pub fn game_title(id: u8) -> str {
-    if id == 1u8 {
-        "DELUXE GALAGA"
-    } else if id == 2u8 {
-        "ZEEWOLF"
-    } else {
-        "SKIDMARKS"
+    match id {
+        1u8 => "DELUXE GALAGA",
+        2u8 => "ZEEWOLF",
+        3u8 => "WORMS",
+        4u8 => "TURRICAN 2",
+        5u8 => "SYNDICATE",
+        6u8 => "SPEEDBALL 2",
+        7u8 => "THE SETTLERS",
+        8u8 => "SWOS",
+        9u8 => "JAMES POND",
+        10u8 => "JAMES POND 2",
+        11u8 => "COMMANDO",
+        12u8 => "CHAOS ENGINE",
+        13u8 => "CANNON FODDER",
+        14u8 => "A-10 TANK KILLER",
+        _ => "SKIDMARKS",
     }
 }
 
 pub fn game_sub(id: u8) -> str {
-    if id == 1u8 {
-        "Wave shooter · Amiga '94"
-    } else if id == 2u8 {
-        "3D heli combat · Amiga '94"
-    } else {
-        "Isometric 2.5D · Amiga '93"
+    match id {
+        1u8 => "Wave shooter · Amiga '94",
+        2u8 => "3D heli combat · Amiga '94",
+        3u8 => "Turn-based artillery · Amiga '95",
+        4u8 => "Run-and-gun · Amiga '91",
+        5u8 => "Squad tactics · Amiga '93",
+        6u8 => "Arena sports · Amiga '90",
+        7u8 => "Settlement economy · Amiga '93",
+        8u8 => "Arcade football · Amiga '96",
+        9u8 => "Underwater collectathon · Amiga '90",
+        10u8 => "Stretch platformer · Amiga '93",
+        11u8 => "Vertical run-and-gun · Amiga '85",
+        12u8 => "Maze shooter · Amiga '93",
+        13u8 => "Squad war · Amiga '93",
+        14u8 => "Jet combat · Amiga '89",
+        _ => "Isometric 2.5D · Amiga '93",
     }
 }
 
 pub fn game_spec(id: u8) -> str {
-    if id == 1u8 {
-        "384×480 · BLOOD WASM"
-    } else if id == 2u8 {
-        "480×300 3D · BLOOD WASM"
-    } else {
-        "640×400 · BLOOD WASM"
+    match id {
+        1u8 => "384×480 · BLOOD WASM",
+        2u8 => "480×300 3D · BLOOD WASM",
+        3u8 => "640×400 · BLOOD WASM",
+        4u8 => "480×270 · BLOOD WASM",
+        5u8 => "640×400 · BLOOD WASM",
+        6u8 => "640×400 · BLOOD WASM",
+        7u8 => "640×400 · BLOOD WASM",
+        8u8 => "480×300 · BLOOD WASM",
+        9u8 => "480×270 · BLOOD WASM",
+        10u8 => "384×240 · BLOOD WASM",
+        11u8 => "384×480 · BLOOD WASM",
+        12u8 => "480×300 · BLOOD WASM",
+        13u8 => "480×300 · BLOOD WASM",
+        14u8 => "480×300 3D · BLOOD WASM",
+        _ => "640×400 · BLOOD WASM",
     }
 }
 
 pub fn game_keys(id: u8) -> str {
-    if id == 1u8 {
-        "←/→ move · space fire · b bomb · m mute · f full · esc quit"
-    } else if id == 2u8 {
-        "←/→ yaw · ↑/↓ pitch · q/a alt · space fire · f full · esc quit"
-    } else {
-        "←/→ steer · ↑ gas · space drift · n track · f full · esc quit"
+    match id {
+        1u8 => "←/→ move · space fire · b bomb · m mute · f full · esc quit",
+        2u8 => "←/→ yaw · ↑/↓ pitch · q/a alt · space fire · f full · esc quit",
+        3u8 => "a/d walk · w/s aim · space fire · z jump · q/e weapons · r restart",
+        4u8 => "arrows move · z fire · x whip · c wheel · r restart · n stage",
+        5u8 => "mouse select/move · space fire · p persuade · 1-3 agents · r restart",
+        6u8 => "arrows move · space pass/shoot · c swap · r rematch · esc quit",
+        7u8 => "mouse build · 1-7 tools · wasd pan · p pause · r restart · n map",
+        8u8 => "arrows move · space pass/shoot · x tackle · r restart · n kit",
+        9u8 => "arrows swim · space bubble · r restart · m mute · f full · esc quit",
+        10u8 => "arrows move · space jump · up stretch · r restart · n stage",
+        11u8 => "wasd move · space fire · x grenade · r restart · m mute · f full",
+        12u8 => "wasd move · ijkl aim · space fire · x special · r restart · n world",
+        13u8 => "click move · right-click fire · g grenade · x rocket · r restart",
+        14u8 => "w/s throttle · a/d yaw · space gun · x missile · r restart · n mission",
+        _ => "←/→ steer · ↑ gas · space drift · n track · f full · esc quit",
     }
 }
 
 pub fn game_url(id: u8) -> str {
-    if id == 1u8 {
-        "/galaga/"
-    } else if id == 2u8 {
-        "/zeewolf/"
-    } else {
-        "/skidmarks/"
+    match id {
+        1u8 => "/galaga/",
+        2u8 => "/zeewolf/",
+        3u8 => "/worms/",
+        4u8 => "/turrican2/",
+        5u8 => "/syndicate/",
+        6u8 => "/speedball2/",
+        7u8 => "/settlers/",
+        8u8 => "/swos/",
+        9u8 => "/jamespond/",
+        10u8 => "/jamespond2/",
+        11u8 => "/commando/",
+        12u8 => "/chaosengine/",
+        13u8 => "/cannonfodder/",
+        14u8 => "/a10/",
+        _ => "/skidmarks/",
     }
 }
 
 pub fn game_thumb(id: u8) -> str {
-    if id == 1u8 {
-        "/images/games/galaga.png"
-    } else if id == 2u8 {
-        "/images/games/zeewolf.png"
-    } else {
-        "/images/games/skidmarks.png"
+    match id {
+        1u8 => "/images/games/galaga.png",
+        2u8 => "/images/games/zeewolf.png",
+        3u8 => "/images/games/worms.png",
+        4u8 => "/images/games/turrican2.png",
+        5u8 => "/images/games/syndicate.png",
+        6u8 => "/images/games/speedball2.png",
+        7u8 => "/images/games/settlers.png",
+        8u8 => "/images/games/swos.png",
+        9u8 => "/images/games/jamespond.png",
+        10u8 => "/images/games/jamespond2.png",
+        11u8 => "/images/games/commando.png",
+        12u8 => "/images/games/chaosengine.png",
+        13u8 => "/images/games/cannonfodder.png",
+        14u8 => "/images/games/a10.png",
+        _ => "/images/games/skidmarks.png",
     }
 }
 
 pub fn game_blurb(id: u8) -> str {
-    if id == 1u8 {
-        "Vertical starfighter wave shooter with swooping formations, tractor beams, dual fighters, and upgrade shop."
-    } else if id == 2u8 {
-        "Flat-shaded 3D heightfield island helicopter combat. Pitch, bank, refuel on pad, and take out radar & SAM sites."
-    } else {
-        "Isometric 2.5D top-down arcade racer with stacked-slice cars, persistent twin-tyre skidmarks, ramps, and 4 circuits."
+    match id {
+        1u8 => "Vertical starfighter wave shooter with swooping formations, tractor beams, dual fighters, and upgrade shop.",
+        2u8 => "Flat-shaded 3D heightfield island helicopter combat. Pitch, bank, refuel on pad, and take out radar & SAM sites.",
+        3u8 => "Turn-based artillery on carved hills. Read the wind, pick a weapon, and wipe the other team.",
+        4u8 => "Armored run-and-gun across three stages. Jump, shoot, morph into a wheel, and crack the last guardian.",
+        5u8 => "Cyberpunk squad tactics. Select agents, move through the city, shoot or persuade, and finish the mission.",
+        6u8 => "Futuristic arena sports on a metal pitch. Tackle, pass, shoot, and beat the CPU before full time.",
+        7u8 => "Isometric settlement economy. Lay roads, raise workshops, walk goods, and finish the map goal.",
+        8u8 => "Top-down arcade football. Pass, shoot with aftertouch, tackle, and play a full timed match.",
+        9u8 => "Underwater collectathon. Swim with inertia, gather sponges and keys, and leave through the exit.",
+        10u8 => "Stretch platformer. Run, jump, and elongate upward to grab ceilings and high ledges.",
+        11u8 => "Vertical scrolling run-and-gun. Move, fire, throw grenades, and clear three jungle stages.",
+        12u8 => "Top-down maze shooter. Capture nodes, smash spawners, and walk out when the exit unlocks.",
+        13u8 => "Top-down squad war. Move the squad, fire, throw grenades, and clear three missions.",
+        14u8 => "Arcade jet combat over a desert heightfield. Guns and missiles against tanks, AA, and bunkers.",
+        _ => "Isometric 2.5D top-down arcade racer with stacked-slice cars, persistent twin-tyre skidmarks, ramps, and 4 circuits.",
     }
 }
 
@@ -209,7 +302,7 @@ pub fn init(move p: Props) -> State {
 pub fn on(mut s: State, move msg: Msg, mut _cmds: web.Cmds<Msg>) {
     match move msg {
         .SelectGame(id) => {
-            let gid = if id > 2u8 { 0u8 } else { id }
+            let gid = if id >= GAME_COUNT { 0u8 } else { id }
             s.stage_kind = 0u8
             s.game_id = gid
             s.last_game = gid
@@ -358,12 +451,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             }
         }
         v.div(class: "app-mobile-games") { v =>
-            let c0 = if s.stage_kind == 0u8 && s.game_id == 0u8 { "m-btn is-active" } else { "m-btn" }
-            let c1 = if s.stage_kind == 0u8 && s.game_id == 1u8 { "m-btn is-active" } else { "m-btn" }
-            let c2 = if s.stage_kind == 0u8 && s.game_id == 2u8 { "m-btn is-active" } else { "m-btn" }
-            v.button("mg-0", "01 Skidmarks", .SelectGame(0u8), class: c0)
-            v.button("mg-1", "02 Galaga", .SelectGame(1u8), class: c1)
-            v.button("mg-2", "03 Zeewolf", .SelectGame(2u8), class: c2)
+            for i in 0u64..15u64 {
+                let id = i.to_u8()
+                let cls = if s.stage_kind == 0u8 && s.game_id == id { "m-btn is-active" } else { "m-btn" }
+                v.button("mg-${i}", "${game_num(id)} ${game_title(id)}", .SelectGame(id), class: cls)
+            }
         }
 
         // Main two-pane workspace
@@ -378,12 +470,13 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.div(class: "rail-sec") { v =>
                     v.div(class: "rail-sec__hd") { v =>
                         v.span { v => v.text("ARCADE") }
-                        v.span(class: "rail-sec__cnt") { v => v.text("3 WASM") }
+                        v.span(class: "rail-sec__cnt") { v => v.text("15 WASM") }
                     }
                     v.div(class: "rail-games") { v =>
-                        draw_game_card(s, 0u8, "01", mut v)
-                        draw_game_card(s, 1u8, "02", mut v)
-                        draw_game_card(s, 2u8, "03", mut v)
+                        for i in 0u64..15u64 {
+                            let id = i.to_u8()
+                            draw_game_card(s, id, game_num(id), mut v)
+                        }
                     }
                 }
 

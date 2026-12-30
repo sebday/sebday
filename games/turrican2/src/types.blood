@@ -1,0 +1,220 @@
+namespace turrican2
+
+pub const VIEW_W: u64 = 480u64
+pub const VIEW_H: u64 = 270u64
+pub const TILE: i32 = 16i32
+pub const MAP_W: u64 = 192u64
+pub const MAP_H: u64 = 22u64
+pub const WORLD_W: f32 = 3072.0f32
+pub const WORLD_H: f32 = 352.0f32
+
+pub const INPUT_LEFT: u32 = 1u32
+pub const INPUT_RIGHT: u32 = 2u32
+pub const INPUT_UP: u32 = 4u32
+pub const INPUT_DOWN: u32 = 8u32
+pub const INPUT_FIRE: u32 = 16u32
+pub const INPUT_SPECIAL: u32 = 32u32
+pub const INPUT_MORPH: u32 = 64u32
+
+pub const PHASE_INTRO: u32 = 0u32
+pub const PHASE_PLAYING: u32 = 1u32
+pub const PHASE_CLEAR: u32 = 2u32
+pub const PHASE_GAME_OVER: u32 = 3u32
+pub const PHASE_VICTORY: u32 = 4u32
+
+pub const TILE_EMPTY: u8 = 0u8
+pub const TILE_SOLID: u8 = 1u8
+pub const TILE_PLAT: u8 = 2u8
+pub const TILE_SPIKE: u8 = 3u8
+pub const TILE_EXIT: u8 = 4u8
+pub const TILE_DECOR: u8 = 5u8
+
+pub const ENEMY_WALKER: u8 = 0u8
+pub const ENEMY_FLYER: u8 = 1u8
+pub const ENEMY_TURRET: u8 = 2u8
+pub const ENEMY_CRAWLER: u8 = 3u8
+pub const ENEMY_BOSS: u8 = 4u8
+
+pub const DROP_GEM: u8 = 0u8
+pub const DROP_ENERGY: u8 = 1u8
+pub const DROP_SPREAD: u8 = 2u8
+pub const DROP_LIFE: u8 = 3u8
+pub const DROP_LIGHT: u8 = 4u8
+
+pub const WPN_BLAST: u32 = 0u32
+pub const WPN_SPREAD: u32 = 1u32
+
+pub const SFX_SHOT: u32 = 1u32
+pub const SFX_SPREAD: u32 = 2u32
+pub const SFX_LIGHT: u32 = 4u32
+pub const SFX_JUMP: u32 = 8u32
+pub const SFX_LAND: u32 = 16u32
+pub const SFX_HIT: u32 = 32u32
+pub const SFX_KILL: u32 = 64u32
+pub const SFX_PICKUP: u32 = 128u32
+pub const SFX_HURT: u32 = 256u32
+pub const SFX_MORPH: u32 = 512u32
+pub const SFX_EXIT: u32 = 1024u32
+pub const SFX_BOSS: u32 = 2048u32
+pub const SFX_WIN: u32 = 4096u32
+pub const SFX_LOSE: u32 = 8192u32
+
+pub const MAX_ENEMIES: u64 = 48u64
+pub const MAX_BULLETS: u64 = 64u64
+pub const MAX_EBULLETS: u64 = 48u64
+pub const MAX_DROPS: u64 = 32u64
+pub const MAX_PARTICLES: u64 = 220u64
+pub const MAX_ENERGY: u32 = 16u32
+
+@derive(Copy)
+pub struct Enemy {
+    pub active: bool,
+    pub kind: u8,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub home_x: f32,
+    pub home_y: f32,
+    pub fire_cd: f32,
+    pub hit_flash: f32,
+    pub phase: f32,
+    pub facing: i32,
+    pub grounded: bool,
+}
+
+@derive(Copy)
+pub struct Bullet {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub power: i32,
+    pub life: f32,
+    pub kind: u8,
+}
+
+@derive(Copy)
+pub struct DropItem {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub vy: f32,
+    pub age: f32,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: i32,
+    pub is_ring: bool,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub score: u32,
+    pub high_score: u32,
+    pub stage: u32,
+    pub lives: u32,
+    pub energy: u32,
+    pub max_energy: u32,
+    pub weapon: u32,
+    pub morph: u32,
+    pub special: u32,
+    pub enemies_left: u32,
+    pub sfx_flags: u32,
+    pub boss_hp: u32,
+    pub boss_max: u32,
+    pub exit_ready: u32,
+    pub timer_ms: u32,
+}
+
+pub struct GameState {
+    pub phase: u32,
+    pub time: f32,
+    pub phase_timer: f32,
+    pub stage: u32,
+    pub score: u32,
+    pub high_score: u32,
+    pub lives: u32,
+    pub energy: u32,
+    pub weapon: u32,
+    pub special: u32,
+    pub map_w: i32,
+    pub cam_x: f32,
+    pub cam_y: f32,
+    pub player_x: f32,
+    pub player_y: f32,
+    pub player_vx: f32,
+    pub player_vy: f32,
+    pub facing: i32,
+    pub grounded: bool,
+    pub crouch: bool,
+    pub morph: bool,
+    pub player_alive: bool,
+    pub invuln: f32,
+    pub fire_cd: f32,
+    pub jump_hold: f32,
+    pub coyote: f32,
+    pub jump_buf: f32,
+    pub prev_jump: bool,
+    pub prev_morph: bool,
+    pub prev_fire: bool,
+    pub anim: f32,
+    pub light_on: bool,
+    pub light_tick: f32,
+    pub respawn_timer: f32,
+    pub shake_timer: f32,
+    pub shake_mag: f32,
+    pub flash: f32,
+    pub exit_x: f32,
+    pub exit_y: f32,
+    pub boss_alive: bool,
+    pub spawn_x: f32,
+    pub spawn_y: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub tiles: Vec<u8>,
+    pub enemies: Vec<Enemy>,
+    pub bullets: Vec<Bullet>,
+    pub ebullets: Vec<Bullet>,
+    pub drops: Vec<DropItem>,
+    pub particles: Vec<Particle>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = (next_rng(mut s) >> 8u32) & 0xFFFFu32
+    v.to_f32() / 65535.0f32
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn tile_index(tx: i32, ty: i32) -> u64 {
+    ty.to_u64() * MAP_W + tx.to_u64()
+}

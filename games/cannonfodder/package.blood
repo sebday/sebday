@@ -1,0 +1,4 @@
+Package {
+    name: "cannonfodder",
+    ffi: Ffi { symbols: ["cf_*"] },
+}

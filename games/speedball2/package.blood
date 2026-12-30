@@ -1,0 +1,4 @@
+Package {
+    name: "speedball2",
+    ffi: Ffi { symbols: ["sb2_*"] },
+}

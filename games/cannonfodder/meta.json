@@ -1,0 +1,9 @@
+{
+  "title": "CANNON FODDER",
+  "slug": "cannonfodder",
+  "script": "/assets/cannonfodder.js",
+  "wasm": "/games/cannonfodder/cannonfodder.wasm",
+  "root": "[data-cannonfodder-root]",
+  "width": 480,
+  "height": 300
+}

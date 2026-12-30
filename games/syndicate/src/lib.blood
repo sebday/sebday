@@ -1,0 +1,190 @@
+namespace syndicate
+
+fn new_game_state(mission_id: u32) -> GameState {
+    let state = GameState {
+        mission_id: mission_id % MISSION_N,
+        phase: PHASE_PLAYING,
+        objective: OBJ_ELIMINATE,
+        time: 0.0f32,
+        score: 0u32,
+        selected: 0u32,
+        cam_x: 0.0f32,
+        cam_y: 0.0f32,
+        rng: 0x51C0FFEEu32,
+        sfx_flags: 0u32,
+        alert: false,
+        vip_persuaded: false,
+        extract_x: 0.0f32,
+        extract_y: 0.0f32,
+        ptr_x: 0i32,
+        ptr_y: 0i32,
+        ptr_btn: 0u32,
+        prev_ptr_btn: 0u32,
+        prev_input: 0u32,
+        tiles: [],
+        roofs: [],
+        units: Vec.filled<Unit>(MAX_UNITS, empty_unit()),
+        shots: Vec.filled<Shot>(MAX_SHOTS, Shot {
+            active: false,
+            x: 0.0f32,
+            y: 0.0f32,
+            vx: 0.0f32,
+            vy: 0.0f32,
+            life: 0.0f32,
+            dmg: 0i32,
+            team: TEAM_SQUAD,
+            owner: -1i32,
+        }),
+        parts: Vec.filled<Particle>(MAX_PARTS, Particle {
+            active: false,
+            x: 0.0f32,
+            y: 0.0f32,
+            vx: 0.0f32,
+            vy: 0.0f32,
+            life: 0.0f32,
+            max_life: 1.0f32,
+            r: 255u8,
+            g: 255u8,
+            b: 255u8,
+            size: 1i32,
+        }),
+        flashes: Vec.filled<Flash>(MAX_FLASH, Flash { active: false, x: 0.0f32, y: 0.0f32, life: 0.0f32 }),
+        path_q: Vec.with_capacity<u16>(512u64),
+        path_from: [],
+        path_seen: [],
+    }
+    reset_mission(mut state)
+    state
+}
+
+@export("syn_width")
+pub fn syn_width() -> u32 {
+    VIEW_W.to_u32()
+}
+
+@export("syn_height")
+pub fn syn_height() -> u32 {
+    VIEW_H.to_u32()
+}
+
+@export("syn_create")
+pub fn syn_create() -> u64 {
+    let state = new_game_state(0u32)
+    match std.hot.try_box_new(move state) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("syn_configure")
+pub fn syn_configure(handle: u64, mission_id: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    s.mission_id = mission_id % MISSION_N
+    reset_mission(mut s)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("syn_restart")
+pub fn syn_restart(handle: u64) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    reset_mission(mut s)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("syn_pointer")
+pub fn syn_pointer(handle: u64, x: i32, y: i32, buttons: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    set_pointer(mut s, x, y, buttons)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("syn_step")
+pub fn syn_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    step_game(mut s, dt, input)
+    fill_hud(s, mut hud)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("syn_render")
+pub fn syn_render(handle: u64, mut fb: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    render_frame(s, mut fb)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("syn_destroy")
+pub fn syn_destroy(handle: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
+}
+
+test "syndicate missions, squad orders, combat, persuade and render" {
+    for mid in 0u32..3u32 {
+        let s = new_game_state(mid)
+        assert s.tiles.len() == (MAP_W * MAP_H).to_u64()
+        assert s.units[0u64].active && s.units[1u64].active && s.units[2u64].active
+        assert s.units[0u64].team == TEAM_SQUAD
+        assert s.phase == PHASE_PLAYING
+        assert walkable_px(s, s.units[0u64].x, s.units[0u64].y)
+        assert s.extract_x > 0.0f32
+    }
+
+    let s = new_game_state(0u32)
+    assert s.objective == OBJ_ELIMINATE
+    assert count_targets_left(s) == 3u32
+
+    let start_x = s.units[0u64].x
+    let start_y = s.units[0u64].y
+    for _ in 0u64..24u64 {
+        step_game(mut s, 0.03f32, INPUT_RIGHT | INPUT_DOWN)
+    }
+    let dx = s.units[0u64].x - start_x
+    let dy = s.units[0u64].y - start_y
+    assert dx * dx + dy * dy > 20.0f32
+
+    // Click-to-move on open street near spawn
+    set_pointer(mut s, 80i32, 90i32, PTR_LEFT)
+    step_game(mut s, 0.03f32, 0u32)
+    set_pointer(mut s, 80i32, 90i32, 0u32)
+    assert s.units[0u64].has_dest
+    for _ in 0u64..20u64 {
+        step_game(mut s, 0.03f32, 0u32)
+    }
+
+    let ammo_before = s.units[0u64].ammo
+    for _ in 0u64..8u64 {
+        step_game(mut s, 0.03f32, INPUT_FIRE)
+    }
+    assert s.units[0u64].ammo < ammo_before
+
+    // Persuade a nearby civilian if one is in range; otherwise walk the helper
+    s.units[3u64].x = s.units[0u64].x + 18.0f32
+    s.units[3u64].y = s.units[0u64].y
+    s.units[3u64].team = TEAM_CIV
+    s.units[3u64].kind = KIND_CIV
+    s.units[3u64].active = true
+    s.units[3u64].hp = 40i32
+    let converted = false
+    let tries = 0u32
+    while tries < 24u32 && !converted {
+        converted = try_persuade(mut s, 0u64)
+        tries = tries + 1u32
+    }
+    assert converted
+    assert s.units[3u64].team == TEAM_ALLY
+
+    let m1 = new_game_state(1u32)
+    assert m1.objective == OBJ_PERSUADE
+    let m2 = new_game_state(2u32)
+    assert m2.objective == OBJ_EXTRACT
+
+    let fb = Vec.filled<u8>(VIEW_W * VIEW_H * 4u64, 0u8)
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+    assert fb[(200u64 * VIEW_W + 320u64) * 4u64 + 3u64] == 255u8
+}

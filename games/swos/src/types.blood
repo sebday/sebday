@@ -1,0 +1,207 @@
+namespace swos
+
+pub const VIEW_W: u64 = 480u64
+pub const VIEW_H: u64 = 300u64
+
+pub const WORLD_W: f32 = 720.0f32
+pub const WORLD_H: f32 = 440.0f32
+
+pub const PITCH_L: f32 = 52.0f32
+pub const PITCH_R: f32 = 668.0f32
+pub const PITCH_T: f32 = 38.0f32
+pub const PITCH_B: f32 = 402.0f32
+pub const PITCH_CX: f32 = 360.0f32
+pub const PITCH_CY: f32 = 220.0f32
+
+pub const GOAL_HALF: f32 = 28.0f32
+pub const GOAL_H: f32 = 16.0f32
+pub const GOAL_DEPTH: f32 = 14.0f32
+
+pub const INPUT_UP: u32 = 1u32
+pub const INPUT_DOWN: u32 = 2u32
+pub const INPUT_LEFT: u32 = 4u32
+pub const INPUT_RIGHT: u32 = 8u32
+pub const INPUT_FIRE: u32 = 16u32
+pub const INPUT_TACKLE: u32 = 32u32
+
+pub const PHASE_KICKOFF: u32 = 0u32
+pub const PHASE_PLAYING: u32 = 1u32
+pub const PHASE_SETPIECE: u32 = 2u32
+pub const PHASE_GOAL: u32 = 3u32
+pub const PHASE_FULLTIME: u32 = 4u32
+
+pub const SET_THROWIN: u32 = 0u32
+pub const SET_GOALKICK: u32 = 1u32
+pub const SET_CORNER: u32 = 2u32
+pub const SET_KICKOFF: u32 = 3u32
+
+pub const TEAM_HOME: u8 = 0u8
+pub const TEAM_AWAY: u8 = 1u8
+
+pub const ROLE_GK: u8 = 0u8
+pub const ROLE_DEF: u8 = 1u8
+pub const ROLE_WIDE: u8 = 2u8
+pub const ROLE_ST: u8 = 3u8
+
+pub const SFX_WHISTLE: u32 = 1u32
+pub const SFX_KICK: u32 = 2u32
+pub const SFX_PASS: u32 = 4u32
+pub const SFX_SHOT: u32 = 8u32
+pub const SFX_GOAL: u32 = 16u32
+pub const SFX_TACKLE: u32 = 32u32
+pub const SFX_BOUNCE: u32 = 64u32
+pub const SFX_FULLTIME: u32 = 128u32
+pub const SFX_SAVE: u32 = 256u32
+pub const SFX_POST: u32 = 512u32
+
+pub const NUM_PLAYERS: u64 = 10u64
+pub const MAX_PARTICLES: u64 = 160u64
+pub const MATCH_LEN: f32 = 180.0f32
+pub const NO_OWNER: i32 = -1i32
+
+@derive(Copy)
+pub struct Player {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub face_x: f32,
+    pub face_y: f32,
+    pub team: u8,
+    pub role: u8,
+    pub home_x: f32,
+    pub home_y: f32,
+    pub anim: f32,
+    pub stun: f32,
+    pub tackle_t: f32,
+    pub has_ball: bool,
+}
+
+@derive(Copy)
+pub struct Ball {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub spin: f32,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: i32,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub score_home: u32,
+    pub score_away: u32,
+    pub match_ms: u32,
+    pub remain_ms: u32,
+    pub controlled: u32,
+    pub owner: u32,
+    pub kit_id: u32,
+    pub sfx_flags: u32,
+    pub possession: u32,
+    pub shot_power: u32,
+    pub aftertouch: u32,
+    pub set_kind: u32,
+    pub winner: u32,
+}
+
+pub struct GameState {
+    pub phase: u32,
+    pub set_kind: u32,
+    pub time: f32,
+    pub phase_timer: f32,
+    pub match_time: f32,
+    pub score_home: u32,
+    pub score_away: u32,
+    pub kit_id: u32,
+    pub kickoff_team: u8,
+    pub last_touch_team: u8,
+    pub last_touch_idx: i32,
+    pub owner: i32,
+    pub controlled: i32,
+    pub fire_hold: f32,
+    pub fire_was_down: bool,
+    pub aftertouch_t: f32,
+    pub shot_dir_x: f32,
+    pub shot_dir_y: f32,
+    pub cam_x: f32,
+    pub cam_y: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub shake: f32,
+    pub banner: u32,
+    pub kickoff_grace: f32,
+    pub players: Vec<Player>,
+    pub ball: Ball,
+    pub particles: Vec<Particle>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = (next_rng(mut s) >> 8u32) & 0xFFFFu32
+    v.to_f32() / 65535.0f32
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn len2(x: f32, y: f32) -> f32 {
+    std.f32.sqrt(x * x + y * y)
+}
+
+pub fn dist2(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = ax - bx
+    let dy = ay - by
+    dx * dx + dy * dy
+}
+
+pub fn norm_or(x: f32, y: f32, fx: f32, fy: f32) -> (f32, f32) {
+    let l = len2(x, y)
+    if l < 0.001f32 {
+        (fx, fy)
+    } else {
+        (x / l, y / l)
+    }
+}
+
+pub fn in_goal_mouth(y: f32) -> bool {
+    y >= PITCH_CY - GOAL_HALF && y <= PITCH_CY + GOAL_HALF
+}
+
+pub fn attack_dir(team: u8) -> f32 {
+    if team == TEAM_HOME { 1.0f32 } else { -1.0f32 }
+}
+
+pub fn goal_x_for(team: u8) -> f32 {
+    if team == TEAM_HOME { PITCH_R } else { PITCH_L }
+}
+
+pub fn own_goal_x(team: u8) -> f32 {
+    if team == TEAM_HOME { PITCH_L } else { PITCH_R }
+}

@@ -1,0 +1,716 @@
+namespace jamespond2
+
+fn spawn_particle(mut s: GameState, x: f32, y: f32, vx: f32, vy: f32, life: f32, r: u8, g: u8, b: u8, size: i32) {
+    for i in 0u64..s.particles.len() {
+        if !s.particles[i].active {
+            s.particles[i] = Particle {
+                active: true,
+                x,
+                y,
+                vx,
+                vy,
+                life,
+                max_life: life,
+                r,
+                g,
+                b,
+                size,
+            }
+            return
+        }
+    }
+}
+
+fn burst(mut s: GameState, x: f32, y: f32, r: u8, g: u8, b: u8, n: u64) {
+    for _ in 0u64..n {
+        let ang = rng_f32(mut s) * 6.28318f32
+        let spd = 20.0f32 + rng_f32(mut s) * 70.0f32
+        spawn_particle(
+            mut s,
+            x,
+            y,
+            std.f32.cos(ang) * spd,
+            std.f32.sin(ang) * spd - 20.0f32,
+            0.28f32 + rng_f32(mut s) * 0.28f32,
+            r,
+            g,
+            b,
+            2i32,
+        )
+    }
+}
+
+fn overlaps(ax0: f32, ay0: f32, ax1: f32, ay1: f32, bx0: f32, by0: f32, bx1: f32, by1: f32) -> bool {
+    ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0
+}
+
+fn tile_range(v0: f32, v1: f32) -> (i32, i32) {
+    let a = (v0 / TILE_F).to_i32()
+    let b = ((v1 - 0.01f32) / TILE_F).to_i32()
+    (a, b)
+}
+
+fn hits_solid_aabb(s: GameState, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let (tx0, tx1) = tile_range(x0, x1)
+    let (ty0, ty1) = tile_range(y0, y1)
+    let ty = ty0
+    while ty <= ty1 {
+        let tx = tx0
+        while tx <= tx1 {
+            if is_solid_tile(tile_at(s, tx, ty)) {
+                return true
+            }
+            tx = tx + 1i32
+        }
+        ty = ty + 1i32
+    }
+    false
+}
+
+fn hits_plat_from_above(s: GameState, x0: f32, x1: f32, prev_feet: f32, feet: f32) -> f32 {
+    if feet <= prev_feet {
+        return -1.0f32
+    }
+    let (tx0, tx1) = tile_range(x0, x1)
+    let ty = (feet / TILE_F).to_i32()
+    let tx = tx0
+    while tx <= tx1 {
+        if is_platform_tile(tile_at(s, tx, ty)) {
+            let top = ty.to_f32() * TILE_F
+            if prev_feet <= top + 1.5f32 && feet >= top {
+                return top
+            }
+        }
+        tx = tx + 1i32
+    }
+    -1.0f32
+}
+
+fn mover_support(s: GameState, x0: f32, x1: f32, prev_feet: f32, feet: f32) -> f32 {
+    for i in 0u64..s.movers.len() {
+        let m = s.movers[i]
+        if m.active && x1 > m.x && x0 < m.x + m.w {
+            if prev_feet <= m.y + 2.0f32 && feet >= m.y && feet <= m.y + 10.0f32 {
+                return m.y
+            }
+        }
+    }
+    -1.0f32
+}
+
+fn ceiling_y_at(s: GameState, x0: f32, x1: f32, head: f32) -> f32 {
+    let (tx0, tx1) = tile_range(x0, x1)
+    let ty = (head / TILE_F).to_i32()
+    let tx = tx0
+    while tx <= tx1 {
+        if is_solid_tile(tile_at(s, tx, ty)) {
+            return (ty + 1i32).to_f32() * TILE_F
+        }
+        tx = tx + 1i32
+    }
+    -1.0f32
+}
+
+fn floor_y_at(s: GameState, x0: f32, x1: f32, feet: f32) -> f32 {
+    let (tx0, tx1) = tile_range(x0, x1)
+    let ty = ((feet + 0.35f32) / TILE_F).to_i32()
+    let tx = tx0
+    while tx <= tx1 {
+        let t = tile_at(s, tx, ty)
+        if is_solid_tile(t) {
+            return ty.to_f32() * TILE_F
+        }
+        tx = tx + 1i32
+    }
+    -1.0f32
+}
+
+fn hurt_player(mut s: GameState, dmg: u32) {
+    if s.invuln > 0.0f32 || s.pstate == PSTATE_DEAD {
+        return
+    }
+    if s.energy > dmg {
+        s.energy = s.energy - dmg
+        s.invuln = 1.15f32
+        s.sfx_flags = s.sfx_flags | SFX_HURT
+        s.shake = 0.18f32
+        s.player_vy = -90.0f32
+        s.player_vx = -s.facing * 70.0f32
+        s.pstate = PSTATE_AIR
+        s.on_ground = false
+        burst(mut s, s.player_x, s.player_feet - 8.0f32, 255u8, 90u8, 70u8, 8u64)
+    } else {
+        kill_player(mut s)
+    }
+}
+
+fn kill_player(mut s: GameState) {
+    if s.pstate == PSTATE_DEAD {
+        return
+    }
+    s.pstate = PSTATE_DEAD
+    s.respawn_timer = 1.15f32
+    s.stretch = 0.0f32
+    s.player_vx = 0.0f32
+    s.player_vy = 0.0f32
+    s.sfx_flags = s.sfx_flags | SFX_DIE
+    s.shake = 0.28f32
+    burst(mut s, s.player_x, s.player_feet - 10.0f32, 80u8, 220u8, 210u8, 16u64)
+    if s.lives > 0u32 {
+        s.lives = s.lives - 1u32
+    }
+}
+
+fn respawn_player(mut s: GameState) {
+    if s.lives == 0u32 {
+        s.phase = PHASE_GAME_OVER
+        s.phase_timer = 0.0f32
+        if s.score > s.high_score {
+            s.high_score = s.score
+        }
+        return
+    }
+    let keep_score = s.score
+    let keep_lives = s.lives
+    let keep_hi = s.high_score
+    let stage = s.stage
+    build_stage(mut s, stage)
+    s.score = keep_score
+    s.lives = keep_lives
+    s.high_score = keep_hi
+    s.phase = PHASE_PLAYING
+}
+
+fn try_pull_up(mut s: GameState) -> bool {
+    let stand_feet = s.hang_ceil
+    let top = stand_feet - BASE_H
+    if top < 0.0f32 {
+        return false
+    }
+    if hits_solid_aabb(s, player_left(s), top, player_right(s), stand_feet - 0.2f32) {
+        return false
+    }
+    s.player_feet = stand_feet
+    s.stretch = 0.0f32
+    s.pstate = PSTATE_GROUND
+    s.on_ground = true
+    s.player_vy = 0.0f32
+    s.sfx_flags = s.sfx_flags | SFX_LAND
+    true
+}
+
+fn resolve_horizontal(mut s: GameState, dx: f32) {
+    s.player_x = s.player_x + dx
+    let top = player_top(s) + 1.0f32
+    let bot = s.player_feet - 1.0f32
+    if dx > 0.0f32 {
+        if hits_solid_aabb(s, player_left(s), top, player_right(s), bot) {
+            let tx = (player_right(s) / TILE_F).to_i32()
+            s.player_x = tx.to_f32() * TILE_F - HALF_W - 0.05f32
+            s.player_vx = 0.0f32
+        }
+    } else if dx < 0.0f32 {
+        if hits_solid_aabb(s, player_left(s), top, player_right(s), bot) {
+            let tx = (player_left(s) / TILE_F).to_i32()
+            s.player_x = (tx + 1i32).to_f32() * TILE_F + HALF_W + 0.05f32
+            s.player_vx = 0.0f32
+        }
+    }
+    s.player_x = clamp_f32(s.player_x, HALF_W + 1.0f32, MAP_PX_W - HALF_W - 1.0f32)
+}
+
+fn land_on(mut s: GameState, feet: f32) {
+    s.player_feet = feet
+    s.player_vy = 0.0f32
+    s.on_ground = true
+    if s.pstate != PSTATE_HANG {
+        s.pstate = PSTATE_GROUND
+    }
+    s.coyote = 0.1f32
+}
+
+fn step_stretch(mut s: GameState, dt: f32, up: bool, down: bool) {
+    if s.pstate == PSTATE_HANG {
+        if down {
+            s.pstate = PSTATE_AIR
+            s.on_ground = false
+            s.player_vy = 20.0f32
+            s.stretch = 8.0f32
+        }
+        return
+    }
+    if up {
+        let before = s.stretch
+        s.stretch = min_f32(MAX_STRETCH, s.stretch + 78.0f32 * dt)
+        if s.stretch > before + 0.4f32 && before < 1.0f32 {
+            s.sfx_flags = s.sfx_flags | SFX_STRETCH
+        }
+        let head = player_top(s)
+        let ceil = ceiling_y_at(s, player_left(s) + 1.0f32, player_right(s) - 1.0f32, head)
+        if ceil >= 0.0f32 {
+            s.stretch = max_f32(0.0f32, s.player_feet - BASE_H - ceil)
+            if s.stretch > 6.0f32 {
+                s.pstate = PSTATE_HANG
+                s.hang_ceil = ceil
+                s.on_ground = false
+                s.player_vy = 0.0f32
+                s.player_feet = ceil + BASE_H + s.stretch
+                s.sfx_flags = s.sfx_flags | SFX_GRAB
+            } else {
+                s.stretch = 0.0f32
+            }
+        }
+    } else {
+        s.stretch = max_f32(0.0f32, s.stretch - 110.0f32 * dt)
+        let head = player_top(s)
+        if hits_solid_aabb(s, player_left(s), head, player_right(s), s.player_feet - 1.0f32) {
+            s.stretch = min_f32(MAX_STRETCH, s.stretch + 110.0f32 * dt)
+        }
+    }
+}
+
+fn step_player(mut s: GameState, dt: f32, input: u32) {
+    if s.pstate == PSTATE_DEAD {
+        s.respawn_timer = s.respawn_timer - dt
+        if s.respawn_timer <= 0.0f32 {
+            respawn_player(mut s)
+        }
+        return
+    }
+
+    let left = (input & INPUT_LEFT) != 0u32
+    let right = (input & INPUT_RIGHT) != 0u32
+    let jump_down = (input & INPUT_JUMP) != 0u32
+    let up = (input & INPUT_UP) != 0u32
+    let down = (input & INPUT_DOWN) != 0u32
+    let jump_press = jump_down && !s.prev_jump
+    s.prev_jump = jump_down
+    s.prev_up = up
+
+    if jump_press {
+        s.jump_buf = 0.12f32
+    } else {
+        s.jump_buf = max_f32(0.0f32, s.jump_buf - dt)
+    }
+
+    if s.pstate == PSTATE_HANG {
+        let speed = 46.0f32
+        if left {
+            s.facing = -1.0f32
+            resolve_horizontal(mut s, -speed * dt)
+        } else if right {
+            s.facing = 1.0f32
+            resolve_horizontal(mut s, speed * dt)
+        }
+        // Stay latched while the ceiling remains overhead.
+        let still = ceiling_y_at(s, player_left(s) + 1.0f32, player_right(s) - 1.0f32, s.hang_ceil - 1.0f32)
+        if still < 0.0f32 {
+            s.pstate = PSTATE_AIR
+            s.on_ground = false
+        } else {
+            s.hang_ceil = still
+            s.player_feet = s.hang_ceil + BASE_H + s.stretch
+        }
+        if s.jump_buf > 0.0f32 {
+            s.jump_buf = 0.0f32
+            if !try_pull_up(mut s) {
+                s.pstate = PSTATE_AIR
+                s.player_vy = JUMP_VEL * 0.72f32
+                s.stretch = 0.0f32
+                s.sfx_flags = s.sfx_flags | SFX_JUMP
+            }
+        } else {
+            step_stretch(mut s, dt, up, down)
+        }
+        return
+    }
+
+    let accel = if s.on_ground {
+        if s.ice { 420.0f32 } else { 780.0f32 }
+    } else {
+        520.0f32
+    }
+    let max_spd = if s.on_ground { RUN_SPEED } else { AIR_SPEED }
+    if left {
+        s.facing = -1.0f32
+        s.player_vx = s.player_vx - accel * dt
+    } else if right {
+        s.facing = 1.0f32
+        s.player_vx = s.player_vx + accel * dt
+    } else if s.on_ground {
+        let fric = if s.ice { 180.0f32 } else { 720.0f32 }
+        if s.player_vx > 0.0f32 {
+            s.player_vx = max_f32(0.0f32, s.player_vx - fric * dt)
+        } else {
+            s.player_vx = min_f32(0.0f32, s.player_vx + fric * dt)
+        }
+    }
+    s.player_vx = clamp_f32(s.player_vx, -max_spd, max_spd)
+
+    if s.on_ground {
+        s.coyote = 0.1f32
+    } else {
+        s.coyote = max_f32(0.0f32, s.coyote - dt)
+    }
+
+    if s.jump_buf > 0.0f32 && s.coyote > 0.0f32 {
+        s.player_vy = JUMP_VEL
+        s.on_ground = false
+        s.pstate = PSTATE_AIR
+        s.coyote = 0.0f32
+        s.jump_buf = 0.0f32
+        s.sfx_flags = s.sfx_flags | SFX_JUMP
+        burst(mut s, s.player_x, s.player_feet, 180u8, 210u8, 220u8, 4u64)
+    }
+
+    if !jump_down && s.player_vy < -40.0f32 {
+        s.player_vy = s.player_vy + 280.0f32 * dt
+    }
+
+    step_stretch(mut s, dt, up, down)
+    if s.pstate == PSTATE_HANG {
+        return
+    }
+
+    resolve_horizontal(mut s, s.player_vx * dt)
+
+    if !s.on_ground {
+        s.player_vy = s.player_vy + GRAVITY * dt
+        s.player_vy = min_f32(s.player_vy, 260.0f32)
+    } else {
+        s.player_vy = 0.0f32
+    }
+
+    let prev_feet = s.player_feet
+    s.player_feet = s.player_feet + s.player_vy * dt
+    s.on_ground = false
+
+    if s.player_vy >= 0.0f32 {
+        let floor = floor_y_at(s, player_left(s) + 0.5f32, player_right(s) - 0.5f32, s.player_feet)
+        if floor >= 0.0f32 && s.player_feet >= floor {
+            land_on(mut s, floor)
+            if prev_feet < floor - 8.0f32 {
+                s.sfx_flags = s.sfx_flags | SFX_LAND
+            }
+        }
+        let plat = hits_plat_from_above(s, player_left(s) + 0.5f32, player_right(s) - 0.5f32, prev_feet, s.player_feet)
+        if plat >= 0.0f32 {
+            land_on(mut s, plat)
+        }
+        let mov = mover_support(s, player_left(s), player_right(s), prev_feet, s.player_feet)
+        if mov >= 0.0f32 {
+            land_on(mut s, mov)
+        }
+    } else {
+        let head = player_top(s)
+        let ceil = ceiling_y_at(s, player_left(s) + 1.0f32, player_right(s) - 1.0f32, head)
+        if ceil >= 0.0f32 {
+            s.player_feet = ceil + BASE_H + s.stretch
+            s.player_vy = 0.0f32
+        }
+    }
+
+    if !s.on_ground {
+        s.pstate = PSTATE_AIR
+    }
+
+    // Walk off a ledge.
+    if s.on_ground {
+        let floor = floor_y_at(s, player_left(s) + 0.5f32, player_right(s) - 0.5f32, s.player_feet + 1.0f32)
+        let plat = hits_plat_from_above(s, player_left(s) + 0.5f32, player_right(s) - 0.5f32, s.player_feet - 1.0f32, s.player_feet + 1.0f32)
+        let mov = mover_support(s, player_left(s), player_right(s), s.player_feet - 1.0f32, s.player_feet + 2.0f32)
+        if floor < 0.0f32 && plat < 0.0f32 && mov < 0.0f32 {
+            s.on_ground = false
+            s.pstate = PSTATE_AIR
+        }
+    }
+
+    if s.player_feet > MAP_PX_H + 10.0f32 {
+        kill_player(mut s)
+        return
+    }
+
+    // Spikes
+    let (tx0, tx1) = tile_range(player_left(s), player_right(s))
+    let ty = ((s.player_feet - 2.0f32) / TILE_F).to_i32()
+    let tx = tx0
+    while tx <= tx1 {
+        if tile_at(s, tx, ty) == TILE_SPIKE {
+            hurt_player(mut s, 40u32)
+        }
+        tx = tx + 1i32
+    }
+
+    // Exit door
+    let et = tile_at_px(s, s.player_x, s.player_feet - 8.0f32)
+    if et == TILE_EXIT {
+        complete_stage(mut s)
+    }
+}
+
+fn complete_stage(mut s: GameState) {
+    if s.phase != PHASE_PLAYING {
+        return
+    }
+    s.score = s.score + 500u32 + s.energy * 2u32
+    s.sfx_flags = s.sfx_flags | SFX_EXIT
+    if s.stage >= 2u32 {
+        s.phase = PHASE_WIN
+        s.sfx_flags = s.sfx_flags | SFX_WIN
+        if s.score > s.high_score {
+            s.high_score = s.score
+        }
+    } else {
+        s.phase = PHASE_CLEAR
+        s.phase_timer = 2.2f32
+    }
+}
+
+pub fn advance_stage(mut s: GameState) -> i32 {
+    if s.phase == PHASE_CLEAR {
+        let next = s.stage + 1u32
+        let keep_score = s.score
+        let keep_lives = s.lives
+        let keep_hi = s.high_score
+        let keep_coins = s.coins
+        build_stage(mut s, next)
+        s.score = keep_score
+        s.lives = keep_lives
+        s.high_score = keep_hi
+        s.coins = keep_coins
+        s.phase = PHASE_INTRO
+        s.phase_timer = 1.1f32
+        1i32
+    } else if s.phase == PHASE_WIN || s.phase == PHASE_GAME_OVER {
+        reset_run(mut s)
+        1i32
+    } else {
+        0i32
+    }
+}
+
+fn step_enemies(mut s: GameState, dt: f32) {
+    for i in 0u64..s.enemies.len() {
+        if !s.enemies[i].active || !s.enemies[i].alive {
+            continue
+        }
+        s.enemies[i].anim = s.enemies[i].anim + dt
+        if s.enemies[i].kind == ENEMY_FLYER {
+            s.enemies[i].x = s.enemies[i].x + s.enemies[i].dir * 26.0f32 * dt
+            s.enemies[i].y = s.enemies[i].home_y + std.f32.sin(s.enemies[i].anim * 2.4f32) * 10.0f32
+            if abs_f32(s.enemies[i].x - s.enemies[i].home_x) > 46.0f32 {
+                s.enemies[i].dir = -s.enemies[i].dir
+            }
+        } else {
+            let spd = if s.enemies[i].kind == ENEMY_HOPPER { 18.0f32 } else { 24.0f32 }
+            s.enemies[i].x = s.enemies[i].x + s.enemies[i].dir * spd * dt
+            if s.enemies[i].kind == ENEMY_HOPPER {
+                s.enemies[i].vy = s.enemies[i].vy + GRAVITY * dt
+                s.enemies[i].y = s.enemies[i].y + s.enemies[i].vy * dt
+                if s.enemies[i].vy > 0.0f32 {
+                    let fl = floor_y_at(s, s.enemies[i].x - 5.0f32, s.enemies[i].x + 5.0f32, s.enemies[i].y)
+                    if fl >= 0.0f32 && s.enemies[i].y >= fl {
+                        s.enemies[i].y = fl
+                        s.enemies[i].vy = -120.0f32
+                    }
+                }
+            } else {
+                let ahead = s.enemies[i].x + s.enemies[i].dir * 8.0f32
+                let wall = solid_at_px(s, ahead, s.enemies[i].y - 6.0f32)
+                let ground = solid_at_px(s, ahead, s.enemies[i].y + 2.0f32) || tile_at_px(s, ahead, s.enemies[i].y + 2.0f32) == TILE_PLAT
+                if wall || !ground {
+                    s.enemies[i].dir = -s.enemies[i].dir
+                }
+            }
+            if abs_f32(s.enemies[i].x - s.enemies[i].home_x) > 54.0f32 {
+                s.enemies[i].dir = -s.enemies[i].dir
+            }
+        }
+
+        if s.pstate == PSTATE_DEAD || s.invuln > 0.0f32 {
+            continue
+        }
+        let ex0 = s.enemies[i].x - 7.0f32
+        let ex1 = s.enemies[i].x + 7.0f32
+        let ey1 = s.enemies[i].y
+        let ey0 = s.enemies[i].y - 12.0f32
+        if overlaps(player_left(s), player_top(s), player_right(s), s.player_feet, ex0, ey0, ex1, ey1) {
+            let stomping = s.player_vy > 20.0f32 && s.player_feet <= ey0 + 8.0f32
+            if stomping {
+                s.enemies[i].alive = false
+                s.player_vy = -130.0f32
+                s.on_ground = false
+                s.pstate = PSTATE_AIR
+                s.score = s.score + 80u32
+                s.sfx_flags = s.sfx_flags | SFX_STOMP
+                burst(mut s, s.enemies[i].x, s.enemies[i].y - 6.0f32, 255u8, 180u8, 70u8, 10u64)
+            } else {
+                hurt_player(mut s, 28u32)
+            }
+        }
+    }
+}
+
+fn step_items(mut s: GameState, dt: f32) {
+    for i in 0u64..s.items.len() {
+        if !s.items[i].active || s.items[i].taken {
+            continue
+        }
+        s.items[i].bob = s.items[i].bob + dt * 4.0f32
+        let ix = s.items[i].x
+        let iy = s.items[i].y + std.f32.sin(s.items[i].bob) * 2.0f32
+        if overlaps(player_left(s), player_top(s), player_right(s), s.player_feet, ix - 6.0f32, iy - 6.0f32, ix + 6.0f32, iy + 6.0f32) {
+            s.items[i].taken = true
+            s.collected = s.collected + 1u32
+            if s.items[i].kind == ITEM_COIN {
+                s.coins = s.coins + 1u32
+                s.score = s.score + 25u32
+                s.sfx_flags = s.sfx_flags | SFX_COIN
+                burst(mut s, ix, iy, 255u8, 214u8, 80u8, 6u64)
+            } else if s.items[i].kind == ITEM_ENERGY {
+                s.energy = if s.energy + 35u32 > 100u32 { 100u32 } else { s.energy + 35u32 }
+                s.score = s.score + 40u32
+                s.sfx_flags = s.sfx_flags | SFX_COIN
+                burst(mut s, ix, iy, 90u8, 230u8, 140u8, 6u64)
+            } else {
+                s.lives = s.lives + 1u32
+                s.score = s.score + 100u32
+                s.sfx_flags = s.sfx_flags | SFX_WIN
+                burst(mut s, ix, iy, 120u8, 220u8, 255u8, 8u64)
+            }
+        }
+    }
+}
+
+fn step_movers(mut s: GameState, dt: f32) {
+    for i in 0u64..s.movers.len() {
+        if !s.movers[i].active {
+            continue
+        }
+        let prev_x = s.movers[i].x
+        s.movers[i].x = s.movers[i].x + s.movers[i].vx * dt
+        if s.movers[i].x < s.movers[i].min_x {
+            s.movers[i].x = s.movers[i].min_x
+            s.movers[i].vx = abs_f32(s.movers[i].vx)
+        } else if s.movers[i].x + s.movers[i].w > s.movers[i].max_x + 16.0f32 {
+            s.movers[i].x = s.movers[i].max_x + 16.0f32 - s.movers[i].w
+            s.movers[i].vx = -abs_f32(s.movers[i].vx)
+        }
+        if s.on_ground && s.pstate != PSTATE_DEAD {
+            if player_right(s) > prev_x && player_left(s) < prev_x + s.movers[i].w {
+                if abs_f32(s.player_feet - s.movers[i].y) < 2.5f32 {
+                    s.player_x = s.player_x + (s.movers[i].x - prev_x)
+                }
+            }
+        }
+    }
+}
+
+fn step_particles(mut s: GameState, dt: f32) {
+    for i in 0u64..s.particles.len() {
+        if !s.particles[i].active {
+            continue
+        }
+        s.particles[i].life = s.particles[i].life - dt
+        if s.particles[i].life <= 0.0f32 {
+            s.particles[i].active = false
+        } else {
+            s.particles[i].x = s.particles[i].x + s.particles[i].vx * dt
+            s.particles[i].y = s.particles[i].y + s.particles[i].vy * dt
+            s.particles[i].vy = s.particles[i].vy + 80.0f32 * dt
+        }
+    }
+}
+
+fn follow_camera(mut s: GameState) {
+    let target = s.player_x - VIEW_W.to_f32() * 0.42f32
+    s.cam_x = s.cam_x + (target - s.cam_x) * 0.18f32
+    s.cam_x = clamp_f32(s.cam_x, 0.0f32, MAP_PX_W - VIEW_W.to_f32())
+}
+
+pub fn reset_run(mut s: GameState) {
+    let hi = s.high_score
+    s.score = 0u32
+    s.high_score = hi
+    s.lives = 3u32
+    s.coins = 0u32
+    s.time = 0.0f32
+    s.sfx_flags = 0u32
+    build_stage(mut s, 0u32)
+    s.phase = PHASE_INTRO
+    s.phase_timer = 1.15f32
+}
+
+pub fn step_game(mut s: GameState, raw_dt: f32, input: u32) {
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    s.time = s.time + dt
+    s.sfx_flags = 0u32
+    if s.invuln > 0.0f32 {
+        s.invuln = s.invuln - dt
+    }
+    if s.shake > 0.0f32 {
+        s.shake = s.shake - dt
+    }
+
+    if s.phase == PHASE_INTRO {
+        s.phase_timer = s.phase_timer - dt
+        if s.phase_timer <= 0.0f32 || (input & (INPUT_JUMP | INPUT_UP | INPUT_LEFT | INPUT_RIGHT)) != 0u32 {
+            s.phase = PHASE_PLAYING
+        }
+        follow_camera(mut s)
+        step_particles(mut s, dt)
+        return
+    }
+
+    if s.phase == PHASE_CLEAR {
+        s.phase_timer = s.phase_timer - dt
+        if s.phase_timer <= 0.0f32 {
+            let _ = advance_stage(mut s)
+        }
+        step_particles(mut s, dt)
+        return
+    }
+
+    if s.phase == PHASE_GAME_OVER || s.phase == PHASE_WIN {
+        step_particles(mut s, dt)
+        return
+    }
+
+    step_movers(mut s, dt)
+    step_player(mut s, dt, input)
+    if s.phase == PHASE_PLAYING {
+        step_enemies(mut s, dt)
+        step_items(mut s, dt)
+    }
+    step_particles(mut s, dt)
+    follow_camera(mut s)
+}
+
+pub fn count_living_enemies(s: GameState) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active && s.enemies[i].alive {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn fill_hud(s: GameState, mut hud: HudOut) {
+    hud.phase = s.phase
+    hud.score = s.score
+    hud.high_score = s.high_score
+    hud.stage = s.stage + 1u32
+    hud.lives = s.lives
+    hud.energy = s.energy
+    hud.coins = s.coins
+    hud.stretch_pct = ((s.stretch / MAX_STRETCH) * 100.0f32).to_u32()
+    hud.sfx_flags = s.sfx_flags
+    hud.collected = s.collected
+    hud.items_total = s.items_total
+    hud.time_ms = (s.time * 1000.0f32).to_u32()
+    hud.on_ground = if s.on_ground { 1u32 } else { 0u32 }
+    hud.hanging = if s.pstate == PSTATE_HANG { 1u32 } else { 0u32 }
+    hud.player_x = if s.player_x > 0.0f32 { s.player_x.to_u32() } else { 0u32 }
+    hud.enemies_left = count_living_enemies(s)
+}

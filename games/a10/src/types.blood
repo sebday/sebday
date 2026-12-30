@@ -1,0 +1,271 @@
+namespace a10
+
+pub const VIEW_W: u64 = 480u64
+pub const VIEW_H: u64 = 300u64
+pub const PIXEL_COUNT: u64 = 144000u64
+
+pub const GRID_N: u64 = 64u64
+pub const GRID_CELLS: u64 = 63u64
+pub const TILE_SIZE: f32 = 12.0f32
+pub const WORLD_SIZE: f32 = 756.0f32
+
+pub const TILE_NORMAL: u8 = 0u8
+pub const TILE_RUNWAY: u8 = 1u8
+pub const TILE_CRATER: u8 = 2u8
+pub const TILE_ROAD: u8 = 3u8
+pub const TILE_BASE: u8 = 4u8
+
+pub const PHASE_PLAYING: u32 = 0u32
+pub const PHASE_COMPLETE: u32 = 1u32
+pub const PHASE_DESTROYED: u32 = 2u32
+
+pub const INPUT_THROTTLE_UP: u32 = 1u32
+pub const INPUT_THROTTLE_DOWN: u32 = 2u32
+pub const INPUT_LEFT: u32 = 4u32
+pub const INPUT_RIGHT: u32 = 8u32
+pub const INPUT_PITCH_UP: u32 = 16u32
+pub const INPUT_PITCH_DOWN: u32 = 32u32
+pub const INPUT_FIRE: u32 = 64u32
+pub const INPUT_MISSILE: u32 = 128u32
+
+pub const TGT_TANK: u8 = 0u8
+pub const TGT_AA: u8 = 1u8
+pub const TGT_BUNKER: u8 = 2u8
+
+pub const PART_SPARK: u8 = 0u8
+pub const PART_SMOKE: u8 = 1u8
+pub const PART_DEBRIS: u8 = 2u8
+pub const PART_DUST: u8 = 3u8
+
+pub const SFX_CANNON: u32 = 1u32
+pub const SFX_MISSILE: u32 = 2u32
+pub const SFX_EXPLODE_SM: u32 = 4u32
+pub const SFX_EXPLODE_LG: u32 = 8u32
+pub const SFX_DUST: u32 = 16u32
+pub const SFX_HIT_PLAYER: u32 = 32u32
+pub const SFX_REARM: u32 = 64u32
+pub const SFX_WIN: u32 = 128u32
+pub const SFX_LOSE: u32 = 256u32
+pub const SFX_ENEMY_FIRE: u32 = 512u32
+pub const SFX_STALL: u32 = 1024u32
+
+pub const MAX_PROJECTILES: u64 = 112u64
+pub const MAX_PARTICLES: u64 = 260u64
+
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+@derive(Copy)
+pub struct Target {
+    pub active: bool,
+    pub alive: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vz: f32,
+    pub yaw: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub fire_cd: f32,
+    pub anim: f32,
+    pub patrol_cx: f32,
+    pub patrol_cz: f32,
+    pub patrol_r: f32,
+    pub patrol_ang: f32,
+    pub patrol_spd: f32,
+    pub score_val: u32,
+    pub hit_flash: f32,
+}
+
+@derive(Copy)
+pub struct Projectile {
+    pub active: bool,
+    pub is_enemy: bool,
+    pub is_missile: bool,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub life: f32,
+    pub damage: f32,
+    pub target_idx: i32,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: f32,
+}
+
+@derive(Copy)
+pub struct Player {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub speed: f32,
+    pub throttle: f32,
+    pub armor: f32,
+    pub max_armor: f32,
+    pub gun_ammo: u32,
+    pub max_gun: u32,
+    pub missiles: u32,
+    pub max_missiles: u32,
+    pub cannon_cd: f32,
+    pub missile_cd: f32,
+    pub on_runway: bool,
+    pub hit_flash: f32,
+    pub rearm_timer: f32,
+    pub stall_timer: f32,
+    pub lock_idx: i32,
+    pub aim_x: f32,
+    pub aim_y: f32,
+    pub aim_z: f32,
+}
+
+@repr(C)
+@derive(Copy)
+pub struct HudOut {
+    pub phase: u32,
+    pub mission_id: u32,
+    pub targets_left: u32,
+    pub targets_total: u32,
+    pub altitude: u32,
+    pub speed: u32,
+    pub armor_pct: u32,
+    pub gun_ammo: u32,
+    pub missiles: u32,
+    pub score: u32,
+    pub mission_ms: u32,
+    pub on_runway: u32,
+    pub throttle_pct: u32,
+    pub sfx_flags: u32,
+    pub heading_deg: u32,
+    pub hit_flash: u32,
+}
+
+pub struct GameState {
+    pub mission_id: u32,
+    pub phase: u32,
+    pub time: f32,
+    pub score: u32,
+    pub sfx_flags: u32,
+    pub rng: u32,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub pad_z: f32,
+    pub pad_radius: f32,
+    pub cam_x: f32,
+    pub cam_y: f32,
+    pub cam_z: f32,
+    pub cam_yaw: f32,
+    pub heights: Vec<f32>,
+    pub tile_flags: Vec<u8>,
+    pub player: Player,
+    pub targets: Vec<Target>,
+    pub projectiles: Vec<Projectile>,
+    pub particles: Vec<Particle>,
+    pub zbuf: Vec<f32>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = next_rng(mut s) & 65535u32
+    v.to_f32() / 65535.0f32
+}
+
+@overflow(wrap)
+pub fn hash2d(x: u32, y: u32, seed: u32) -> u32 {
+    let h = x * 374761393u32 + y * 668265263u32 + seed * 1442695041u32
+    let h2 = (h ^ (h >> 13u32)) * 1274126177u32
+    h2 ^ (h2 >> 16u32)
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn max_f32(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn floor_i32(x: f32) -> i32 {
+    let i = x.to_i32()
+    if x < i.to_f32() { i - 1i32 } else { i }
+}
+
+pub fn wrap_angle(a: f32) -> f32 {
+    let pi = 3.14159265f32
+    let two_pi = 6.2831853f32
+    let r = a
+    while r > pi { r = r - two_pi }
+    while r < -pi { r = r + two_pi }
+    r
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+pub fn v3_sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+pub fn v3_cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+pub fn v3_dot(a: Vec3, b: Vec3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn v3_norm(v: Vec3) -> Vec3 {
+    let len2 = v.x * v.x + v.y * v.y + v.z * v.z
+    if len2 < 1e-8f32 {
+        return Vec3 { x: 0.0f32, y: 1.0f32, z: 0.0f32 }
+    }
+    let inv = 1.0f32 / std.f32.sqrt(len2)
+    Vec3 { x: v.x * inv, y: v.y * inv, z: v.z * inv }
+}

@@ -1,0 +1,972 @@
+namespace worms
+
+fn spawn_particle(mut s: GameState, x: f32, y: f32, vx: f32, vy: f32, life: f32, r: u8, g: u8, b: u8, size: i32) {
+    for i in 0u64..s.particles.len() {
+        if !s.particles[i].active {
+            s.particles[i] = Particle {
+                active: true,
+                x,
+                y,
+                vx,
+                vy,
+                life,
+                max_life: life,
+                r,
+                g,
+                b,
+                size,
+            }
+            return
+        }
+    }
+}
+
+fn burst(mut s: GameState, x: f32, y: f32, n: i32, speed: f32, r: u8, g: u8, b: u8) {
+    let i = 0i32
+    while i < n {
+        let ang = rng_f32(mut s) * 6.28318f32
+        let spd = speed * (0.35f32 + rng_f32(mut s) * 0.75f32)
+        spawn_particle(
+            mut s,
+            x,
+            y,
+            std.f32.cos(ang) * spd,
+            std.f32.sin(ang) * spd - 20.0f32,
+            0.28f32 + rng_f32(mut s) * 0.45f32,
+            r,
+            g,
+            b,
+            1i32 + (next_rng(mut s) % 3u32).to_i32(),
+        )
+        i = i + 1i32
+    }
+}
+
+fn spawn_blast(mut s: GameState, x: f32, y: f32, radius: f32) {
+    for i in 0u64..s.blasts.len() {
+        if !s.blasts[i].active {
+            s.blasts[i] = Blast {
+                active: true,
+                x,
+                y,
+                t: 0.0f32,
+                max_t: 0.38f32,
+                radius,
+            }
+            return
+        }
+    }
+}
+
+fn spawn_proj(mut s: GameState, kind: u8, x: f32, y: f32, vx: f32, vy: f32, fuse: f32, owner: u8) {
+    for i in 0u64..s.projectiles.len() {
+        if !s.projectiles[i].active {
+            s.projectiles[i] = Projectile {
+                active: true,
+                kind,
+                x,
+                y,
+                vx,
+                vy,
+                fuse,
+                owner,
+            }
+            return
+        }
+    }
+}
+
+fn any_proj(s: GameState) -> bool {
+    for i in 0u64..s.projectiles.len() {
+        if s.projectiles[i].active {
+            return true
+        }
+    }
+    false
+}
+
+fn any_blast(s: GameState) -> bool {
+    for i in 0u64..s.blasts.len() {
+        if s.blasts[i].active {
+            return true
+        }
+    }
+    false
+}
+
+fn worms_moving(s: GameState) -> bool {
+    for i in 0u64..s.worms.len() {
+        if s.worms[i].alive {
+            if !s.worms[i].grounded || abs_f32(s.worms[i].vx) > 8.0f32 || abs_f32(s.worms[i].vy) > 12.0f32 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn carve_circle(mut s: GameState, cx: i32, cy: i32, rad: i32) {
+    let r2 = rad * rad
+    let dy = -rad
+    while dy <= rad {
+        let dx = -rad
+        while dx <= rad {
+            if dx * dx + dy * dy <= r2 {
+                let x = cx + dx
+                let y = cy + dy
+                if in_bounds(x, y) {
+                    s.terrain[tidx(x, y)] = TILE_AIR
+                }
+            }
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn kill_worm(mut s: GameState, idx: u64) {
+    if !s.worms[idx].alive {
+        return
+    }
+    s.worms[idx].alive = false
+    s.worms[idx].hp = 0i32
+    burst(mut s, s.worms[idx].x, s.worms[idx].y, 18i32, 90.0f32, 255u8, 170u8, 70u8)
+    s.sfx_flags = s.sfx_flags | SFX_HIT
+}
+
+fn hurt_worm(mut s: GameState, idx: u64, dmg: i32, kx: f32, ky: f32) {
+    if !s.worms[idx].alive || dmg <= 0i32 {
+        return
+    }
+    s.worms[idx].hp = s.worms[idx].hp - dmg
+    s.worms[idx].hit_flash = 0.22f32
+    s.worms[idx].vx = s.worms[idx].vx + kx
+    s.worms[idx].vy = s.worms[idx].vy + ky
+    s.worms[idx].grounded = false
+    s.sfx_flags = s.sfx_flags | SFX_HIT
+    if s.worms[idx].hp <= 0i32 {
+        kill_worm(mut s, idx)
+    }
+}
+
+fn explode_at(mut s: GameState, x: f32, y: f32, radius: f32, damage: i32) {
+    carve_circle(mut s, x.to_i32(), y.to_i32(), radius.to_i32())
+    spawn_blast(mut s, x, y, radius)
+    burst(mut s, x, y, 22i32, 130.0f32, 255u8, 196u8, 64u8)
+    burst(mut s, x, y, 12i32, 80.0f32, 210u8, 90u8, 40u8)
+    burst(mut s, x, y, 8i32, 50.0f32, 90u8, 70u8, 50u8)
+    s.shake_timer = 0.28f32
+    s.shake_mag = 3.4f32 + radius * 0.04f32
+    s.flash = 0.18f32
+    s.sfx_flags = s.sfx_flags | SFX_EXPLODE
+    for i in 0u64..s.worms.len() {
+        if s.worms[i].alive {
+            let dx = s.worms[i].x - x
+            let dy = s.worms[i].y - y
+            let dist = std.f32.sqrt(dx * dx + dy * dy)
+            if dist < radius + 10.0f32 {
+                let falloff = 1.0f32 - dist / (radius + 10.0f32)
+                let dmg = (damage.to_f32() * falloff).to_i32()
+                let nx = if dist > 0.4f32 { dx / dist } else { 0.0f32 }
+                let ny = if dist > 0.4f32 { dy / dist } else { -1.0f32 }
+                hurt_worm(mut s, i, dmg, nx * 140.0f32 * falloff, ny * 120.0f32 * falloff - 40.0f32)
+            }
+        }
+    }
+    for i in 0u64..s.crates.len() {
+        if s.crates[i].active {
+            let dx = s.crates[i].x - x
+            let dy = s.crates[i].y - y
+            if dx * dx + dy * dy < (radius + 8.0f32) * (radius + 8.0f32) {
+                s.crates[i].active = false
+                burst(mut s, s.crates[i].x, s.crates[i].y, 8i32, 60.0f32, 240u8, 210u8, 70u8)
+            }
+        }
+    }
+}
+
+fn worm_blocked(s: GameState, x: f32, y: f32) -> bool {
+    let cx = x.to_i32()
+    let cy = y.to_i32()
+    solid_at(s, cx, cy + 6i32) || solid_at(s, cx - 3i32, cy + 5i32) || solid_at(s, cx + 3i32, cy + 5i32)
+}
+
+fn worm_head_hit(s: GameState, x: f32, y: f32) -> bool {
+    let cx = x.to_i32()
+    let cy = y.to_i32()
+    solid_at(s, cx, cy - 6i32) || solid_at(s, cx - 2i32, cy - 4i32) || solid_at(s, cx + 2i32, cy - 4i32)
+}
+
+fn try_step(s: GameState, x: f32, y: f32, dir: i32) -> (bool, f32) {
+    let nx = x + dir.to_f32()
+    if nx < 8.0f32 || nx > VIEW_W.to_f32() - 8.0f32 {
+        return (false, y)
+    }
+    if !worm_blocked(s, nx, y) && !worm_head_hit(s, nx, y) {
+        return (true, y)
+    }
+    let climb = 1i32
+    while climb <= 7i32 {
+        let ny = y - climb.to_f32()
+        if !worm_blocked(s, nx, ny) && !worm_head_hit(s, nx, ny) {
+            return (true, ny)
+        }
+        climb = climb + 1i32
+    }
+    (false, y)
+}
+
+fn settle_worm(mut s: GameState, idx: u64) {
+    if !s.worms[idx].alive {
+        return
+    }
+    let w = s.worms[idx]
+    if w.y >= WATER_Y.to_f32() || w.y > VIEW_H.to_f32() + 8.0f32 {
+        s.sfx_flags = s.sfx_flags | SFX_SPLASH
+        burst(mut s, w.x, WATER_Y.to_f32(), 10i32, 50.0f32, 80u8, 160u8, 230u8)
+        kill_worm(mut s, idx)
+        return
+    }
+    s.worms[idx] = w
+}
+
+fn physics_worm(mut s: GameState, idx: u64, dt: f32, walk_dir: i32, jump: bool) {
+    if !s.worms[idx].alive {
+        return
+    }
+    let w = s.worms[idx]
+    if w.hit_flash > 0.0f32 {
+        w.hit_flash = w.hit_flash - dt
+    }
+    if walk_dir != 0i32 && w.grounded {
+        w.facing = walk_dir
+        let stepped = try_step(s, w.x, w.y, walk_dir)
+        if stepped.0 {
+            w.x = w.x + walk_dir.to_f32() * WALK_SPEED * dt
+            if w.x < 8.0f32 { w.x = 8.0f32 }
+            if w.x > VIEW_W.to_f32() - 8.0f32 { w.x = VIEW_W.to_f32() - 8.0f32 }
+            let after = try_step(s, w.x, w.y, 0i32)
+            if after.1 < w.y {
+                w.y = after.1
+            }
+            // climb if the destination is a short step up
+            let probe = try_step(s, w.x, w.y, walk_dir)
+            if probe.0 && probe.1 < w.y {
+                w.y = probe.1
+            }
+            w.walk_t = w.walk_t + dt * 10.0f32
+            if s.walk_sfx_cd <= 0.0f32 {
+                s.sfx_flags = s.sfx_flags | SFX_WALK
+                s.walk_sfx_cd = 0.16f32
+            }
+        }
+    }
+    if jump && w.grounded {
+        w.vy = JUMP_VY
+        w.vx = w.facing.to_f32() * 36.0f32
+        w.grounded = false
+        s.sfx_flags = s.sfx_flags | SFX_JUMP
+    }
+    if !w.grounded {
+        w.vy = w.vy + GRAVITY * dt
+        w.x = w.x + w.vx * dt
+        w.y = w.y + w.vy * dt
+        w.vx = w.vx * (1.0f32 - 1.6f32 * dt)
+        if w.vy > w.fall_vy {
+            w.fall_vy = w.vy
+        }
+    } else {
+        w.vx = 0.0f32
+        w.vy = 0.0f32
+    }
+    if w.x < 8.0f32 { w.x = 8.0f32 }
+    if w.x > VIEW_W.to_f32() - 8.0f32 { w.x = VIEW_W.to_f32() - 8.0f32 }
+
+    // Fall until feet rest on terrain
+    if worm_blocked(s, w.x, w.y) {
+        let guard = 0i32
+        while worm_blocked(s, w.x, w.y) && guard < 18i32 {
+            w.y = w.y - 1.0f32
+            guard = guard + 1i32
+        }
+        if w.grounded == false && w.fall_vy > 110.0f32 {
+            let dmg = ((w.fall_vy - 110.0f32) * 0.28f32).to_i32()
+            s.worms[idx] = w
+            hurt_worm(mut s, idx, dmg, 0.0f32, 0.0f32)
+            if !s.worms[idx].alive {
+                return
+            }
+            w = s.worms[idx]
+        }
+        w.vy = 0.0f32
+        w.vx = w.vx * 0.4f32
+        w.grounded = true
+        w.fall_vy = 0.0f32
+    } else if !worm_blocked(s, w.x, w.y + 1.4f32) {
+        w.grounded = false
+        if w.vy < 8.0f32 {
+            w.vy = 8.0f32
+        }
+    } else {
+        w.grounded = true
+        w.vy = 0.0f32
+        w.fall_vy = 0.0f32
+    }
+    s.worms[idx] = w
+    settle_worm(mut s, idx)
+}
+
+fn collect_crates(mut s: GameState) {
+    for ci in 0u64..s.crates.len() {
+        if !s.crates[ci].active {
+            continue
+        }
+        let c = s.crates[ci]
+        c.vy = c.vy + GRAVITY * 0.016f32
+        c.y = c.y + c.vy
+        if c.y >= WATER_Y.to_f32() {
+            c.active = false
+            s.crates[ci] = c
+            continue
+        }
+        let sy = surface_y(s, c.x.to_i32())
+        if c.y > (sy - 6i32).to_f32() {
+            c.y = (sy - 6i32).to_f32()
+            c.vy = 0.0f32
+        }
+        s.crates[ci] = c
+        for wi in 0u64..s.worms.len() {
+            if s.worms[wi].alive && s.crates[ci].active {
+                let dx = s.worms[wi].x - s.crates[ci].x
+                let dy = s.worms[wi].y - s.crates[ci].y
+                if dx * dx + dy * dy < 144.0f32 {
+                    s.crates[ci].active = false
+                    s.worms[wi].hp = s.worms[wi].hp + 25i32
+                    if s.worms[wi].hp > WORM_HP {
+                        s.worms[wi].hp = WORM_HP
+                    }
+                    s.sfx_flags = s.sfx_flags | SFX_CRATE
+                    burst(mut s, s.worms[wi].x, s.worms[wi].y, 8i32, 40.0f32, 90u8, 230u8, 110u8)
+                }
+            }
+        }
+    }
+}
+
+fn proj_hit_worm(s: GameState, p: Projectile) -> i32 {
+    for i in 0u64..s.worms.len() {
+        if s.worms[i].alive {
+            let dx = s.worms[i].x - p.x
+            let dy = s.worms[i].y - p.y
+            if dx * dx + dy * dy < 64.0f32 {
+                return i.to_i32()
+            }
+        }
+    }
+    -1i32
+}
+
+fn step_projectiles(mut s: GameState, dt: f32) {
+    for i in 0u64..s.projectiles.len() {
+        if !s.projectiles[i].active {
+            continue
+        }
+        let p = s.projectiles[i]
+        let wind_k = if p.kind == PROJ_PELLET { 8.0f32 } else if p.kind == PROJ_GRENADE { 28.0f32 } else { 46.0f32 }
+        p.vx = p.vx + s.wind * wind_k * dt
+        if p.kind != PROJ_PELLET {
+            p.vy = p.vy + GRAVITY * 0.78f32 * dt
+        } else {
+            p.vy = p.vy + GRAVITY * 0.18f32 * dt
+        }
+        let steps = 3i32
+        let sdt = dt / 3.0f32
+        let hit = false
+        let si = 0i32
+        while si < steps && p.active {
+            p.x = p.x + p.vx * sdt
+            p.y = p.y + p.vy * sdt
+            if p.x < -8.0f32 || p.x > VIEW_W.to_f32() + 8.0f32 || p.y > VIEW_H.to_f32() + 10.0f32 {
+                p.active = false
+                hit = true
+            } else if p.y >= WATER_Y.to_f32() {
+                p.active = false
+                s.sfx_flags = s.sfx_flags | SFX_SPLASH
+                burst(mut s, p.x, WATER_Y.to_f32(), 8i32, 40.0f32, 90u8, 170u8, 230u8)
+                hit = true
+            } else {
+                let ix = p.x.to_i32()
+                let iy = p.y.to_i32()
+                let worm_hit = proj_hit_worm(s, p)
+                if worm_hit >= 0i32 || solid_at(s, ix, iy) {
+                    if p.kind == PROJ_GRENADE && worm_hit < 0i32 {
+                        // bounce
+                        if solid_at(s, ix, iy + 1i32) && abs_f32(p.vy) > abs_f32(p.vx) {
+                            p.y = p.y - 2.0f32
+                            p.vy = -p.vy * 0.52f32
+                            p.vx = p.vx * 0.72f32
+                        } else {
+                            p.x = p.x - p.vx * sdt
+                            p.vx = -p.vx * 0.55f32
+                            p.vy = p.vy * 0.7f32
+                        }
+                        s.sfx_flags = s.sfx_flags | SFX_BOUNCE
+                        if abs_f32(p.vx) < 12.0f32 && abs_f32(p.vy) < 18.0f32 {
+                            p.vx = 0.0f32
+                            p.vy = 0.0f32
+                        }
+                    } else {
+                        p.active = false
+                        hit = true
+                        if p.kind == PROJ_PELLET {
+                            explode_at(mut s, p.x, p.y, 7.0f32, 14i32)
+                        } else {
+                            explode_at(mut s, p.x, p.y, 26.0f32, 48i32)
+                        }
+                    }
+                }
+            }
+            si = si + 1i32
+        }
+        if p.active && p.kind == PROJ_GRENADE {
+            p.fuse = p.fuse - dt
+            if p.fuse <= 0.0f32 {
+                p.active = false
+                explode_at(mut s, p.x, p.y, 30.0f32, 54i32)
+            }
+        }
+        if p.active && p.kind == PROJ_PELLET {
+            p.fuse = p.fuse - dt
+            if p.fuse <= 0.0f32 {
+                p.active = false
+            }
+        }
+        s.projectiles[i] = p
+        let _ = hit
+    }
+}
+
+fn step_fx(mut s: GameState, dt: f32) {
+    for i in 0u64..s.particles.len() {
+        if s.particles[i].active {
+            let p = s.particles[i]
+            p.life = p.life - dt
+            p.vy = p.vy + 160.0f32 * dt
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+            if p.life <= 0.0f32 {
+                p.active = false
+            }
+            s.particles[i] = p
+        }
+    }
+    for i in 0u64..s.blasts.len() {
+        if s.blasts[i].active {
+            s.blasts[i].t = s.blasts[i].t + dt
+            if s.blasts[i].t >= s.blasts[i].max_t {
+                s.blasts[i].active = false
+            }
+        }
+    }
+    if s.shake_timer > 0.0f32 {
+        s.shake_timer = s.shake_timer - dt
+        if s.shake_timer <= 0.0f32 {
+            s.shake_timer = 0.0f32
+            s.shake_mag = 0.0f32
+        }
+    }
+    if s.flash > 0.0f32 {
+        s.flash = s.flash - dt * 2.4f32
+        if s.flash < 0.0f32 { s.flash = 0.0f32 }
+    }
+    if s.walk_sfx_cd > 0.0f32 {
+        s.walk_sfx_cd = s.walk_sfx_cd - dt
+    }
+}
+
+fn find_next_worm(s: GameState, team: u8, start: u64) -> u64 {
+    let k = 0u64
+    while k < WORM_COUNT {
+        let idx = (start + k) % WORM_COUNT
+        if s.worms[idx].alive && s.worms[idx].team == team {
+            return idx
+        }
+        k = k + 1u64
+    }
+    start
+}
+
+fn check_end(mut s: GameState) -> bool {
+    let p = team_alive(s, TEAM_PLAYER)
+    let c = team_alive(s, TEAM_CPU)
+    if p == 0u32 && c == 0u32 {
+        s.phase = PHASE_LOSE
+        s.winner = 2u32
+        s.sfx_flags = s.sfx_flags | SFX_LOSE
+        return true
+    }
+    if c == 0u32 {
+        s.phase = PHASE_WIN
+        s.winner = 1u32
+        s.sfx_flags = s.sfx_flags | SFX_WIN
+        return true
+    }
+    if p == 0u32 {
+        s.phase = PHASE_LOSE
+        s.winner = 2u32
+        s.sfx_flags = s.sfx_flags | SFX_LOSE
+        return true
+    }
+    false
+}
+
+fn begin_turn(mut s: GameState) {
+    if check_end(mut s) {
+        return
+    }
+    if s.turn_team == TEAM_PLAYER {
+        s.current = find_next_worm(s, TEAM_PLAYER, s.next_player)
+        s.next_player = (s.current + 1u64) % WORM_COUNT
+    } else {
+        s.current = find_next_worm(s, TEAM_CPU, s.next_cpu)
+        s.next_cpu = (s.current + 1u64) % WORM_COUNT
+    }
+    if !s.worms[s.current].alive {
+        s.turn_team = if s.turn_team == TEAM_PLAYER { TEAM_CPU } else { TEAM_PLAYER }
+        begin_turn(mut s)
+        return
+    }
+    s.phase = PHASE_TURN
+    s.turn_timer = TURN_TIME
+    s.power = 0.0f32
+    s.charging = false
+    s.fired = false
+    s.shots_left = if s.weapon == WPN_SHOTGUN { 2u32 } else { 1u32 }
+    s.wind = (rng_f32(mut s) * 2.0f32 - 1.0f32) * 0.85f32
+    s.ai_phase = 0u32
+    s.ai_timer = 0.55f32
+    s.ai_walk_dir = 0i32
+    s.sfx_flags = s.sfx_flags | SFX_TURN
+}
+
+fn muzzle(s: GameState) -> (f32, f32) {
+    let w = s.worms[s.current]
+    let reach = 9.0f32
+    (w.x + std.f32.cos(w.aim) * reach, w.y - 3.0f32 - std.f32.sin(w.aim) * reach)
+}
+
+fn fire_weapon(mut s: GameState) {
+    if s.fired && s.weapon != WPN_SHOTGUN {
+        return
+    }
+    let w = s.worms[s.current]
+    let m = muzzle(s)
+    let power = clamp_f32(s.power, 0.18f32, 1.0f32)
+    if s.weapon == WPN_BAZOOKA {
+        let spd = 90.0f32 + power * 210.0f32
+        spawn_proj(mut s, PROJ_BAZOOKA, m.0, m.1, std.f32.cos(w.aim) * spd, -std.f32.sin(w.aim) * spd, 0.0f32, w.team)
+        s.sfx_flags = s.sfx_flags | SFX_FIRE
+        s.fired = true
+        s.phase = PHASE_FLIGHT
+    } else if s.weapon == WPN_GRENADE {
+        let spd = 70.0f32 + power * 170.0f32
+        spawn_proj(mut s, PROJ_GRENADE, m.0, m.1, std.f32.cos(w.aim) * spd, -std.f32.sin(w.aim) * spd, 2.6f32, w.team)
+        s.sfx_flags = s.sfx_flags | SFX_FIRE
+        s.fired = true
+        s.phase = PHASE_FLIGHT
+    } else {
+        let i = 0i32
+        while i < 5i32 {
+            let spread = (i - 2).to_f32() * 0.045f32
+            let ang = w.aim + spread
+            let spd = 280.0f32 + rng_f32(mut s) * 30.0f32
+            spawn_proj(mut s, PROJ_PELLET, m.0, m.1, std.f32.cos(ang) * spd, -std.f32.sin(ang) * spd, 0.28f32, w.team)
+            i = i + 1i32
+        }
+        s.sfx_flags = s.sfx_flags | SFX_SHOTGUN
+        if s.shots_left > 0u32 {
+            s.shots_left = s.shots_left - 1u32
+        }
+        if s.shots_left == 0u32 {
+            s.fired = true
+            s.phase = PHASE_FLIGHT
+        }
+    }
+    s.charging = false
+    s.power = 0.0f32
+}
+
+fn nearest_enemy(s: GameState, team: u8, x: f32, y: f32) -> i32 {
+    let best = -1i32
+    let best_d = 1.0e9f32
+    for i in 0u64..s.worms.len() {
+        if s.worms[i].alive && s.worms[i].team != team {
+            let dx = s.worms[i].x - x
+            let dy = s.worms[i].y - y
+            let d = dx * dx + dy * dy
+            if d < best_d {
+                best_d = d
+                best = i.to_i32()
+            }
+        }
+    }
+    best
+}
+
+fn simulate_shot(s: GameState, x0: f32, y0: f32, aim: f32, power: f32, grenade: bool) -> (f32, f32) {
+    let spd = if grenade { 70.0f32 + power * 170.0f32 } else { 90.0f32 + power * 210.0f32 }
+    let x = x0
+    let y = y0
+    let vx = std.f32.cos(aim) * spd
+    let vy = -std.f32.sin(aim) * spd
+    let t = 0.0f32
+    let dt = 0.03f32
+    while t < 3.2f32 {
+        vx = vx + s.wind * (if grenade { 28.0f32 } else { 46.0f32 }) * dt
+        vy = vy + GRAVITY * 0.78f32 * dt
+        x = x + vx * dt
+        y = y + vy * dt
+        t = t + dt
+        if y >= WATER_Y.to_f32() || x < 0.0f32 || x > VIEW_W.to_f32() {
+            return (x, y)
+        }
+        if solid_at(s, x.to_i32(), y.to_i32()) {
+            return (x, y)
+        }
+        if grenade && t > 2.6f32 {
+            return (x, y)
+        }
+    }
+    (x, y)
+}
+
+fn plan_cpu_shot(mut s: GameState) {
+    let w = s.worms[s.current]
+    let enemy = nearest_enemy(s, w.team, w.x, w.y)
+    if enemy < 0i32 {
+        s.ai_angle = 0.8f32
+        s.ai_power = 0.6f32
+        return
+    }
+    let tx = s.worms[enemy.to_u64()].x
+    let ty = s.worms[enemy.to_u64()].y
+    let dist = abs_f32(tx - w.x)
+    if dist < 78.0f32 {
+        s.weapon = WPN_SHOTGUN
+        s.shots_left = 2u32
+        s.ai_angle = std.f32.atan2(-(ty - w.y), tx - w.x)
+        s.ai_power = 1.0f32
+        return
+    }
+    if dist > 220.0f32 && rng_f32(mut s) > 0.45f32 {
+        s.weapon = WPN_GRENADE
+    } else {
+        s.weapon = WPN_BAZOOKA
+    }
+    s.shots_left = 1u32
+    let grenade = s.weapon == WPN_GRENADE
+    let best_score = 1.0e9f32
+    let best_ang = if tx >= w.x { 0.7f32 } else { 2.4f32 }
+    let best_pow = 0.7f32
+    let ai = 0i32
+    while ai < 14i32 {
+        let ang = if tx >= w.x {
+            0.18f32 + ai.to_f32() * 0.09f32
+        } else {
+            2.96f32 - ai.to_f32() * 0.09f32
+        }
+        let pi = 0i32
+        while pi < 8i32 {
+            let pow = 0.28f32 + pi.to_f32() * 0.10f32
+            let hit = simulate_shot(s, w.x, w.y - 3.0f32, ang, pow, grenade)
+            let dx = hit.0 - tx
+            let dy = hit.1 - ty
+            let score = dx * dx + dy * dy
+            if score < best_score {
+                best_score = score
+                best_ang = ang
+                best_pow = pow
+            }
+            pi = pi + 1i32
+        }
+        ai = ai + 1i32
+    }
+    s.ai_angle = best_ang
+    s.ai_power = clamp_f32(best_pow + (rng_f32(mut s) - 0.5f32) * 0.08f32, 0.22f32, 1.0f32)
+}
+
+fn step_cpu(mut s: GameState, dt: f32) {
+    s.ai_timer = s.ai_timer - dt
+    let w = s.worms[s.current]
+    if s.ai_phase == 0u32 {
+        if s.ai_timer <= 0.0f32 {
+            plan_cpu_shot(mut s)
+            let enemy = nearest_enemy(s, w.team, w.x, w.y)
+            if enemy >= 0i32 {
+                let tx = s.worms[enemy.to_u64()].x
+                if abs_f32(tx - w.x) > 150.0f32 {
+                    s.ai_walk_dir = if tx > w.x { 1i32 } else { -1i32 }
+                    s.ai_phase = 1u32
+                    s.ai_timer = 0.7f32
+                } else {
+                    s.ai_phase = 2u32
+                    s.ai_timer = 0.45f32
+                }
+            } else {
+                s.ai_phase = 2u32
+                s.ai_timer = 0.3f32
+            }
+        }
+        physics_worm(mut s, s.current, dt, 0i32, false)
+    } else if s.ai_phase == 1u32 {
+        physics_worm(mut s, s.current, dt, s.ai_walk_dir, false)
+        if s.ai_timer <= 0.0f32 {
+            s.ai_phase = 2u32
+            s.ai_timer = 0.4f32
+        }
+    } else if s.ai_phase == 2u32 {
+        let cur = s.worms[s.current]
+        let diff = s.ai_angle - cur.aim
+        if abs_f32(diff) > 0.04f32 {
+            cur.aim = cur.aim + clamp_f32(diff, -1.8f32 * dt, 1.8f32 * dt)
+            if std.f32.cos(cur.aim) >= 0.0f32 { cur.facing = 1i32 } else { cur.facing = -1i32 }
+            s.worms[s.current] = cur
+        }
+        physics_worm(mut s, s.current, dt, 0i32, false)
+        if s.ai_timer <= 0.0f32 && abs_f32(s.ai_angle - s.worms[s.current].aim) < 0.08f32 {
+            s.ai_phase = 3u32
+            s.charging = s.weapon != WPN_SHOTGUN
+            s.power = 0.0f32
+        }
+    } else {
+        physics_worm(mut s, s.current, dt, 0i32, false)
+        if s.weapon == WPN_SHOTGUN {
+            fire_weapon(mut s)
+            if s.shots_left > 0u32 {
+                s.ai_timer = 0.22f32
+                s.ai_phase = 4u32
+            }
+        } else {
+            s.charging = true
+            s.power = s.power + dt / 0.95f32
+            if s.power >= s.ai_power {
+                s.power = s.ai_power
+                fire_weapon(mut s)
+            }
+        }
+    }
+    if s.ai_phase == 4u32 {
+        physics_worm(mut s, s.current, dt, 0i32, false)
+        if s.ai_timer <= 0.0f32 && s.shots_left > 0u32 && !any_proj(s) {
+            fire_weapon(mut s)
+        }
+    }
+}
+
+fn apply_aim(mut s: GameState, dt: f32, input: u32) {
+    let w = s.worms[s.current]
+    if (input & INPUT_MOUSE) != 0u32 && s.mouse_aim {
+        let dx = s.mouse_x - w.x
+        let dy = w.y - s.mouse_y
+        w.aim = std.f32.atan2(dy, dx)
+        if dx >= 0.0f32 { w.facing = 1i32 } else { w.facing = -1i32 }
+    } else {
+        if (input & INPUT_UP) != 0u32 {
+            w.aim = w.aim + 1.35f32 * dt
+        }
+        if (input & INPUT_DOWN) != 0u32 {
+            w.aim = w.aim - 1.35f32 * dt
+        }
+        w.aim = clamp_f32(w.aim, -1.35f32, 3.35f32)
+        if (input & INPUT_LEFT) != 0u32 { w.facing = -1i32 }
+        if (input & INPUT_RIGHT) != 0u32 { w.facing = 1i32 }
+    }
+    s.worms[s.current] = w
+}
+
+fn step_player(mut s: GameState, dt: f32, input: u32) {
+    let jump_down = (input & INPUT_JUMP) != 0u32
+    let fire_down = (input & INPUT_FIRE) != 0u32
+    let wpn_down = (input & INPUT_WPN_NEXT) != 0u32 || (input & INPUT_WPN_PREV) != 0u32
+    let mut_walk = 0i32
+    if (input & INPUT_LEFT) != 0u32 { mut_walk = -1i32 }
+    if (input & INPUT_RIGHT) != 0u32 { mut_walk = 1i32 }
+    apply_aim(mut s, dt, input)
+    let jump = jump_down && !s.prev_jump
+    physics_worm(mut s, s.current, dt, mut_walk, jump)
+    if wpn_down && !s.prev_wpn && !s.charging {
+        if (input & INPUT_WPN_PREV) != 0u32 {
+            s.weapon = if s.weapon == 0u32 { 2u32 } else { s.weapon - 1u32 }
+        } else {
+            s.weapon = (s.weapon + 1u32) % 3u32
+        }
+        s.shots_left = if s.weapon == WPN_SHOTGUN { 2u32 } else { 1u32 }
+    }
+    if s.weapon == WPN_SHOTGUN {
+        if fire_down && !s.prev_fire && s.shots_left > 0u32 {
+            fire_weapon(mut s)
+        }
+    } else {
+        if fire_down {
+            if !s.charging {
+                s.sfx_flags = s.sfx_flags | SFX_CHARGE
+            }
+            s.charging = true
+            s.power = s.power + dt / 1.05f32
+            if s.power >= 1.0f32 {
+                s.power = 1.0f32
+                fire_weapon(mut s)
+            }
+        } else if s.charging && s.prev_fire {
+            fire_weapon(mut s)
+        }
+    }
+    s.prev_fire = fire_down
+    s.prev_jump = jump_down
+    s.prev_wpn = wpn_down
+}
+
+fn idle_physics(mut s: GameState, dt: f32) {
+    for i in 0u64..s.worms.len() {
+        if i != s.current || s.phase != PHASE_TURN {
+            physics_worm(mut s, i, dt, 0i32, false)
+        }
+    }
+}
+
+pub fn reset_match(mut s: GameState) {
+    build_map(mut s, s.map_id)
+    for i in 0u64..s.projectiles.len() {
+        s.projectiles[i] = empty_proj()
+    }
+    for i in 0u64..s.particles.len() {
+        s.particles[i] = empty_particle()
+    }
+    for i in 0u64..s.blasts.len() {
+        s.blasts[i] = empty_blast()
+    }
+    s.phase = PHASE_INTRO
+    s.phase_timer = 1.35f32
+    s.time = 0.0f32
+    s.turn_team = TEAM_PLAYER
+    s.current = 0u64
+    s.next_player = 0u64
+    s.next_cpu = 4u64
+    s.weapon = WPN_BAZOOKA
+    s.shots_left = 1u32
+    s.wind = 0.0f32
+    s.power = 0.0f32
+    s.charging = false
+    s.fired = false
+    s.prev_fire = false
+    s.prev_jump = false
+    s.prev_wpn = false
+    s.sfx_flags = 0u32
+    s.shake_timer = 0.0f32
+    s.shake_mag = 0.0f32
+    s.flash = 0.0f32
+    s.winner = 0u32
+    s.walk_sfx_cd = 0.0f32
+    s.ai_phase = 0u32
+    s.turn_timer = TURN_TIME
+}
+
+pub fn step_game(mut s: GameState, raw_dt: f32, input: u32) {
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    s.sfx_flags = 0u32
+    s.time = s.time + dt
+    step_fx(mut s, dt)
+    collect_crates(mut s)
+
+    if s.phase == PHASE_INTRO {
+        s.phase_timer = s.phase_timer - dt
+        idle_physics(mut s, dt)
+        if s.phase_timer <= 0.0f32 {
+            begin_turn(mut s)
+        }
+        return
+    }
+    if s.phase == PHASE_WIN || s.phase == PHASE_LOSE {
+        idle_physics(mut s, dt)
+        step_projectiles(mut s, dt)
+        return
+    }
+
+    if s.phase == PHASE_TURN {
+        s.turn_timer = s.turn_timer - dt
+        if !s.worms[s.current].alive {
+            s.phase = PHASE_SETTLE
+            s.phase_timer = 0.45f32
+        } else if s.turn_team == TEAM_PLAYER {
+            step_player(mut s, dt, input)
+            idle_physics(mut s, dt)
+            if s.turn_timer <= 0.0f32 && s.phase == PHASE_TURN {
+                s.phase = PHASE_SETTLE
+                s.phase_timer = 0.4f32
+            }
+        } else {
+            step_cpu(mut s, dt)
+            idle_physics(mut s, dt)
+            if s.turn_timer <= 0.0f32 && s.phase == PHASE_TURN {
+                s.phase = PHASE_SETTLE
+                s.phase_timer = 0.4f32
+            }
+        }
+        return
+    }
+
+    if s.phase == PHASE_FLIGHT {
+        // retreat walk for the player after firing
+        if s.turn_team == TEAM_PLAYER && s.worms[s.current].alive {
+            let mut_walk = 0i32
+            if (input & INPUT_LEFT) != 0u32 { mut_walk = -1i32 }
+            if (input & INPUT_RIGHT) != 0u32 { mut_walk = 1i32 }
+            physics_worm(mut s, s.current, dt, mut_walk, false)
+        }
+        idle_physics(mut s, dt)
+        step_projectiles(mut s, dt)
+        if !any_proj(s) {
+            s.phase = PHASE_SETTLE
+            s.phase_timer = 0.55f32
+        }
+        return
+    }
+
+    if s.phase == PHASE_SETTLE {
+        idle_physics(mut s, dt)
+        step_projectiles(mut s, dt)
+        s.phase_timer = s.phase_timer - dt
+        if s.phase_timer <= 0.0f32 && !worms_moving(s) && !any_blast(s) {
+            if check_end(mut s) {
+                return
+            }
+            s.turn_team = if s.turn_team == TEAM_PLAYER { TEAM_CPU } else { TEAM_PLAYER }
+            begin_turn(mut s)
+        }
+    }
+}
+
+pub fn fill_hud(s: GameState, mut hud: HudOut) {
+    hud.phase = s.phase
+    hud.map_id = s.map_id
+    hud.turn_team = s.turn_team.to_u32()
+    hud.weapon = s.weapon
+    hud.wind_bias = ((s.wind * 100.0f32) + 100.0f32).to_u32()
+    hud.timer_ms = if s.turn_timer > 0.0f32 { (s.turn_timer * 1000.0f32).to_u32() } else { 0u32 }
+    hud.power_pct = (s.power * 100.0f32).to_u32()
+    hud.player_hp = team_hp(s, TEAM_PLAYER)
+    hud.cpu_hp = team_hp(s, TEAM_CPU)
+    hud.player_alive = team_alive(s, TEAM_PLAYER)
+    hud.cpu_alive = team_alive(s, TEAM_CPU)
+    hud.worm_hp = if s.worms[s.current].alive { s.worms[s.current].hp.to_u32() } else { 0u32 }
+    hud.sfx_flags = s.sfx_flags
+    hud.winner = s.winner
+    hud.charging = if s.charging { 1u32 } else { 0u32 }
+    hud.shots_left = s.shots_left
+}
+
+pub fn set_aim_point(mut s: GameState, x: i32, y: i32) {
+    s.mouse_x = x.to_f32()
+    s.mouse_y = y.to_f32()
+    s.mouse_aim = true
+}

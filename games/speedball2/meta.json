@@ -1,0 +1,8 @@
+{
+  "title": "SPEEDBALL 2",
+  "slug": "speedball2",
+  "description": "Futuristic arena sports written in Blood and compiled to WebAssembly. Tackle, pass, and score on a metal pitch.",
+  "view": { "width": 640, "height": 400 },
+  "wasm": "/games/speedball2/speedball2.wasm",
+  "script": "/assets/speedball2.js"
+}

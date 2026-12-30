@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>CANNON FODDER — sebday.dev</title>
+  <meta name="description" content="Original top-down squad arcade war written in Blood and compiled to WebAssembly." />
+  <meta name="theme-color" content="#0b0b0d" />
+  <link rel="stylesheet" href="/assets/minimal.css" />
+  <style>
+    html, body { height: 100%; background: #0b0b0d; }
+    body.is-game { overflow: hidden; }
+    [data-cannonfodder-root] {
+      min-height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px;
+    }
+    [data-cf-stage] {
+      position: relative;
+      width: min(960px, 100%);
+      background: #10140c;
+      border: 1px solid #26262e;
+    }
+    [data-cf-canvas] {
+      display: block;
+      width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+      cursor: crosshair;
+      background: #1a2410;
+    }
+    [data-cf-status] { color: #7c7c88; font-size: 12px; }
+    .cf-help { color: #52525c; font-size: 12px; text-align: center; max-width: 720px; }
+  </style>
+</head>
+<body class="is-game">
+  <main data-cannonfodder-root>
+    <div data-cf-stage>
+      <canvas data-cf-canvas width="480" height="300" aria-label="Cannon Fodder arcade war canvas"></canvas>
+    </div>
+    <p data-cf-status>LOADING BLOOD WASM…</p>
+    <p class="cf-help">Left click: select / move. Right click or Space: fire. G grenade. X rocket. Tab select all. Enter confirm. R restart.</p>
+  </main>
+  <script type="module" src="/assets/cannonfodder.js"></script>
+</body>
+</html>

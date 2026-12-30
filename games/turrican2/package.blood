@@ -1,0 +1,4 @@
+Package {
+    name: "turrican2",
+    ffi: Ffi { symbols: ["tur_*"] },
+}

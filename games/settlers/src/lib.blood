@@ -1,0 +1,199 @@
+namespace settlers
+
+fn new_game_state(map_id: u32) -> GameState {
+    let state = GameState {
+        map_id: map_id % 2u32,
+        phase: PHASE_PLAYING,
+        time: 0.0f32,
+        rng: 0x51E771E5u32,
+        sfx_flags: 0u32,
+        cam_x: 318.0f32,
+        cam_y: 46.0f32,
+        wood: 0u32,
+        stone: 6u32,
+        planks: 12u32,
+        rival_wood: 0u32,
+        rival_stone: 4u32,
+        rival_planks: 10u32,
+        build_kind: BLD_ROAD,
+        hover_tx: -1i32,
+        hover_ty: -1i32,
+        selected: -1i32,
+        ptr_x: 0i32,
+        ptr_y: 0i32,
+        ptr_buttons: 0u32,
+        prev_buttons: 0u32,
+        prev_pause: false,
+        hq0: -1i32,
+        hq1: -1i32,
+        ai_timer: 2.4f32,
+        ai_step: 0u32,
+        tiles: [],
+        buildings: [],
+        settlers: [],
+        visit: Vec.filled<u8>(MAP_N, 0u8),
+        prev: Vec.filled<i32>(MAP_N, -1i32),
+        queue: [],
+    }
+    build_map(mut state, map_id)
+    state
+}
+
+@export("set_width")
+pub fn set_width() -> u32 {
+    VIEW_W.to_u32()
+}
+
+@export("set_height")
+pub fn set_height() -> u32 {
+    VIEW_H.to_u32()
+}
+
+@export("set_create")
+pub fn set_create(map_id: u32) -> u64 {
+    let state = new_game_state(map_id)
+    match std.hot.try_box_new(move state) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("set_restart")
+pub fn set_restart(handle: u64) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    let mid = s.map_id
+    build_map(mut s, mid)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("set_map")
+pub fn set_map(handle: u64, map_id: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    build_map(mut s, map_id)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("set_pointer")
+pub fn set_pointer(handle: u64, x: i32, y: i32, buttons: u32) -> i32 {
+    match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
+        set_pointer_state(mut s, x, y, buttons)
+        1i32
+    }) {
+        .Some(v) => v,
+        .None => 0i32,
+    }
+}
+
+@export("set_build")
+pub fn set_build(handle: u64, kind: u32) -> i32 {
+    match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
+        set_build_kind(mut s, kind)
+        1i32
+    }) {
+        .Some(v) => v,
+        .None => 0i32,
+    }
+}
+
+@export("set_step")
+pub fn set_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    step_game(mut s, dt, input)
+    fill_hud(s, mut hud)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("set_render")
+pub fn set_render(handle: u64, mut fb: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    render_frame(s, mut fb)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("set_destroy")
+pub fn set_destroy(handle: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
+}
+
+fn find_place_spot(s: GameState, kind: u8) -> (i32, i32, bool) {
+    for ty in 0i32..MAP_H {
+        for tx in 0i32..MAP_W {
+            if can_place(s, OWNER_P0, kind, tx, ty) {
+                return (tx, ty, true)
+            }
+        }
+    }
+    (-1i32, -1i32, false)
+}
+
+test "maps generate, roads and woodcutter place, economy steps, render" {
+    let s = new_game_state(0u32)
+    assert s.tiles.len() == MAP_N
+    assert s.hq0 >= 0i32
+    assert s.buildings[s.hq0.to_u64()].kind == BLD_HQ
+    assert s.settlers.len() >= 6u64
+    assert s.phase == PHASE_PLAYING
+
+    // Place a road beside the HQ network, then a woodcutter near trees.
+    let (rx, ry, rok) = find_place_spot(s, BLD_ROAD)
+    assert rok
+    assert try_place(mut s, OWNER_P0, BLD_ROAD, rx, ry)
+
+    let placed_cut = false
+    let guard = 0i32
+    while !placed_cut && guard < 12i32 {
+        let (cx, cy, cok) = find_place_spot(s, BLD_WOODCUTTER)
+        if cok {
+            placed_cut = try_place(mut s, OWNER_P0, BLD_WOODCUTTER, cx, cy)
+        } else {
+            let (nx, ny, nok) = find_place_spot(s, BLD_ROAD)
+            if nok {
+                let _ = try_place(mut s, OWNER_P0, BLD_ROAD, nx, ny)
+            }
+        }
+        guard = guard + 1i32
+    }
+    assert placed_cut
+
+    force_finish_buildings(mut s)
+    let start_wood = s.wood
+    let start_x = s.settlers[0u64].tx
+    let start_y = s.settlers[0u64].ty
+    for _ in 0u64..360u64 {
+        step_game(mut s, 0.05f32, 0u32)
+    }
+    let moved = false
+    for i in 0u64..s.settlers.len() {
+        let u = s.settlers[i]
+        if u.tx != start_x || u.ty != start_y || u.job != JOB_IDLE {
+            moved = true
+        }
+    }
+    assert moved
+    let logs_waiting = 0u32
+    for bi in 0u64..s.buildings.len() {
+        let b = s.buildings[bi]
+        if b.kind == BLD_WOODCUTTER {
+            logs_waiting = logs_waiting + b.stock_out.to_u32()
+        }
+    }
+    assert s.wood > start_wood || logs_waiting > 0u32 || s.settlers[0u64].carry == GOOD_LOG
+
+    let fb = Vec.filled<u8>(VIEW_W * VIEW_H * 4u64, 0u8)
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+    assert fb[0u64] > 0u8 || fb[1u64] > 0u8
+
+    let rival = new_game_state(1u32)
+    assert rival.hq1 >= 0i32
+    assert rival.buildings[rival.hq1.to_u64()].owner == OWNER_P1
+    for _ in 0u64..80u64 {
+        step_game(mut rival, 0.05f32, 0u32)
+    }
+    render_frame(rival, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+}

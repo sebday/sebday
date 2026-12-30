@@ -1,0 +1,338 @@
+namespace worms
+
+pub const VIEW_W: u64 = 640u64
+pub const VIEW_H: u64 = 400u64
+pub const WATER_Y: i32 = 378i32
+pub const MAP_COUNT: u32 = 3u32
+
+pub const TEAM_PLAYER: u8 = 0u8
+pub const TEAM_CPU: u8 = 1u8
+pub const WORMS_PER_TEAM: u64 = 4u64
+pub const WORM_COUNT: u64 = 8u64
+
+pub const INPUT_LEFT: u32 = 1u32
+pub const INPUT_RIGHT: u32 = 2u32
+pub const INPUT_UP: u32 = 4u32
+pub const INPUT_DOWN: u32 = 8u32
+pub const INPUT_FIRE: u32 = 16u32
+pub const INPUT_JUMP: u32 = 32u32
+pub const INPUT_WPN_NEXT: u32 = 64u32
+pub const INPUT_WPN_PREV: u32 = 128u32
+pub const INPUT_MOUSE: u32 = 256u32
+
+pub const PHASE_INTRO: u32 = 0u32
+pub const PHASE_TURN: u32 = 1u32
+pub const PHASE_FLIGHT: u32 = 2u32
+pub const PHASE_SETTLE: u32 = 3u32
+pub const PHASE_WIN: u32 = 4u32
+pub const PHASE_LOSE: u32 = 5u32
+
+pub const WPN_BAZOOKA: u32 = 0u32
+pub const WPN_GRENADE: u32 = 1u32
+pub const WPN_SHOTGUN: u32 = 2u32
+
+pub const PROJ_BAZOOKA: u8 = 0u8
+pub const PROJ_GRENADE: u8 = 1u8
+pub const PROJ_PELLET: u8 = 2u8
+
+pub const TILE_AIR: u8 = 0u8
+pub const TILE_DIRT: u8 = 1u8
+pub const TILE_ROCK: u8 = 2u8
+
+pub const CRATE_HEALTH: u8 = 0u8
+pub const MAX_CRATES: u64 = 4u64
+pub const MAX_PROJ: u64 = 12u64
+pub const MAX_PARTICLES: u64 = 260u64
+pub const MAX_BLASTS: u64 = 8u64
+
+pub const SFX_WALK: u32 = 1u32
+pub const SFX_JUMP: u32 = 2u32
+pub const SFX_FIRE: u32 = 4u32
+pub const SFX_EXPLODE: u32 = 8u32
+pub const SFX_HIT: u32 = 16u32
+pub const SFX_SPLASH: u32 = 32u32
+pub const SFX_BOUNCE: u32 = 64u32
+pub const SFX_TURN: u32 = 128u32
+pub const SFX_WIN: u32 = 256u32
+pub const SFX_LOSE: u32 = 512u32
+pub const SFX_CRATE: u32 = 1024u32
+pub const SFX_SHOTGUN: u32 = 2048u32
+pub const SFX_CHARGE: u32 = 4096u32
+
+pub const GRAVITY: f32 = 390.0f32
+pub const WALK_SPEED: f32 = 42.0f32
+pub const JUMP_VY: f32 = -168.0f32
+pub const TURN_TIME: f32 = 28.0f32
+pub const WORM_HP: i32 = 100i32
+
+@derive(Copy)
+pub struct Worm {
+    pub alive: bool,
+    pub team: u8,
+    pub hp: i32,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub facing: i32,
+    pub aim: f32,
+    pub grounded: bool,
+    pub walk_t: f32,
+    pub hit_flash: f32,
+    pub fall_vy: f32,
+}
+
+@derive(Copy)
+pub struct Projectile {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub fuse: f32,
+    pub owner: u8,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: i32,
+}
+
+@derive(Copy)
+pub struct Blast {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub t: f32,
+    pub max_t: f32,
+    pub radius: f32,
+}
+
+@derive(Copy)
+pub struct Crate {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub vy: f32,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub map_id: u32,
+    pub turn_team: u32,
+    pub weapon: u32,
+    pub wind_bias: u32,
+    pub timer_ms: u32,
+    pub power_pct: u32,
+    pub player_hp: u32,
+    pub cpu_hp: u32,
+    pub player_alive: u32,
+    pub cpu_alive: u32,
+    pub worm_hp: u32,
+    pub sfx_flags: u32,
+    pub winner: u32,
+    pub charging: u32,
+    pub shots_left: u32,
+}
+
+pub struct GameState {
+    pub phase: u32,
+    pub map_id: u32,
+    pub time: f32,
+    pub phase_timer: f32,
+    pub turn_timer: f32,
+    pub turn_team: u8,
+    pub current: u64,
+    pub next_player: u64,
+    pub next_cpu: u64,
+    pub weapon: u32,
+    pub shots_left: u32,
+    pub wind: f32,
+    pub power: f32,
+    pub charging: bool,
+    pub fired: bool,
+    pub prev_fire: bool,
+    pub prev_jump: bool,
+    pub prev_wpn: bool,
+    pub mouse_aim: bool,
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub shake_timer: f32,
+    pub shake_mag: f32,
+    pub flash: f32,
+    pub winner: u32,
+    pub walk_sfx_cd: f32,
+    pub ai_phase: u32,
+    pub ai_timer: f32,
+    pub ai_angle: f32,
+    pub ai_power: f32,
+    pub ai_walk_dir: i32,
+    pub terrain: Vec<u8>,
+    pub worms: Vec<Worm>,
+    pub projectiles: Vec<Projectile>,
+    pub particles: Vec<Particle>,
+    pub blasts: Vec<Blast>,
+    pub crates: Vec<Crate>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = (next_rng(mut s) >> 8u32) & 0xFFFFu32
+    v.to_f32() / 65535.0f32
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn abs_i32(x: i32) -> i32 {
+    if x < 0i32 { -x } else { x }
+}
+
+pub fn empty_worm() -> Worm {
+    Worm {
+        alive: false,
+        team: TEAM_PLAYER,
+        hp: 0i32,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        facing: 1i32,
+        aim: 0.35f32,
+        grounded: false,
+        walk_t: 0.0f32,
+        hit_flash: 0.0f32,
+        fall_vy: 0.0f32,
+    }
+}
+
+pub fn empty_proj() -> Projectile {
+    Projectile {
+        active: false,
+        kind: PROJ_BAZOOKA,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        fuse: 0.0f32,
+        owner: TEAM_PLAYER,
+    }
+}
+
+pub fn empty_particle() -> Particle {
+    Particle {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        life: 0.0f32,
+        max_life: 1.0f32,
+        r: 255u8,
+        g: 255u8,
+        b: 255u8,
+        size: 1i32,
+    }
+}
+
+pub fn empty_blast() -> Blast {
+    Blast {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        t: 0.0f32,
+        max_t: 0.35f32,
+        radius: 20.0f32,
+    }
+}
+
+pub fn empty_crate() -> Crate {
+    Crate {
+        active: false,
+        kind: CRATE_HEALTH,
+        x: 0.0f32,
+        y: 0.0f32,
+        vy: 0.0f32,
+    }
+}
+
+pub fn in_bounds(x: i32, y: i32) -> bool {
+    x >= 0i32 && y >= 0i32 && x < VIEW_W.to_i32() && y < VIEW_H.to_i32()
+}
+
+pub fn tidx(x: i32, y: i32) -> u64 {
+    y.to_u64() * VIEW_W + x.to_u64()
+}
+
+pub fn tile_at(s: GameState, x: i32, y: i32) -> u8 {
+    if !in_bounds(x, y) {
+        if y >= VIEW_H.to_i32() { TILE_ROCK } else { TILE_AIR }
+    } else {
+        s.terrain[tidx(x, y)]
+    }
+}
+
+pub fn solid_at(s: GameState, x: i32, y: i32) -> bool {
+    tile_at(s, x, y) != TILE_AIR
+}
+
+pub fn surface_y(s: GameState, x: i32) -> i32 {
+    let xx = if x < 0i32 { 0i32 } else if x >= VIEW_W.to_i32() { VIEW_W.to_i32() - 1i32 } else { x }
+    let y = 0i32
+    while y < VIEW_H.to_i32() {
+        if solid_at(s, xx, y) {
+            return y
+        }
+        y = y + 1i32
+    }
+    VIEW_H.to_i32()
+}
+
+pub fn team_hp(s: GameState, team: u8) -> u32 {
+    let hp = 0u32
+    for i in 0u64..s.worms.len() {
+        if s.worms[i].alive && s.worms[i].team == team {
+            hp = hp + s.worms[i].hp.to_u32()
+        }
+    }
+    hp
+}
+
+pub fn team_alive(s: GameState, team: u8) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.worms.len() {
+        if s.worms[i].alive && s.worms[i].team == team {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn weapon_name_id(w: u32) -> u32 {
+    w % 3u32
+}

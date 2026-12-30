@@ -1,0 +1,170 @@
+namespace commando
+
+fn new_game_state() -> GameState {
+    let state = GameState {
+        phase: PHASE_INTRO,
+        time: 0.0f32,
+        phase_timer: 1.7f32,
+        stage: 1u32,
+        score: 0u32,
+        high_score: 4000u32,
+        lives: 3u32,
+        grenades: 5u32,
+        weapon: 0u32,
+        rapid_timer: 0.0f32,
+        kills: 0u32,
+        map_h: 128u64,
+        world_h: 2048.0f32,
+        cam_y: 0.0f32,
+        player_x: 192.0f32,
+        player_y: 1996.0f32,
+        player_face: 0u8,
+        player_alive: true,
+        walk_t: 0.0f32,
+        moving: false,
+        respawn_timer: 0.0f32,
+        invuln_timer: 2.4f32,
+        fire_cd: 0.0f32,
+        nade_cd: 0.0f32,
+        prev_bomb_down: false,
+        extract_ready: false,
+        boss_alive: true,
+        shake_timer: 0.0f32,
+        shake_mag: 0.0f32,
+        flash_alpha: 0.0f32,
+        rng: 0xC0A11A4Du32,
+        sfx_flags: 0u32,
+        tiles: [],
+        enemies: [],
+        bullets: [],
+        ebullets: [],
+        nades: [],
+        drops: [],
+        particles: [],
+        popups: [],
+    }
+    reset_game(mut state)
+    state
+}
+
+@export("cmd_width")
+pub fn cmd_width() -> u32 {
+    VIEW_W.to_u32()
+}
+
+@export("cmd_height")
+pub fn cmd_height() -> u32 {
+    VIEW_H.to_u32()
+}
+
+@export("cmd_create")
+pub fn cmd_create() -> u64 {
+    let state = new_game_state()
+    match std.hot.try_box_new(move state) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("cmd_restart")
+pub fn cmd_restart(handle: u64) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    reset_game(mut s)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("cmd_step")
+pub fn cmd_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    step_game(mut s, dt, input)
+    fill_hud(s, mut hud)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("cmd_render")
+pub fn cmd_render(handle: u64, mut fb: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    render_frame(s, mut fb)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("cmd_destroy")
+pub fn cmd_destroy(handle: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
+}
+
+test "move, fire, grenade, stages and render" {
+    let s = new_game_state()
+    assert s.tiles.len() == MAP_W * s.map_h
+    assert s.stage == 1u32
+    assert s.phase == PHASE_INTRO
+    assert count_living_enemies(s) > 8u32
+    assert s.grenades == 5u32
+    assert s.lives == 3u32
+
+    // Advance past the stage intro
+    for _ in 0u64..70u64 {
+        step_game(mut s, 0.03f32, 0u32)
+    }
+    assert s.phase == PHASE_PLAYING
+
+    let start_x = s.player_x
+    for _ in 0u64..18u64 {
+        step_game(mut s, 0.03f32, INPUT_RIGHT)
+    }
+    let moved_right = s.player_x > start_x
+    if !moved_right {
+        for _ in 0u64..18u64 {
+            step_game(mut s, 0.03f32, INPUT_LEFT)
+        }
+        assert s.player_x < start_x
+    }
+
+    let y_before = s.player_y
+    for _ in 0u64..22u64 {
+        step_game(mut s, 0.03f32, INPUT_UP)
+    }
+    assert s.player_y < y_before
+
+    let bullets_before = 0u32
+    for i in 0u64..s.bullets.len() {
+        if s.bullets[i].active { bullets_before = bullets_before + 1u32 }
+    }
+    step_game(mut s, 0.03f32, INPUT_FIRE)
+    let bullets_after = 0u32
+    for i in 0u64..s.bullets.len() {
+        if s.bullets[i].active { bullets_after = bullets_after + 1u32 }
+    }
+    assert bullets_after > bullets_before
+
+    let nades_before = s.grenades
+    step_game(mut s, 0.03f32, INPUT_BOMB)
+    assert s.grenades == nades_before - 1u32
+    let live_nades = 0u32
+    for i in 0u64..s.nades.len() {
+        if s.nades[i].active { live_nades = live_nades + 1u32 }
+    }
+    assert live_nades >= 1u32
+
+    // Three authored stages generate maps, bosses and extraction pads
+    start_stage(mut s, 2u32)
+    assert s.stage == 2u32
+    assert s.map_h == stage_map_h(2u32)
+    assert s.boss_alive
+    start_stage(mut s, 3u32)
+    assert s.stage == 3u32
+    assert s.map_h == stage_map_h(3u32)
+    let extract_tiles = 0u32
+    for i in 0u64..s.tiles.len() {
+        if s.tiles[i] == TILE_EXTRACT { extract_tiles = extract_tiles + 1u32 }
+    }
+    assert extract_tiles >= 4u32
+
+    let fb = Vec.filled<u8>(VIEW_W * VIEW_H * 4u64, 0u8)
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+    assert fb[(240u64 * VIEW_W + 192u64) * 4u64 + 3u64] == 255u8
+}

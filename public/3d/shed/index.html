@@ -1247,18 +1247,43 @@
         });
       }
 
-      // Recessed warm LED strip channel underneath every shelf + gentle downward warm wash
-      const ledZ = isDeep ? item.d / 2 - 0.045 : item.d * 0.10;
-      const ledChannel = new THREE.Mesh(new THREE.BoxGeometry(item.w - 0.06, 0.007, 0.016), darkMetalMat);
+      // Recessed dim warm linear LED strip underneath every shelf + smooth baked wall-graze strip glow
+      // (zero point-light hotspots and zero extra shader lights!)
+      const ledZ = isDeep ? item.d / 2 - 0.045 : -item.d * 0.18;
+      const ledLen = item.w - 0.06;
+      const ledChannel = new THREE.Mesh(new THREE.BoxGeometry(ledLen + 0.02, 0.007, 0.016), darkMetalMat);
       ledChannel.position.set(0, -thick / 2 - 0.0035, ledZ);
       const ledDiffuser = new THREE.Mesh(
-        new THREE.BoxGeometry(item.w - 0.08, 0.005, 0.010),
-        glowMat(0xffe2b3, 1.35)
+        new THREE.BoxGeometry(ledLen, 0.004, 0.010),
+        glowMat(0xffbe73, 0.65)
       );
       ledDiffuser.position.set(0, -thick / 2 - 0.006, ledZ);
-      const shelfLedLight = new THREE.PointLight(0xffca84, isDeep ? 1.45 : 1.15, 1.35, 1.8);
-      shelfLedLight.position.set(0, -thick / 2 - 0.045, ledZ);
-      g.add(ledChannel, ledDiffuser, shelfLedLight);
+      if (!window.__shelfStripGlowMat) {
+        const stripTex = makeCanvasTex(256, 128, (sg, w, h) => {
+          sg.clearRect(0, 0, w, h);
+          for (let y = 0; y < h; y++) {
+            const v = y / (h - 1);
+            const vy = Math.pow(1 - v, 2.3);
+            const grad = sg.createLinearGradient(0, 0, w, 0);
+            const a = (0.26 * vy).toFixed(4);
+            grad.addColorStop(0.0, "rgba(255,176,88,0)");
+            grad.addColorStop(0.08, `rgba(255,176,88,${a})`);
+            grad.addColorStop(0.92, `rgba(255,176,88,${a})`);
+            grad.addColorStop(1.0, "rgba(255,176,88,0)");
+            sg.fillStyle = grad;
+            sg.fillRect(0, y, w, 1);
+          }
+        }, true);
+        window.__shelfStripGlowMat = new THREE.MeshBasicMaterial({
+          map: stripTex, transparent: true, blending: THREE.AdditiveBlending,
+          depthWrite: false, side: THREE.DoubleSide
+        });
+      }
+      const grazeH = isDeep ? 0.30 : 0.24;
+      const wallGraze = new THREE.Mesh(new THREE.PlaneGeometry(ledLen + 0.06, grazeH), window.__shelfStripGlowMat);
+      wallGraze.position.set(0, -thick / 2 - grazeH / 2, -item.d / 2 + 0.012);
+      wallGraze.userData.keepBasic = true;
+      g.add(ledChannel, ledDiffuser, wallGraze);
 
       // Helper: build a true-to-scale 19" rackmount unit (0.483m faceplate, 0.44m body, 1U = 0.0445m)
       function addRackUnit(rx, yBase, uHeight, depth, style) {

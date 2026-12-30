@@ -24,7 +24,7 @@ if (ex.__wasm_call_ctors) ex.__wasm_call_ctors();
 const width = ex[`${prefix}_width`]() >>> 0;
 const height = ex[`${prefix}_height`]() >>> 0;
 const fbBytes = width * height * 4;
-const hudBytes = 32 * 4;
+const hudBytes = 64 * 4;
 const fbPtr = ex.blood_alloc(fbBytes, 16) >>> 0;
 const hudPtr = ex.blood_alloc(hudBytes, 16) >>> 0;
 const create = ex[`${prefix}_create`];

@@ -1,0 +1,321 @@
+namespace settlers
+
+fn noise_at(tx: i32, ty: i32, seed: u32) -> u32 {
+    hash2d(tx.to_u32(), ty.to_u32(), seed) & 255u32
+}
+
+fn dist_i(ax: i32, ay: i32, bx: i32, by: i32) -> i32 {
+    abs_i32(ax - bx) + abs_i32(ay - by)
+}
+
+fn set_tile(mut s: GameState, tx: i32, ty: i32, t: Tile) {
+    if in_map(tx, ty) {
+        s.tiles[tile_index(tx, ty)] = t
+    }
+}
+
+pub fn get_tile(s: GameState, tx: i32, ty: i32) -> Tile {
+    if in_map(tx, ty) {
+        s.tiles[tile_index(tx, ty)]
+    } else {
+        empty_tile()
+    }
+}
+
+fn paint_blob(mut s: GameState, cx: i32, cy: i32, rad: i32, terrain: u8, trees: u8, stone: u8) {
+    let y = cy - rad
+    while y <= cy + rad {
+        let x = cx - rad
+        while x <= cx + rad {
+            if in_map(x, y) && dist_i(x, y, cx, cy) <= rad {
+                let t = get_tile(s, x, y)
+                if t.terrain != TERRAIN_WATER {
+                    t.terrain = terrain
+                    t.trees = trees
+                    t.stone = stone
+                    set_tile(mut s, x, y, t)
+                }
+            }
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+fn clear_around(mut s: GameState, cx: i32, cy: i32, rad: i32) {
+    let y = cy - rad
+    while y <= cy + rad {
+        let x = cx - rad
+        while x <= cx + rad {
+            if in_map(x, y) && dist_i(x, y, cx, cy) <= rad {
+                let t = get_tile(s, x, y)
+                t.terrain = TERRAIN_GRASS
+                t.trees = 0u8
+                t.stone = 0u8
+                set_tile(mut s, x, y, t)
+            }
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+fn add_building(mut s: GameState, kind: u8, owner: u8, tx: i32, ty: i32, built: bool) -> i32 {
+    if s.buildings.len() >= MAX_BUILDINGS {
+        return -1i32
+    }
+    let idx = s.buildings.len().to_i32()
+    s.buildings.push(Building {
+        active: true,
+        kind,
+        owner,
+        tx,
+        ty,
+        built,
+        progress: if built { 1.0f32 } else { 0.0f32 },
+        work: 0.0f32,
+        stock_in: 0u8,
+        stock_out: 0u8,
+        out_kind: GOOD_NONE,
+        worker: -1i32,
+    })
+    let t = get_tile(s, tx, ty)
+    t.bld = kind
+    t.bld_idx = idx.to_u8()
+    t.road = 1u8
+    t.owner = owner
+    set_tile(mut s, tx, ty, t)
+    idx
+}
+
+fn add_settler(mut s: GameState, owner: u8, kind: u8, tx: i32, ty: i32, home: i32) {
+    if s.settlers.len() >= MAX_SETTLERS {
+        return
+    }
+    s.settlers.push(Settler {
+        active: true,
+        owner,
+        kind,
+        job: JOB_IDLE,
+        tx,
+        ty,
+        nx: tx,
+        ny: ty,
+        dest_tx: tx,
+        dest_ty: ty,
+        move_t: 0.0f32,
+        work_t: 0.0f32,
+        carry: GOOD_NONE,
+        home,
+        target: -1i32,
+        bob: rng_f32(mut s) * 6.28f32,
+    })
+}
+
+fn stamp_road(mut s: GameState, tx: i32, ty: i32, owner: u8) {
+    if !in_map(tx, ty) {
+        return
+    }
+    let t = get_tile(s, tx, ty)
+    if t.terrain == TERRAIN_WATER {
+        return
+    }
+    t.road = 1u8
+    t.owner = owner
+    if t.terrain == TERRAIN_FOREST && t.trees > 0u8 {
+        t.trees = t.trees - 1u8
+        if t.trees == 0u8 {
+            t.terrain = TERRAIN_GRASS
+        }
+    }
+    set_tile(mut s, tx, ty, t)
+}
+
+pub fn recalc_territory(mut s: GameState) {
+    for i in 0u64..MAP_N {
+        let t = s.tiles[i]
+        t.owner = OWNER_NONE
+        s.tiles[i] = t
+    }
+    for bi in 0u64..s.buildings.len() {
+        let b = s.buildings[bi]
+        if !b.active || !b.built {
+            continue
+        }
+        let rad = match b.kind {
+            1u8 => 6i32,
+            6u8 => 4i32,
+            7u8 => 5i32,
+            _ => 0i32,
+        }
+        if rad == 0i32 {
+            continue
+        }
+        let y = b.ty - rad
+        while y <= b.ty + rad {
+            let x = b.tx - rad
+            while x <= b.tx + rad {
+                if in_map(x, y) && dist_i(x, y, b.tx, b.ty) <= rad {
+                    let t = get_tile(s, x, y)
+                    if t.terrain != TERRAIN_WATER {
+                        if t.owner == OWNER_NONE || t.owner == b.owner {
+                            t.owner = b.owner
+                            set_tile(mut s, x, y, t)
+                        } else {
+                            // contested: closer military wins
+                            let d_new = dist_i(x, y, b.tx, b.ty)
+                            let keep = true
+                            if d_new <= 2i32 {
+                                t.owner = b.owner
+                                set_tile(mut s, x, y, t)
+                            }
+                            let _ = keep
+                        }
+                    }
+                }
+                x = x + 1i32
+            }
+            y = y + 1i32
+        }
+    }
+    // Keep building tiles owned by their owner
+    for bi in 0u64..s.buildings.len() {
+        let b = s.buildings[bi]
+        if b.active {
+            let t = get_tile(s, b.tx, b.ty)
+            t.owner = b.owner
+            set_tile(mut s, b.tx, b.ty, t)
+        }
+    }
+}
+
+pub fn count_territory(s: GameState, owner: u8) -> u32 {
+    let n = 0u32
+    for i in 0u64..MAP_N {
+        if s.tiles[i].owner == owner {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn count_units(s: GameState, owner: u8, kind: u8) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.settlers.len() {
+        let u = s.settlers[i]
+        if u.active && u.owner == owner && u.kind == kind {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+fn generate_land(mut s: GameState, seed: u32) {
+    s.tiles.clear()
+    for i in 0u64..MAP_N {
+        s.tiles.push(empty_tile())
+        let _ = i
+    }
+    for ty in 0i32..MAP_H {
+        for tx in 0i32..MAP_W {
+            let n = noise_at(tx, ty, seed)
+            let n2 = noise_at(tx + 3i32, ty + 5i32, seed + 19u32)
+            let t = empty_tile()
+            if n < 28u32 || (tx == 0i32 || ty == 0i32 || tx == MAP_W - 1i32 || ty == MAP_H - 1i32) && n < 90u32 {
+                t.terrain = TERRAIN_WATER
+            } else if n > 214u32 {
+                t.terrain = TERRAIN_STONE
+                t.stone = 4u8 + ((n2 >> 5u32) & 3u32).to_u8()
+            } else if n > 150u32 {
+                t.terrain = TERRAIN_FOREST
+                t.trees = 2u8 + ((n2 >> 6u32) & 2u32).to_u8()
+            } else if n2 < 40u32 {
+                t.terrain = TERRAIN_DIRT
+            } else {
+                t.terrain = TERRAIN_GRASS
+            }
+            set_tile(mut s, tx, ty, t)
+        }
+    }
+}
+
+pub fn build_map(mut s: GameState, map_id: u32) {
+    s.map_id = map_id % 2u32
+    s.phase = PHASE_PLAYING
+    s.time = 0.0f32
+    s.sfx_flags = 0u32
+    s.wood = 0u32
+    s.stone = 6u32
+    s.planks = 12u32
+    s.rival_wood = 0u32
+    s.rival_stone = 4u32
+    s.rival_planks = 10u32
+    s.build_kind = BLD_ROAD
+    s.hover_tx = -1i32
+    s.hover_ty = -1i32
+    s.selected = -1i32
+    s.ptr_x = 0i32
+    s.ptr_y = 0i32
+    s.ptr_buttons = 0u32
+    s.prev_buttons = 0u32
+    s.prev_pause = false
+    s.ai_timer = 2.4f32
+    s.ai_step = 0u32
+    s.buildings.clear()
+    s.settlers.clear()
+    s.visit = Vec.filled<u8>(MAP_N, 0u8)
+    s.prev = Vec.filled<i32>(MAP_N, -1i32)
+    s.queue.clear()
+
+    if s.map_id == 0u32 {
+        s.rng = 0x51E771E5u32
+        generate_land(mut s, 0xA11CEu32)
+        paint_blob(mut s, 6i32, 5i32, 3i32, TERRAIN_FOREST, 3u8, 0u8)
+        paint_blob(mut s, 17i32, 4i32, 2i32, TERRAIN_STONE, 0u8, 6u8)
+        paint_blob(mut s, 18i32, 13i32, 3i32, TERRAIN_FOREST, 3u8, 0u8)
+        paint_blob(mut s, 8i32, 14i32, 2i32, TERRAIN_STONE, 0u8, 5u8)
+        paint_blob(mut s, 12i32, 9i32, 1i32, TERRAIN_WATER, 0u8, 0u8)
+        clear_around(mut s, 5i32, 12i32, 2i32)
+        let hq = add_building(mut s, BLD_HQ, OWNER_P0, 5i32, 12i32, true)
+        s.hq0 = hq
+        s.hq1 = -1i32
+        stamp_road(mut s, 6i32, 12i32, OWNER_P0)
+        stamp_road(mut s, 5i32, 11i32, OWNER_P0)
+        stamp_road(mut s, 4i32, 12i32, OWNER_P0)
+        stamp_road(mut s, 5i32, 13i32, OWNER_P0)
+        for _ in 0u64..8u64 {
+            add_settler(mut s, OWNER_P0, UNIT_WORKER, 5i32, 12i32, hq)
+        }
+        s.cam_x = 318.0f32
+        s.cam_y = 46.0f32
+    } else {
+        s.rng = 0xC0FFEEu32
+        generate_land(mut s, 0xBEEF01u32)
+        paint_blob(mut s, 5i32, 4i32, 3i32, TERRAIN_FOREST, 3u8, 0u8)
+        paint_blob(mut s, 8i32, 14i32, 2i32, TERRAIN_STONE, 0u8, 6u8)
+        paint_blob(mut s, 18i32, 5i32, 3i32, TERRAIN_FOREST, 3u8, 0u8)
+        paint_blob(mut s, 16i32, 14i32, 2i32, TERRAIN_STONE, 0u8, 5u8)
+        paint_blob(mut s, 12i32, 8i32, 2i32, TERRAIN_FOREST, 2u8, 0u8)
+        clear_around(mut s, 4i32, 13i32, 2i32)
+        clear_around(mut s, 19i32, 4i32, 2i32)
+        let hq = add_building(mut s, BLD_HQ, OWNER_P0, 4i32, 13i32, true)
+        let rhq = add_building(mut s, BLD_HQ, OWNER_P1, 19i32, 4i32, true)
+        s.hq0 = hq
+        s.hq1 = rhq
+        stamp_road(mut s, 5i32, 13i32, OWNER_P0)
+        stamp_road(mut s, 4i32, 12i32, OWNER_P0)
+        stamp_road(mut s, 3i32, 13i32, OWNER_P0)
+        stamp_road(mut s, 18i32, 4i32, OWNER_P1)
+        stamp_road(mut s, 19i32, 5i32, OWNER_P1)
+        stamp_road(mut s, 20i32, 4i32, OWNER_P1)
+        for _ in 0u64..8u64 {
+            add_settler(mut s, OWNER_P0, UNIT_WORKER, 4i32, 13i32, hq)
+        }
+        for _ in 0u64..7u64 {
+            add_settler(mut s, OWNER_P1, UNIT_WORKER, 19i32, 4i32, rhq)
+        }
+        s.cam_x = 300.0f32
+        s.cam_y = 40.0f32
+    }
+    recalc_territory(mut s)
+}

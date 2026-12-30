@@ -1,0 +1,599 @@
+namespace settlers
+
+fn put_px(mut fb: [u8], x: i32, y: i32, r: u8, g: u8, b: u8) {
+    if x < 0i32 || y < 0i32 || x >= VIEW_W.to_i32() || y >= VIEW_H.to_i32() {
+        return
+    }
+    let idx = (y.to_u64() * VIEW_W + x.to_u64()) * 4u64
+    fb[idx] = r
+    fb[idx + 1u64] = g
+    fb[idx + 2u64] = b
+    fb[idx + 3u64] = 255u8
+}
+
+fn blend_px(mut fb: [u8], x: i32, y: i32, r: u8, g: u8, b: u8, alpha: u32) {
+    if x < 0i32 || y < 0i32 || x >= VIEW_W.to_i32() || y >= VIEW_H.to_i32() {
+        return
+    }
+    let idx = (y.to_u64() * VIEW_W + x.to_u64()) * 4u64
+    let inv = 255u32 - alpha
+    fb[idx] = ((fb[idx].to_u32() * inv + r.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 1u64] = ((fb[idx + 1u64].to_u32() * inv + g.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 2u64] = ((fb[idx + 2u64].to_u32() * inv + b.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 3u64] = 255u8
+}
+
+fn fill_rect(mut fb: [u8], x0: i32, y0: i32, w: i32, h: i32, r: u8, g: u8, b: u8) {
+    let dy = 0i32
+    while dy < h {
+        let dx = 0i32
+        while dx < w {
+            put_px(mut fb, x0 + dx, y0 + dy, r, g, b)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn fill_rect_alpha(mut fb: [u8], x0: i32, y0: i32, w: i32, h: i32, r: u8, g: u8, b: u8, alpha: u32) {
+    let dy = 0i32
+    while dy < h {
+        let dx = 0i32
+        while dx < w {
+            blend_px(mut fb, x0 + dx, y0 + dy, r, g, b, alpha)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn draw_disc(mut fb: [u8], cx: i32, cy: i32, rad: i32, r: u8, g: u8, b: u8) {
+    let r2 = rad * rad
+    let dy = -rad
+    while dy <= rad {
+        let dx = -rad
+        while dx <= rad {
+            if dx * dx + dy * dy <= r2 {
+                put_px(mut fb, cx + dx, cy + dy, r, g, b)
+            }
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn darken(c: u8, pct: u32) -> u8 {
+    ((c.to_u32() * pct) / 100u32).to_u8()
+}
+
+fn glyph_row(ch: u8, row: i32) -> u8 {
+    match ch {
+        48u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 19u8, 3i32 => 21u8, 4i32 => 25u8, 5i32 => 17u8, _ => 14u8 },
+        49u8 => match row { 0i32 => 4u8, 1i32 => 12u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 14u8 },
+        50u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 1u8, 3i32 => 6u8, 4i32 => 8u8, 5i32 => 16u8, _ => 31u8 },
+        51u8 => match row { 0i32 => 30u8, 1i32 => 1u8, 2i32 => 1u8, 3i32 => 14u8, 4i32 => 1u8, 5i32 => 17u8, _ => 14u8 },
+        52u8 => match row { 0i32 => 2u8, 1i32 => 6u8, 2i32 => 10u8, 3i32 => 18u8, 4i32 => 31u8, 5i32 => 2u8, _ => 2u8 },
+        53u8 => match row { 0i32 => 31u8, 1i32 => 16u8, 2i32 => 30u8, 3i32 => 1u8, 4i32 => 1u8, 5i32 => 17u8, _ => 14u8 },
+        54u8 => match row { 0i32 => 14u8, 1i32 => 16u8, 2i32 => 30u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        55u8 => match row { 0i32 => 31u8, 1i32 => 1u8, 2i32 => 2u8, 3i32 => 4u8, 4i32 => 8u8, 5i32 => 8u8, _ => 8u8 },
+        56u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 14u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        57u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 15u8, 4i32 => 1u8, 5i32 => 2u8, _ => 12u8 },
+        45u8 => match row { 0i32 => 0u8, 1i32 => 0u8, 2i32 => 0u8, 3i32 => 14u8, 4i32 => 0u8, 5i32 => 0u8, _ => 0u8 },
+        47u8 => match row { 0i32 => 1u8, 1i32 => 2u8, 2i32 => 2u8, 3i32 => 4u8, 4i32 => 8u8, 5i32 => 8u8, _ => 16u8 },
+        58u8 => match row { 0i32 => 0u8, 1i32 => 4u8, 2i32 => 0u8, 3i32 => 0u8, 4i32 => 4u8, 5i32 => 0u8, _ => 0u8 },
+        65u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 31u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        66u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 30u8, 4i32 => 17u8, 5i32 => 17u8, _ => 30u8 },
+        67u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 16u8, 3i32 => 16u8, 4i32 => 16u8, 5i32 => 17u8, _ => 14u8 },
+        68u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 30u8 },
+        69u8 => match row { 0i32 => 31u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 30u8, 4i32 => 16u8, 5i32 => 16u8, _ => 31u8 },
+        70u8 => match row { 0i32 => 31u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 30u8, 4i32 => 16u8, 5i32 => 16u8, _ => 16u8 },
+        71u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 16u8, 3i32 => 23u8, 4i32 => 17u8, 5i32 => 17u8, _ => 15u8 },
+        72u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 31u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        73u8 => match row { 0i32 => 14u8, 1i32 => 4u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 14u8 },
+        74u8 => match row { 0i32 => 7u8, 1i32 => 1u8, 2i32 => 1u8, 3i32 => 1u8, 4i32 => 1u8, 5i32 => 17u8, _ => 14u8 },
+        75u8 => match row { 0i32 => 17u8, 1i32 => 18u8, 2i32 => 20u8, 3i32 => 24u8, 4i32 => 20u8, 5i32 => 18u8, _ => 17u8 },
+        76u8 => match row { 0i32 => 16u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 16u8, 4i32 => 16u8, 5i32 => 16u8, _ => 31u8 },
+        77u8 => match row { 0i32 => 17u8, 1i32 => 27u8, 2i32 => 21u8, 3i32 => 21u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        78u8 => match row { 0i32 => 17u8, 1i32 => 25u8, 2i32 => 21u8, 3i32 => 19u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        79u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        80u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 30u8, 4i32 => 16u8, 5i32 => 16u8, _ => 16u8 },
+        81u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 21u8, 5i32 => 18u8, _ => 13u8 },
+        82u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 30u8, 4i32 => 20u8, 5i32 => 18u8, _ => 17u8 },
+        83u8 => match row { 0i32 => 15u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 14u8, 4i32 => 1u8, 5i32 => 1u8, _ => 30u8 },
+        84u8 => match row { 0i32 => 31u8, 1i32 => 4u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 4u8 },
+        85u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        86u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 10u8, _ => 4u8 },
+        87u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 21u8, 4i32 => 21u8, 5i32 => 27u8, _ => 17u8 },
+        88u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 10u8, 3i32 => 4u8, 4i32 => 10u8, 5i32 => 17u8, _ => 17u8 },
+        89u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 10u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 4u8 },
+        90u8 => match row { 0i32 => 31u8, 1i32 => 1u8, 2i32 => 2u8, 3i32 => 4u8, 4i32 => 8u8, 5i32 => 16u8, _ => 31u8 },
+        _ => 0u8,
+    }
+}
+
+fn draw_char(mut fb: [u8], x: i32, y: i32, ch: u8, scale: i32, r: u8, g: u8, b: u8) {
+    let row = 0i32
+    while row < 7i32 {
+        let bits = glyph_row(ch, row)
+        let col = 0i32
+        while col < 5i32 {
+            let mask = 16u8 >> col.to_u8()
+            if (bits & mask) != 0u8 {
+                fill_rect(mut fb, x + col * scale, y + row * scale, scale, scale, r, g, b)
+            }
+            col = col + 1i32
+        }
+        row = row + 1i32
+    }
+}
+
+fn draw_bytes(mut fb: [u8], x: i32, y: i32, text: [u8], scale: i32, r: u8, g: u8, b: u8) {
+    let cx = x
+    for i in 0u64..text.len() {
+        let ch = text[i]
+        if ch != 32u8 {
+            draw_char(mut fb, cx + 1i32, y + 1i32, ch, scale, 10u8, 12u8, 8u8)
+            draw_char(mut fb, cx, y, ch, scale, r, g, b)
+        }
+        cx = cx + 6i32 * scale
+    }
+}
+
+fn draw_uint(mut fb: [u8], x: i32, y: i32, val: u32, min_digits: i32, scale: i32, r: u8, g: u8, b: u8) {
+    let digits: [u8; 10] = [48u8; 10]
+    let len = 0i32
+    let v = val
+    if v == 0u32 {
+        digits[0u64] = 48u8
+        len = 1i32
+    } else {
+        while v > 0u32 && len < 10i32 {
+            digits[len.to_u64()] = (48u32 + (v % 10u32)).to_u8()
+            v = v / 10u32
+            len = len + 1i32
+        }
+    }
+    while len < min_digits && len < 10i32 {
+        digits[len.to_u64()] = 48u8
+        len = len + 1i32
+    }
+    let cx = x
+    let i = len - 1i32
+    while i >= 0i32 {
+        let ch = digits[i.to_u64()]
+        draw_char(mut fb, cx + 1i32, y + 1i32, ch, scale, 10u8, 12u8, 8u8)
+        draw_char(mut fb, cx, y, ch, scale, r, g, b)
+        cx = cx + 6i32 * scale
+        i = i - 1i32
+    }
+}
+
+fn clear_sky(s: GameState, mut fb: [u8]) {
+    for y in 0u64..VIEW_H {
+        let yf = y.to_f32() / VIEW_H.to_f32()
+        let r = (92.0f32 + yf * 28.0f32).to_u8()
+        let g = (148.0f32 + yf * 18.0f32).to_u8()
+        let b = (196.0f32 - yf * 20.0f32).to_u8()
+        let row = y * VIEW_W * 4u64
+        for x in 0u64..VIEW_W {
+            let idx = row + x * 4u64
+            fb[idx] = r
+            fb[idx + 1u64] = g
+            fb[idx + 2u64] = b
+            fb[idx + 3u64] = 255u8
+        }
+    }
+    let _ = s
+}
+
+fn fill_diamond(mut fb: [u8], cx: i32, cy: i32, r: u8, g: u8, b: u8) {
+    let dy = -TILE_HH
+    while dy <= TILE_HH {
+        let half = TILE_HW - (abs_i32(dy) * TILE_HW) / TILE_HH
+        let dx = -half
+        while dx <= half {
+            put_px(mut fb, cx + dx, cy + dy, r, g, b)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn outline_diamond(mut fb: [u8], cx: i32, cy: i32, r: u8, g: u8, b: u8) {
+    let dy = -TILE_HH
+    while dy <= TILE_HH {
+        let half = TILE_HW - (abs_i32(dy) * TILE_HW) / TILE_HH
+        put_px(mut fb, cx - half, cy + dy, r, g, b)
+        put_px(mut fb, cx + half, cy + dy, r, g, b)
+        dy = dy + 1i32
+    }
+}
+
+fn terrain_color(t: Tile, tx: i32, ty: i32, time: f32) -> (u8, u8, u8) {
+    let h = hash2d(tx.to_u32(), ty.to_u32(), 91u32)
+    if t.terrain == TERRAIN_WATER {
+        let wave = ((time * 3.0f32 + tx.to_f32() * 0.4f32 + ty.to_f32() * 0.3f32) * 20.0f32).to_i32()
+        let lift = (wave & 7i32) - 3i32
+        let g = 92i32 + lift
+        let b = 168i32 + lift / 2i32
+        return (28u8, g.to_u8(), b.to_u8())
+    }
+    if t.terrain == TERRAIN_STONE {
+        let shade = 118u8 + ((h >> 3u32) & 18u32).to_u8()
+        return (shade, shade - 6u8, shade - 14u8)
+    }
+    if t.terrain == TERRAIN_DIRT {
+        return (146u8 + ((h >> 2u32) & 10u32).to_u8(), 112u8, 62u8)
+    }
+    if t.terrain == TERRAIN_FOREST {
+        return (46u8 + ((h >> 4u32) & 12u32).to_u8(), 108u8 + ((h >> 1u32) & 10u32).to_u8(), 38u8)
+    }
+    (62u8 + ((h >> 2u32) & 14u32).to_u8(), 132u8 + ((h >> 5u32) & 16u32).to_u8(), 48u8)
+}
+
+fn draw_tree(mut fb: [u8], sx: i32, sy: i32, variant: u8) {
+    fill_rect(mut fb, sx - 1i32, sy - 6i32, 2i32, 6i32, 96u8, 62u8, 32u8)
+    let h = 10i32 + (variant.to_i32() & 3i32)
+    let row = 0i32
+    while row < h {
+        let half = 5i32 - row / 3i32
+        let dx = -half
+        while dx <= half {
+            let shade = if dx > 1i32 { 28u8 } else if dx < -1i32 { 86u8 } else { 52u8 }
+            put_px(mut fb, sx + dx, sy - 6i32 - row, shade, 128u8 + shade / 3u8, 36u8)
+            dx = dx + 1i32
+        }
+        row = row + 1i32
+    }
+}
+
+fn draw_road(mut fb: [u8], cx: i32, cy: i32) {
+    let dy = -3i32
+    while dy <= 3i32 {
+        let half = 8i32 - abs_i32(dy)
+        let dx = -half
+        while dx <= half {
+            put_px(mut fb, cx + dx, cy + dy, 168u8, 132u8, 78u8)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn draw_iso_box(mut fb: [u8], cx: i32, cy: i32, hw: i32, hh: i32, ht: i32, r: u8, g: u8, b: u8) {
+    // top
+    let dy = -hh
+    while dy <= hh {
+        let half = hw - (abs_i32(dy) * hw) / hh
+        let dx = -half
+        while dx <= half {
+            put_px(mut fb, cx + dx, cy - ht + dy, r, g, b)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+    // left wall
+    let lx = -hw
+    while lx <= 0i32 {
+        let y0 = cy - ht + (lx + hw) * hh / hw
+        let k = 0i32
+        while k < ht {
+            put_px(mut fb, cx + lx, y0 + k, darken(r, 72u32), darken(g, 72u32), darken(b, 72u32))
+            k = k + 1i32
+        }
+        lx = lx + 1i32
+    }
+    // right wall
+    let rx = 0i32
+    while rx <= hw {
+        let y0 = cy - ht + (hw - rx) * hh / hw
+        let k = 0i32
+        while k < ht {
+            put_px(mut fb, cx + rx, y0 + k, darken(r, 86u32), darken(g, 86u32), darken(b, 86u32))
+            k = k + 1i32
+        }
+        rx = rx + 1i32
+    }
+}
+
+fn draw_building(mut fb: [u8], b: Building, cam_x: f32, cam_y: f32, time: f32) {
+    let (sx, sy) = tile_screen(b.tx, b.ty, cam_x, cam_y)
+    if !b.built {
+        fill_diamond(mut fb, sx, sy, 120u8, 96u8, 54u8)
+        let h = (b.progress * 10.0f32).to_i32()
+        fill_rect(mut fb, sx - 6i32, sy - 4i32 - h, 12i32, 4i32 + h, 168u8, 132u8, 72u8)
+        return
+    }
+    if b.kind == BLD_HQ {
+        draw_iso_box(mut fb, sx, sy + 2i32, 12i32, 6i32, 12i32, 168u8, 156u8, 138u8)
+        // keep roof
+        let dy = -5i32
+        while dy <= 5i32 {
+            let half = 11i32 - abs_i32(dy)
+            let dx = -half
+            while dx <= half {
+                put_px(mut fb, sx + dx, sy - 14i32 + dy, 148u8, 42u8, 38u8)
+                dx = dx + 1i32
+            }
+            dy = dy + 1i32
+        }
+        fill_rect(mut fb, sx - 1i32, sy - 22i32, 2i32, 8i32, 220u8, 210u8, 80u8)
+        let flag = if b.owner == OWNER_P0 { (48u8, 92u8, 210u8) } else { (196u8, 48u8, 42u8) }
+        fill_rect(mut fb, sx + 1i32, sy - 22i32, 6i32, 4i32, flag.0, flag.1, flag.2)
+        return
+    }
+    if b.kind == BLD_TOWER {
+        draw_iso_box(mut fb, sx, sy + 1i32, 7i32, 4i32, 16i32, 150u8, 142u8, 128u8)
+        fill_rect(mut fb, sx - 1i32, sy - 24i32, 2i32, 8i32, 80u8, 60u8, 30u8)
+        let flag = if b.owner == OWNER_P0 { (48u8, 92u8, 210u8) } else { (196u8, 48u8, 42u8) }
+        fill_rect(mut fb, sx + 1i32, sy - 24i32, 6i32, 3i32, flag.0, flag.1, flag.2)
+        return
+    }
+    let (wr, wg, wb, rr, rg, rb) = match b.kind {
+        2u8 => (156u8, 108u8, 58u8, 92u8, 58u8, 28u8),
+        3u8 => (118u8, 146u8, 72u8, 46u8, 110u8, 42u8),
+        4u8 => (176u8, 154u8, 112u8, 120u8, 78u8, 42u8),
+        5u8 => (138u8, 138u8, 132u8, 88u8, 86u8, 80u8),
+        6u8 => (150u8, 78u8, 62u8, 96u8, 36u8, 32u8),
+        _ => (140u8, 120u8, 90u8, 90u8, 70u8, 40u8),
+    }
+    draw_iso_box(mut fb, sx, sy + 2i32, 10i32, 5i32, 8i32, wr, wg, wb)
+    let dy = -4i32
+    while dy <= 4i32 {
+        let half = 10i32 - abs_i32(dy)
+        let dx = -half
+        while dx <= half {
+            put_px(mut fb, sx + dx, sy - 10i32 + dy, rr, rg, rb)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+    if b.kind == BLD_SAWMILL {
+        let spin = ((time * 8.0f32).to_i32() & 1i32) == 0i32
+        if spin {
+            fill_rect(mut fb, sx + 6i32, sy - 8i32, 5i32, 1i32, 220u8, 220u8, 210u8)
+        } else {
+            fill_rect(mut fb, sx + 8i32, sy - 10i32, 1i32, 5i32, 220u8, 220u8, 210u8)
+        }
+    }
+    if b.stock_out > 0u8 {
+        let (gr, gg, gb) = match b.out_kind {
+            1u8 => (128u8, 82u8, 36u8),
+            2u8 => (150u8, 150u8, 148u8),
+            _ => (196u8, 154u8, 78u8),
+        }
+        fill_rect(mut fb, sx - 8i32, sy + 2i32, 4i32, 3i32, gr, gg, gb)
+    }
+}
+
+fn settler_screen(u: Settler, cam_x: f32, cam_y: f32) -> (i32, i32) {
+    let (x0, y0) = tile_screen(u.tx, u.ty, cam_x, cam_y)
+    let (x1, y1) = tile_screen(u.nx, u.ny, cam_x, cam_y)
+    let t = clamp_f32(u.move_t, 0.0f32, 1.0f32)
+    let sx = x0.to_f32() + (x1 - x0).to_f32() * t
+    let sy = y0.to_f32() + (y1 - y0).to_f32() * t
+    (sx.to_i32(), sy.to_i32())
+}
+
+fn draw_settler(mut fb: [u8], u: Settler, cam_x: f32, cam_y: f32, slot: u64) {
+    let (sx0, sy0) = settler_screen(u, cam_x, cam_y)
+    let ox = ((slot % 3u64).to_i32() - 1i32) * 3i32
+    let oy = ((slot % 2u64).to_i32()) * 2i32
+    let bob = (std.f32.sin(u.bob) * 1.4f32).to_i32()
+    let sx = sx0 + ox
+    let sy = sy0 + oy + bob
+    let tunic = if u.owner == OWNER_P0 {
+        if u.kind == UNIT_SOLDIER { (46u8, 78u8, 188u8) } else { (52u8, 108u8, 196u8) }
+    } else {
+        if u.kind == UNIT_SOLDIER { (176u8, 42u8, 38u8) } else { (188u8, 72u8, 48u8) }
+    }
+    fill_rect(mut fb, sx - 2i32, sy + 3i32, 5i32, 1i32, 28u8, 36u8, 22u8)
+    let stride = if ((u.bob * 2.0f32).to_i32() & 1i32) == 0i32 { 1i32 } else { -1i32 }
+    fill_rect(mut fb, sx - 2i32, sy + 1i32, 2i32, 3i32, 62u8, 46u8, 32u8)
+    fill_rect(mut fb, sx + 1i32, sy + 1i32 + stride, 2i32, 3i32, 62u8, 46u8, 32u8)
+    fill_rect(mut fb, sx - 2i32, sy - 4i32, 5i32, 5i32, tunic.0, tunic.1, tunic.2)
+    fill_rect(mut fb, sx - 1i32, sy - 7i32, 3i32, 3i32, 232u8, 196u8, 150u8)
+    if u.kind == UNIT_SOLDIER {
+        fill_rect(mut fb, sx - 2i32, sy - 8i32, 5i32, 2i32, 188u8, 188u8, 196u8)
+        fill_rect(mut fb, sx + 3i32, sy - 5i32, 1i32, 6i32, 210u8, 210u8, 220u8)
+    } else if u.kind == UNIT_BUILDER {
+        put_px(mut fb, sx + 3i32, sy - 3i32, 180u8, 180u8, 70u8)
+    }
+    if u.carry != GOOD_NONE {
+        let (gr, gg, gb) = match u.carry {
+            1u8 => (128u8, 82u8, 36u8),
+            2u8 => (150u8, 150u8, 148u8),
+            _ => (196u8, 154u8, 78u8),
+        }
+        fill_rect(mut fb, sx + 3i32, sy - 4i32, 4i32, 3i32, gr, gg, gb)
+    }
+}
+
+fn draw_hud(s: GameState, mut fb: [u8]) {
+    fill_rect_alpha(mut fb, 0i32, 0i32, VIEW_W.to_i32(), 26i32, 18u8, 28u8, 16u8, 210u32)
+    fill_rect(mut fb, 0i32, 26i32, VIEW_W.to_i32(), 1i32, 86u8, 120u8, 54u8)
+
+    let l_wood: [u8; 4] = [87u8, 79u8, 79u8, 68u8]
+    draw_bytes(mut fb, 8i32, 4i32, l_wood, 1i32, 214u8, 168u8, 82u8)
+    draw_uint(mut fb, 36i32, 4i32, s.wood, 2i32, 1i32, 245u8, 230u8, 180u8)
+
+    let l_st: [u8; 5] = [83u8, 84u8, 79u8, 78u8, 69u8]
+    draw_bytes(mut fb, 64i32, 4i32, l_st, 1i32, 190u8, 190u8, 186u8)
+    draw_uint(mut fb, 98i32, 4i32, s.stone, 2i32, 1i32, 230u8, 230u8, 226u8)
+
+    let l_pl: [u8; 6] = [80u8, 76u8, 65u8, 78u8, 75u8, 83u8]
+    draw_bytes(mut fb, 126i32, 4i32, l_pl, 1i32, 220u8, 176u8, 96u8)
+    draw_uint(mut fb, 166i32, 4i32, s.planks, 2i32, 1i32, 245u8, 220u8, 150u8)
+
+    let l_set: [u8; 3] = [83u8, 69u8, 84u8]
+    draw_bytes(mut fb, 196i32, 4i32, l_set, 1i32, 120u8, 180u8, 255u8)
+    draw_uint(mut fb, 218i32, 4i32, count_units(s, OWNER_P0, UNIT_WORKER) + count_units(s, OWNER_P0, UNIT_BUILDER), 2i32, 1i32, 210u8, 230u8, 255u8)
+
+    let l_sol: [u8; 3] = [83u8, 79u8, 76u8]
+    draw_bytes(mut fb, 248i32, 4i32, l_sol, 1i32, 255u8, 210u8, 90u8)
+    draw_uint(mut fb, 270i32, 4i32, count_units(s, OWNER_P0, UNIT_SOLDIER), 2i32, 1i32, 255u8, 230u8, 140u8)
+
+    if s.map_id == 0u32 {
+        let l_map: [u8; 9] = [71u8, 82u8, 69u8, 69u8, 78u8, 86u8, 65u8, 76u8, 69u8]
+        draw_bytes(mut fb, 304i32, 4i32, l_map, 1i32, 180u8, 230u8, 140u8)
+    } else {
+        let l_map: [u8; 5] = [82u8, 73u8, 86u8, 65u8, 76u8]
+        draw_bytes(mut fb, 316i32, 4i32, l_map, 1i32, 180u8, 230u8, 140u8)
+    }
+
+    if s.map_id == 0u32 {
+        let l_goal: [u8; 10] = [71u8, 79u8, 65u8, 76u8, 32u8, 50u8, 48u8, 47u8, 49u8, 50u8]
+        draw_bytes(mut fb, 372i32, 4i32, l_goal, 1i32, 230u8, 230u8, 160u8)
+    } else {
+        let l_goal: [u8; 11] = [67u8, 65u8, 80u8, 84u8, 85u8, 82u8, 69u8, 32u8, 72u8, 81u8, 33u8]
+        draw_bytes(mut fb, 372i32, 4i32, l_goal, 1i32, 255u8, 170u8, 120u8)
+    }
+
+    let l_hint: [u8; 28] = [49u8, 45u8, 55u8, 32u8, 66u8, 85u8, 73u8, 76u8, 68u8, 32u8, 32u8, 80u8, 32u8, 80u8, 65u8, 85u8, 83u8, 69u8, 32u8, 32u8, 78u8, 32u8, 77u8, 65u8, 80u8, 32u8, 32u8, 32u8]
+    draw_bytes(mut fb, 8i32, 15i32, l_hint, 1i32, 170u8, 190u8, 150u8)
+
+    // build bar
+    fill_rect_alpha(mut fb, 0i32, HUD_BAR_Y, VIEW_W.to_i32(), VIEW_H.to_i32() - HUD_BAR_Y, 16u8, 24u8, 14u8, 220u32)
+    fill_rect(mut fb, 0i32, HUD_BAR_Y, VIEW_W.to_i32(), 1i32, 86u8, 120u8, 54u8)
+    let labels_x = 10i32
+    let names: [u8; 7] = [82u8, 67u8, 70u8, 77u8, 81u8, 66u8, 84u8]
+    let i = 0i32
+    while i < 7i32 {
+        let x = labels_x + i * 78i32
+        let kind = if i == 0i32 { BLD_ROAD } else { (i + 1i32).to_u8() }
+        let sel = s.build_kind == kind
+        if sel {
+            fill_rect(mut fb, x - 2i32, HUD_BAR_Y + 4i32, 74i32, 24i32, 48u8, 78u8, 36u8)
+        } else {
+            fill_rect(mut fb, x - 2i32, HUD_BAR_Y + 4i32, 74i32, 24i32, 28u8, 40u8, 24u8)
+        }
+        draw_char(mut fb, x + 4i32, HUD_BAR_Y + 8i32, 49u8 + i.to_u8(), 1i32, 230u8, 220u8, 140u8)
+        draw_char(mut fb, x + 16i32, HUD_BAR_Y + 8i32, names[i.to_u64()], 1i32, 230u8, 240u8, 210u8)
+        let cost = building_cost_planks(kind)
+        if cost > 0u32 {
+            draw_uint(mut fb, x + 28i32, HUD_BAR_Y + 8i32, cost, 1i32, 1i32, 220u8, 180u8, 90u8)
+        }
+        i = i + 1i32
+    }
+
+    // minimap
+    let mx = 548i32
+    let my = 32i32
+    fill_rect_alpha(mut fb, mx - 2i32, my - 2i32, MAP_W * 3i32 + 4i32, MAP_H * 3i32 + 4i32, 8u8, 12u8, 8u8, 180u32)
+    for ty in 0i32..MAP_H {
+        for tx in 0i32..MAP_W {
+            let t = get_tile(s, tx, ty)
+            let (r, g, b) = if t.bld == BLD_HQ {
+                if t.owner == OWNER_P0 { (60u8, 110u8, 230u8) } else { (220u8, 50u8, 40u8) }
+            } else if t.owner == OWNER_P0 {
+                (70u8, 140u8, 70u8)
+            } else if t.owner == OWNER_P1 {
+                (150u8, 70u8, 50u8)
+            } else if t.terrain == TERRAIN_WATER {
+                (30u8, 80u8, 150u8)
+            } else if t.terrain == TERRAIN_STONE {
+                (130u8, 130u8, 120u8)
+            } else if t.trees > 0u8 {
+                (30u8, 90u8, 30u8)
+            } else {
+                (70u8, 120u8, 50u8)
+            }
+            fill_rect(mut fb, mx + tx * 3i32, my + ty * 3i32, 3i32, 3i32, r, g, b)
+        }
+    }
+
+    if s.phase == PHASE_PAUSED {
+        fill_rect_alpha(mut fb, 220i32, 170i32, 200i32, 36i32, 10u8, 12u8, 8u8, 200u32)
+        let l_p: [u8; 6] = [80u8, 65u8, 85u8, 83u8, 69u8, 68u8]
+        draw_bytes(mut fb, 268i32, 182i32, l_p, 2i32, 255u8, 230u8, 120u8)
+    }
+    if s.phase == PHASE_WON {
+        fill_rect_alpha(mut fb, 180i32, 160i32, 280i32, 48i32, 10u8, 18u8, 10u8, 210u32)
+        let l_w: [u8; 7] = [86u8, 73u8, 67u8, 84u8, 79u8, 82u8, 89u8]
+        draw_bytes(mut fb, 248i32, 172i32, l_w, 2i32, 180u8, 255u8, 120u8)
+        let l_r: [u8; 10] = [82u8, 32u8, 82u8, 69u8, 83u8, 84u8, 65u8, 82u8, 84u8, 32u8]
+        draw_bytes(mut fb, 250i32, 192i32, l_r, 1i32, 230u8, 230u8, 210u8)
+    }
+    if s.phase == PHASE_LOST {
+        fill_rect_alpha(mut fb, 190i32, 160i32, 260i32, 48i32, 18u8, 8u8, 8u8, 210u32)
+        let l_l: [u8; 6] = [68u8, 69u8, 70u8, 69u8, 65u8, 84u8]
+        draw_bytes(mut fb, 268i32, 172i32, l_l, 2i32, 255u8, 110u8, 90u8)
+        let l_r: [u8; 9] = [82u8, 32u8, 82u8, 69u8, 83u8, 84u8, 65u8, 82u8, 84u8]
+        draw_bytes(mut fb, 256i32, 192i32, l_r, 1i32, 230u8, 210u8, 200u8)
+    }
+}
+
+pub fn render_frame(s: GameState, mut fb: [u8]) {
+    if fb.len() < VIEW_W * VIEW_H * 4u64 {
+        return
+    }
+    clear_sky(s, mut fb)
+
+    let sum = 0i32
+    while sum <= MAP_W + MAP_H {
+        let tx = 0i32
+        while tx < MAP_W {
+            let ty = sum - tx
+            if ty >= 0i32 && ty < MAP_H {
+                let t = get_tile(s, tx, ty)
+                let (sx, sy) = tile_screen(tx, ty, s.cam_x, s.cam_y)
+                let (r, g, b) = terrain_color(t, tx, ty, s.time)
+                fill_diamond(mut fb, sx, sy, r, g, b)
+                if t.owner == OWNER_P0 {
+                    outline_diamond(mut fb, sx, sy, 70u8, 120u8, 210u8)
+                } else if t.owner == OWNER_P1 {
+                    outline_diamond(mut fb, sx, sy, 190u8, 70u8, 55u8)
+                }
+                if t.road != 0u8 && t.bld == BLD_NONE {
+                    draw_road(mut fb, sx, sy)
+                }
+                if t.trees > 0u8 {
+                    draw_tree(mut fb, sx, sy + 2i32, (tx + ty).to_u8())
+                    if t.trees > 2u8 {
+                        draw_tree(mut fb, sx - 5i32, sy + 4i32, (tx * 3i32 + ty).to_u8())
+                    }
+                }
+                if t.terrain == TERRAIN_STONE {
+                    draw_disc(mut fb, sx, sy - 2i32, 4i32, 132u8, 130u8, 124u8)
+                    draw_disc(mut fb, sx + 3i32, sy, 3i32, 108u8, 106u8, 100u8)
+                }
+            }
+            tx = tx + 1i32
+        }
+        sum = sum + 1i32
+    }
+
+    // buildings then settlers, painter by tile sum
+    let sum2 = 0i32
+    while sum2 <= MAP_W + MAP_H {
+        for bi in 0u64..s.buildings.len() {
+            let b = s.buildings[bi]
+            if b.active && b.tx + b.ty == sum2 {
+                draw_building(mut fb, b, s.cam_x, s.cam_y, s.time)
+            }
+        }
+        for ui in 0u64..s.settlers.len() {
+            let u = s.settlers[ui]
+            if u.active && u.tx + u.ty == sum2 {
+                draw_settler(mut fb, u, s.cam_x, s.cam_y, ui)
+            }
+        }
+        sum2 = sum2 + 1i32
+    }
+
+    if s.hover_tx >= 0i32 {
+        let (sx, sy) = tile_screen(s.hover_tx, s.hover_ty, s.cam_x, s.cam_y)
+        let ok = can_place(s, OWNER_P0, s.build_kind, s.hover_tx, s.hover_ty)
+        if s.build_kind != BLD_NONE {
+            if ok {
+                outline_diamond(mut fb, sx, sy, 240u8, 230u8, 90u8)
+            } else {
+                outline_diamond(mut fb, sx, sy, 220u8, 70u8, 60u8)
+            }
+        } else {
+            outline_diamond(mut fb, sx, sy, 240u8, 240u8, 240u8)
+        }
+    }
+
+    draw_hud(s, mut fb)
+}

@@ -1,0 +1,183 @@
+namespace worms
+
+@overflow(wrap)
+fn hash_u32(x: u32, seed: u32) -> u32 {
+    let h = x * 374761393u32 + seed * 668265263u32
+    let h2 = (h ^ (h >> 13u32)) * 1274126177u32
+    h2 ^ (h2 >> 16u32)
+}
+
+fn noise1(x: i32, seed: u32) -> f32 {
+    let n = hash_u32(x.to_u32(), seed) & 1023u32
+    n.to_f32() / 1023.0f32
+}
+
+fn smooth_noise(x: i32, seed: u32) -> f32 {
+    let a = noise1(x / 8i32, seed)
+    let b = noise1(x / 8i32 + 1i32, seed)
+    let t = (x % 8i32).to_f32() / 8.0f32
+    a + (b - a) * t
+}
+
+fn height_hills(x: i32) -> i32 {
+    let xf = x.to_f32()
+    let h = 248.0f32
+        + std.f32.sin(xf * 0.016f32) * 34.0f32
+        + std.f32.sin(xf * 0.039f32 + 1.3f32) * 18.0f32
+        + std.f32.sin(xf * 0.091f32 + 0.4f32) * 8.0f32
+        + (smooth_noise(x, 11u32) - 0.5f32) * 14.0f32
+    clamp_f32(h, 150.0f32, 340.0f32).to_i32()
+}
+
+fn height_canyon(x: i32) -> i32 {
+    let xf = x.to_f32()
+    let bowl = std.f32.sin(xf * 0.0098f32) * 52.0f32
+    let ridge = abs_f32(std.f32.sin(xf * 0.021f32 + 0.6f32)) * 28.0f32
+    let shelf = if x > 180i32 && x < 250i32 {
+        -22.0f32
+    } else if x > 390i32 && x < 470i32 {
+        -18.0f32
+    } else {
+        0.0f32
+    }
+    let h = 230.0f32 + bowl + ridge + shelf + (smooth_noise(x, 29u32) - 0.5f32) * 10.0f32
+    clamp_f32(h, 128.0f32, 338.0f32).to_i32()
+}
+
+fn height_isles(x: i32) -> i32 {
+    let xf = x.to_f32()
+    if x < 28i32 || x > 612i32 {
+        return 392i32
+    }
+    if x > 268i32 && x < 372i32 {
+        let dip = 392.0f32 + std.f32.sin(xf * 0.08f32) * 4.0f32
+        return dip.to_i32()
+    }
+    let island = if x < 268i32 {
+        let t = (xf - 40.0f32) / 220.0f32
+        210.0f32 + std.f32.sin(t * 3.14159f32) * -46.0f32 + std.f32.sin(xf * 0.05f32) * 10.0f32
+    } else {
+        let t = (xf - 380.0f32) / 220.0f32
+        206.0f32 + std.f32.sin(t * 3.14159f32) * -42.0f32 + std.f32.sin(xf * 0.047f32 + 1.1f32) * 11.0f32
+    }
+    let h = island + (smooth_noise(x, 47u32) - 0.5f32) * 8.0f32
+    clamp_f32(h, 140.0f32, 392.0f32).to_i32()
+}
+
+fn map_height(map_id: u32, x: i32) -> i32 {
+    match map_id % MAP_COUNT {
+        0u32 => height_hills(x),
+        1u32 => height_canyon(x),
+        _ => height_isles(x),
+    }
+}
+
+pub fn generate_terrain(mut s: GameState, map_id: u32) {
+    s.terrain.clear()
+    s.terrain = Vec.filled<u8>(VIEW_W * VIEW_H, TILE_AIR)
+    let x = 0i32
+    while x < VIEW_W.to_i32() {
+        let hy = map_height(map_id, x)
+        let y = hy
+        while y < VIEW_H.to_i32() {
+            let depth = y - hy
+            let tile = if depth > 46i32 || (map_id % MAP_COUNT == 1u32 && depth > 28i32) {
+                TILE_ROCK
+            } else {
+                TILE_DIRT
+            }
+            s.terrain[tidx(x, y)] = tile
+            y = y + 1i32
+        }
+        x = x + 1i32
+    }
+}
+
+fn place_worm(mut s: GameState, idx: u64, team: u8, x: i32) {
+    let mut_x = if x < 16i32 { 16i32 } else if x > VIEW_W.to_i32() - 17i32 { VIEW_W.to_i32() - 17i32 } else { x }
+    let sy = surface_y(s, mut_x)
+    let w = Worm {
+        alive: true,
+        team,
+        hp: WORM_HP,
+        x: mut_x.to_f32(),
+        y: (sy - 8i32).to_f32(),
+        vx: 0.0f32,
+        vy: 0.0f32,
+        facing: if team == TEAM_PLAYER { 1i32 } else { -1i32 },
+        aim: if team == TEAM_PLAYER { 0.55f32 } else { 2.55f32 },
+        grounded: true,
+        walk_t: 0.0f32,
+        hit_flash: 0.0f32,
+        fall_vy: 0.0f32,
+    }
+    s.worms[idx] = w
+}
+
+fn drop_crate(mut s: GameState, x: i32) {
+    let slot = 0u64
+    while slot < s.crates.len() {
+        if !s.crates[slot].active {
+            let sy = surface_y(s, x)
+            s.crates[slot] = Crate {
+                active: true,
+                kind: CRATE_HEALTH,
+                x: x.to_f32(),
+                y: (sy - 18i32).to_f32(),
+                vy: 0.0f32,
+            }
+            return
+        }
+        slot = slot + 1u64
+    }
+}
+
+pub fn spawn_sides(mut s: GameState, map_id: u32) {
+    for i in 0u64..s.worms.len() {
+        s.worms[i] = empty_worm()
+    }
+    for i in 0u64..s.crates.len() {
+        s.crates[i] = empty_crate()
+    }
+    let mid = map_id % MAP_COUNT
+    if mid == 2u32 {
+        place_worm(mut s, 0u64, TEAM_PLAYER, 70i32)
+        place_worm(mut s, 1u64, TEAM_PLAYER, 130i32)
+        place_worm(mut s, 2u64, TEAM_PLAYER, 190i32)
+        place_worm(mut s, 3u64, TEAM_PLAYER, 240i32)
+        place_worm(mut s, 4u64, TEAM_CPU, 400i32)
+        place_worm(mut s, 5u64, TEAM_CPU, 460i32)
+        place_worm(mut s, 6u64, TEAM_CPU, 520i32)
+        place_worm(mut s, 7u64, TEAM_CPU, 575i32)
+        drop_crate(mut s, 160i32)
+        drop_crate(mut s, 490i32)
+    } else if mid == 1u32 {
+        place_worm(mut s, 0u64, TEAM_PLAYER, 48i32)
+        place_worm(mut s, 1u64, TEAM_CPU, 118i32)
+        place_worm(mut s, 2u64, TEAM_PLAYER, 210i32)
+        place_worm(mut s, 3u64, TEAM_CPU, 300i32)
+        place_worm(mut s, 4u64, TEAM_PLAYER, 390i32)
+        place_worm(mut s, 5u64, TEAM_CPU, 470i32)
+        place_worm(mut s, 6u64, TEAM_PLAYER, 545i32)
+        place_worm(mut s, 7u64, TEAM_CPU, 600i32)
+        drop_crate(mut s, 250i32)
+        drop_crate(mut s, 430i32)
+    } else {
+        place_worm(mut s, 0u64, TEAM_PLAYER, 56i32)
+        place_worm(mut s, 1u64, TEAM_CPU, 130i32)
+        place_worm(mut s, 2u64, TEAM_PLAYER, 210i32)
+        place_worm(mut s, 3u64, TEAM_CPU, 290i32)
+        place_worm(mut s, 4u64, TEAM_PLAYER, 370i32)
+        place_worm(mut s, 5u64, TEAM_CPU, 450i32)
+        place_worm(mut s, 6u64, TEAM_PLAYER, 530i32)
+        place_worm(mut s, 7u64, TEAM_CPU, 590i32)
+        drop_crate(mut s, 320i32)
+        drop_crate(mut s, 170i32)
+    }
+}
+
+pub fn build_map(mut s: GameState, map_id: u32) {
+    s.map_id = map_id % MAP_COUNT
+    generate_terrain(mut s, s.map_id)
+    spawn_sides(mut s, s.map_id)
+}

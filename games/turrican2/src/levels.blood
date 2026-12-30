@@ -1,0 +1,441 @@
+namespace turrican2
+
+fn empty_enemy() -> Enemy {
+    Enemy {
+        active: false,
+        kind: ENEMY_WALKER,
+        hp: 1i32,
+        max_hp: 1i32,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        home_x: 0.0f32,
+        home_y: 0.0f32,
+        fire_cd: 1.0f32,
+        hit_flash: 0.0f32,
+        phase: 0.0f32,
+        facing: -1i32,
+        grounded: false,
+    }
+}
+
+fn empty_bullet() -> Bullet {
+    Bullet {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        power: 1i32,
+        life: 0.0f32,
+        kind: 0u8,
+    }
+}
+
+fn empty_drop() -> DropItem {
+    DropItem {
+        active: false,
+        kind: DROP_GEM,
+        x: 0.0f32,
+        y: 0.0f32,
+        vy: 0.0f32,
+        age: 0.0f32,
+    }
+}
+
+fn empty_particle() -> Particle {
+    Particle {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        life: 0.0f32,
+        max_life: 1.0f32,
+        r: 255u8,
+        g: 255u8,
+        b: 255u8,
+        size: 2i32,
+        is_ring: false,
+    }
+}
+
+pub fn reset_pools(mut s: GameState) {
+    s.tiles = Vec.filled<u8>(MAP_W * MAP_H, TILE_EMPTY)
+    s.enemies = Vec.filled<Enemy>(MAX_ENEMIES, empty_enemy())
+    s.bullets = Vec.filled<Bullet>(MAX_BULLETS, empty_bullet())
+    s.ebullets = Vec.filled<Bullet>(MAX_EBULLETS, empty_bullet())
+    s.drops = Vec.filled<DropItem>(MAX_DROPS, empty_drop())
+    s.particles = Vec.filled<Particle>(MAX_PARTICLES, empty_particle())
+}
+
+pub fn set_tile(mut s: GameState, tx: i32, ty: i32, t: u8) {
+    if tx < 0i32 || ty < 0i32 || tx >= MAP_W.to_i32() || ty >= MAP_H.to_i32() {
+        return
+    }
+    s.tiles[tile_index(tx, ty)] = t
+}
+
+pub fn get_tile(s: GameState, tx: i32, ty: i32) -> u8 {
+    if tx < 0i32 || ty < 0i32 || tx >= MAP_W.to_i32() || ty >= MAP_H.to_i32() {
+        return TILE_SOLID
+    }
+    s.tiles[tile_index(tx, ty)]
+}
+
+fn fill_rect_tiles(mut s: GameState, x0: i32, y0: i32, x1: i32, y1: i32, t: u8) {
+    let y = y0
+    while y <= y1 {
+        let x = x0
+        while x <= x1 {
+            set_tile(mut s, x, y, t)
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+fn ground_span(mut s: GameState, x0: i32, x1: i32, top: i32) {
+    fill_rect_tiles(mut s, x0, top, x1, MAP_H.to_i32() - 1i32, TILE_SOLID)
+}
+
+fn plat(mut s: GameState, x: i32, y: i32, w: i32) {
+    let i = 0i32
+    while i < w {
+        set_tile(mut s, x + i, y, TILE_PLAT)
+        i = i + 1i32
+    }
+}
+
+fn spikes(mut s: GameState, x: i32, y: i32, w: i32) {
+    let i = 0i32
+    while i < w {
+        set_tile(mut s, x + i, y, TILE_SPIKE)
+        i = i + 1i32
+    }
+}
+
+fn spawn_enemy_at(mut s: GameState, kind: u8, tx: i32, ty: i32, hp: i32) {
+    let n = s.enemies.len()
+    for i in 0u64..n {
+        if !s.enemies[i].active {
+            let px = tx.to_f32() * 16.0f32 + 8.0f32
+            let py = ty.to_f32() * 16.0f32 + 8.0f32
+            s.enemies[i] = Enemy {
+                active: true,
+                kind,
+                hp,
+                max_hp: hp,
+                x: px,
+                y: py,
+                vx: if kind == ENEMY_WALKER || kind == ENEMY_CRAWLER { -28.0f32 } else { 0.0f32 },
+                vy: 0.0f32,
+                home_x: px,
+                home_y: py,
+                fire_cd: 0.6f32 + rng_f32(mut s) * 0.8f32,
+                hit_flash: 0.0f32,
+                phase: rng_f32(mut s) * 6.28f32,
+                facing: -1i32,
+                grounded: kind == ENEMY_WALKER || kind == ENEMY_TURRET,
+            }
+            return
+        }
+    }
+}
+
+fn spawn_drop_at(mut s: GameState, kind: u8, tx: i32, ty: i32) {
+    let n = s.drops.len()
+    for i in 0u64..n {
+        if !s.drops[i].active {
+            s.drops[i] = DropItem {
+                active: true,
+                kind,
+                x: tx.to_f32() * 16.0f32 + 8.0f32,
+                y: ty.to_f32() * 16.0f32 + 8.0f32,
+                vy: 0.0f32,
+                age: 0.0f32,
+            }
+            return
+        }
+    }
+}
+
+fn paint_stage1(mut s: GameState) {
+    s.map_w = 168i32
+    fill_rect_tiles(mut s, 0i32, 0i32, 167i32, 1i32, TILE_SOLID)
+    ground_span(mut s, 0i32, 22i32, 18i32)
+    ground_span(mut s, 26i32, 41i32, 18i32)
+    ground_span(mut s, 46i32, 58i32, 17i32)
+    ground_span(mut s, 63i32, 78i32, 18i32)
+    ground_span(mut s, 84i32, 102i32, 16i32)
+    ground_span(mut s, 108i32, 124i32, 18i32)
+    ground_span(mut s, 130i32, 167i32, 18i32)
+
+    plat(mut s, 10i32, 14i32, 6i32)
+    plat(mut s, 18i32, 11i32, 5i32)
+    plat(mut s, 28i32, 13i32, 7i32)
+    plat(mut s, 36i32, 10i32, 5i32)
+    plat(mut s, 48i32, 13i32, 6i32)
+    plat(mut s, 55i32, 9i32, 4i32)
+    plat(mut s, 66i32, 14i32, 8i32)
+    plat(mut s, 72i32, 10i32, 5i32)
+    plat(mut s, 88i32, 12i32, 6i32)
+    plat(mut s, 96i32, 8i32, 5i32)
+    plat(mut s, 112i32, 14i32, 7i32)
+    plat(mut s, 118i32, 11i32, 5i32)
+    plat(mut s, 136i32, 13i32, 8i32)
+    plat(mut s, 148i32, 10i32, 6i32)
+
+    // Low crawl tunnel: standing hero cannot pass, wheel can.
+    fill_rect_tiles(mut s, 40i32, 16i32, 45i32, 16i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 103i32, 14i32, 107i32, 14i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 125i32, 16i32, 129i32, 16i32, TILE_SOLID)
+
+    spikes(mut s, 23i32, 21i32, 3i32)
+    spikes(mut s, 59i32, 21i32, 4i32)
+    spikes(mut s, 79i32, 21i32, 5i32)
+    spikes(mut s, 105i32, 21i32, 3i32)
+
+    fill_rect_tiles(mut s, 8i32, 16i32, 9i32, 17i32, TILE_DECOR)
+    fill_rect_tiles(mut s, 70i32, 16i32, 71i32, 17i32, TILE_DECOR)
+    fill_rect_tiles(mut s, 140i32, 16i32, 142i32, 17i32, TILE_DECOR)
+
+    set_tile(mut s, 162i32, 16i32, TILE_EXIT)
+    set_tile(mut s, 162i32, 17i32, TILE_EXIT)
+    s.exit_x = 162.0f32 * 16.0f32 + 8.0f32
+    s.exit_y = 17.0f32 * 16.0f32
+    s.spawn_x = 40.0f32
+    s.spawn_y = 18.0f32 * 16.0f32 - 12.0f32
+
+    spawn_enemy_at(mut s, ENEMY_WALKER, 16i32, 17i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 32i32, 17i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 24i32, 10i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 50i32, 16i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 68i32, 17i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 74i32, 8i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_CRAWLER, 90i32, 15i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 98i32, 15i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 116i32, 17i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 122i32, 9i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 142i32, 17i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 154i32, 17i32, 4i32)
+
+    spawn_drop_at(mut s, DROP_GEM, 12i32, 13i32)
+    spawn_drop_at(mut s, DROP_ENERGY, 37i32, 9i32)
+    spawn_drop_at(mut s, DROP_SPREAD, 56i32, 8i32)
+    spawn_drop_at(mut s, DROP_GEM, 73i32, 9i32)
+    spawn_drop_at(mut s, DROP_LIGHT, 97i32, 7i32)
+    spawn_drop_at(mut s, DROP_ENERGY, 119i32, 10i32)
+    spawn_drop_at(mut s, DROP_GEM, 149i32, 9i32)
+}
+
+fn paint_stage2(mut s: GameState) {
+    s.map_w = 180i32
+    fill_rect_tiles(mut s, 0i32, 0i32, 179i32, 2i32, TILE_SOLID)
+    ground_span(mut s, 0i32, 18i32, 19i32)
+    ground_span(mut s, 24i32, 34i32, 18i32)
+    ground_span(mut s, 40i32, 48i32, 16i32)
+    ground_span(mut s, 54i32, 66i32, 19i32)
+    ground_span(mut s, 72i32, 86i32, 17i32)
+    ground_span(mut s, 92i32, 104i32, 15i32)
+    ground_span(mut s, 110i32, 122i32, 18i32)
+    ground_span(mut s, 128i32, 140i32, 16i32)
+    ground_span(mut s, 146i32, 179i32, 18i32)
+
+    plat(mut s, 8i32, 15i32, 5i32)
+    plat(mut s, 14i32, 12i32, 4i32)
+    plat(mut s, 20i32, 14i32, 4i32)
+    plat(mut s, 27i32, 13i32, 6i32)
+    plat(mut s, 36i32, 11i32, 4i32)
+    plat(mut s, 42i32, 12i32, 5i32)
+    plat(mut s, 50i32, 10i32, 4i32)
+    plat(mut s, 58i32, 14i32, 6i32)
+    plat(mut s, 68i32, 12i32, 4i32)
+    plat(mut s, 76i32, 13i32, 7i32)
+    plat(mut s, 88i32, 10i32, 4i32)
+    plat(mut s, 96i32, 11i32, 6i32)
+    plat(mut s, 106i32, 12i32, 4i32)
+    plat(mut s, 114i32, 13i32, 6i32)
+    plat(mut s, 124i32, 11i32, 4i32)
+    plat(mut s, 132i32, 12i32, 6i32)
+    plat(mut s, 142i32, 13i32, 4i32)
+    plat(mut s, 154i32, 14i32, 7i32)
+    plat(mut s, 164i32, 11i32, 5i32)
+
+    fill_rect_tiles(mut s, 35i32, 16i32, 39i32, 16i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 67i32, 17i32, 71i32, 17i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 105i32, 13i32, 109i32, 13i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 123i32, 16i32, 127i32, 16i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 141i32, 14i32, 145i32, 14i32, TILE_SOLID)
+
+    spikes(mut s, 19i32, 21i32, 5i32)
+    spikes(mut s, 49i32, 21i32, 5i32)
+    spikes(mut s, 87i32, 21i32, 5i32)
+    spikes(mut s, 107i32, 21i32, 3i32)
+    spikes(mut s, 125i32, 21i32, 3i32)
+
+    set_tile(mut s, 174i32, 16i32, TILE_EXIT)
+    set_tile(mut s, 174i32, 17i32, TILE_EXIT)
+    s.exit_x = 174.0f32 * 16.0f32 + 8.0f32
+    s.exit_y = 17.0f32 * 16.0f32
+    s.spawn_x = 36.0f32
+    s.spawn_y = 19.0f32 * 16.0f32 - 12.0f32
+
+    spawn_enemy_at(mut s, ENEMY_WALKER, 12i32, 18i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 18i32, 9i32, 2i32)
+    spawn_enemy_at(mut s, ENEMY_CRAWLER, 28i32, 17i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 44i32, 15i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 52i32, 8i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 60i32, 18i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 80i32, 16i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 86i32, 7i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_CRAWLER, 98i32, 14i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 116i32, 17i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 134i32, 15i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 140i32, 8i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 156i32, 17i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 168i32, 17i32, 5i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 170i32, 9i32, 3i32)
+
+    spawn_drop_at(mut s, DROP_GEM, 15i32, 11i32)
+    spawn_drop_at(mut s, DROP_ENERGY, 37i32, 10i32)
+    spawn_drop_at(mut s, DROP_SPREAD, 51i32, 9i32)
+    spawn_drop_at(mut s, DROP_LIGHT, 89i32, 9i32)
+    spawn_drop_at(mut s, DROP_ENERGY, 107i32, 11i32)
+    spawn_drop_at(mut s, DROP_LIFE, 133i32, 11i32)
+    spawn_drop_at(mut s, DROP_GEM, 165i32, 10i32)
+}
+
+fn paint_stage3(mut s: GameState) {
+    s.map_w = 188i32
+    fill_rect_tiles(mut s, 0i32, 0i32, 187i32, 1i32, TILE_SOLID)
+    ground_span(mut s, 0i32, 20i32, 18i32)
+    ground_span(mut s, 25i32, 38i32, 17i32)
+    ground_span(mut s, 44i32, 56i32, 18i32)
+    ground_span(mut s, 62i32, 74i32, 16i32)
+    ground_span(mut s, 80i32, 94i32, 18i32)
+    ground_span(mut s, 100i32, 112i32, 17i32)
+    ground_span(mut s, 118i32, 132i32, 18i32)
+    // Boss arena floor
+    ground_span(mut s, 138i32, 187i32, 18i32)
+    fill_rect_tiles(mut s, 138i32, 2i32, 138i32, 17i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 186i32, 2i32, 187i32, 17i32, TILE_SOLID)
+
+    plat(mut s, 8i32, 14i32, 6i32)
+    plat(mut s, 16i32, 11i32, 5i32)
+    plat(mut s, 28i32, 13i32, 6i32)
+    plat(mut s, 40i32, 12i32, 4i32)
+    plat(mut s, 48i32, 13i32, 6i32)
+    plat(mut s, 58i32, 11i32, 4i32)
+    plat(mut s, 66i32, 12i32, 6i32)
+    plat(mut s, 76i32, 13i32, 4i32)
+    plat(mut s, 86i32, 14i32, 6i32)
+    plat(mut s, 96i32, 12i32, 4i32)
+    plat(mut s, 104i32, 13i32, 6i32)
+    plat(mut s, 114i32, 12i32, 4i32)
+    plat(mut s, 122i32, 14i32, 7i32)
+    plat(mut s, 148i32, 13i32, 6i32)
+    plat(mut s, 162i32, 11i32, 6i32)
+    plat(mut s, 174i32, 13i32, 6i32)
+
+    fill_rect_tiles(mut s, 21i32, 16i32, 24i32, 16i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 39i32, 15i32, 43i32, 15i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 57i32, 16i32, 61i32, 16i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 75i32, 14i32, 79i32, 14i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 95i32, 16i32, 99i32, 16i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 113i32, 15i32, 117i32, 15i32, TILE_SOLID)
+    fill_rect_tiles(mut s, 133i32, 16i32, 137i32, 16i32, TILE_SOLID)
+
+    spikes(mut s, 21i32, 21i32, 4i32)
+    spikes(mut s, 57i32, 21i32, 5i32)
+    spikes(mut s, 95i32, 21i32, 5i32)
+    spikes(mut s, 113i32, 21i32, 5i32)
+
+    s.exit_x = 180.0f32 * 16.0f32
+    s.exit_y = 17.0f32 * 16.0f32
+    s.spawn_x = 40.0f32
+    s.spawn_y = 18.0f32 * 16.0f32 - 12.0f32
+
+    spawn_enemy_at(mut s, ENEMY_WALKER, 14i32, 17i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 18i32, 17i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 22i32, 9i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_CRAWLER, 32i32, 16i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 50i32, 17i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 54i32, 17i32, 5i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 60i32, 8i32, 3i32)
+    spawn_enemy_at(mut s, ENEMY_CRAWLER, 68i32, 15i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 88i32, 17i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 92i32, 17i32, 5i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 98i32, 9i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_WALKER, 108i32, 16i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_TURRET, 126i32, 17i32, 5i32)
+    spawn_enemy_at(mut s, ENEMY_FLYER, 130i32, 8i32, 4i32)
+    spawn_enemy_at(mut s, ENEMY_BOSS, 168i32, 14i32, 48i32)
+    s.boss_alive = true
+
+    spawn_drop_at(mut s, DROP_ENERGY, 17i32, 10i32)
+    spawn_drop_at(mut s, DROP_SPREAD, 41i32, 11i32)
+    spawn_drop_at(mut s, DROP_LIGHT, 59i32, 10i32)
+    spawn_drop_at(mut s, DROP_ENERGY, 77i32, 12i32)
+    spawn_drop_at(mut s, DROP_LIFE, 97i32, 11i32)
+    spawn_drop_at(mut s, DROP_GEM, 123i32, 13i32)
+    spawn_drop_at(mut s, DROP_ENERGY, 150i32, 12i32)
+}
+
+pub fn build_stage(mut s: GameState, stage: u32) {
+    reset_pools(mut s)
+    s.stage = stage
+    s.boss_alive = false
+    s.exit_x = 0.0f32
+    s.exit_y = 0.0f32
+    if stage == 1u32 {
+        paint_stage1(mut s)
+    } else if stage == 2u32 {
+        paint_stage2(mut s)
+    } else {
+        paint_stage3(mut s)
+    }
+    s.player_x = s.spawn_x
+    s.player_y = s.spawn_y
+    s.player_vx = 0.0f32
+    s.player_vy = 0.0f32
+    s.facing = 1i32
+    s.grounded = true
+    s.crouch = false
+    s.morph = false
+    s.player_alive = true
+    s.invuln = 1.4f32
+    s.fire_cd = 0.0f32
+    s.cam_x = 0.0f32
+    s.cam_y = WORLD_H - VIEW_H.to_f32()
+    s.light_on = false
+}
+
+pub fn count_living_enemies(s: GameState) -> u32 {
+    let c = 0u32
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active {
+            c = c + 1u32
+        }
+    }
+    c
+}
+
+pub fn boss_hp_now(s: GameState) -> u32 {
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_BOSS {
+            return if s.enemies[i].hp > 0i32 { s.enemies[i].hp.to_u32() } else { 0u32 }
+        }
+    }
+    0u32
+}
+
+pub fn boss_max_now(s: GameState) -> u32 {
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_BOSS {
+            return s.enemies[i].max_hp.to_u32()
+        }
+    }
+    0u32
+}

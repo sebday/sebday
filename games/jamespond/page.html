@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JAMES POND</title>
+  <style>
+    html, body { margin: 0; background: #04141c; color: #d7f4ff; font-family: ui-monospace, monospace; }
+    main { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    canvas { width: min(96vw, 960px); height: auto; image-rendering: pixelated; background: #063044; }
+    .touch { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    button { background: #0b3344; color: #d7f4ff; border: 1px solid #2a6d82; padding: 8px 12px; }
+  </style>
+</head>
+<body>
+  <main class="game-full" data-jamespond-root>
+    <div data-jp-stage>
+      <canvas data-jp-canvas width="480" height="270" aria-label="James Pond underwater mission canvas"></canvas>
+      <div data-jp-overlay hidden>
+        <p data-jp-overlay-title>GAME OVER</p>
+        <p data-jp-overlay-sub></p>
+        <button type="button" data-jp-restart>swim again [r]</button>
+      </div>
+    </div>
+    <div hidden aria-hidden="true">
+      <span data-jp-score></span>
+      <span data-jp-mission></span>
+      <span data-jp-air></span>
+      <span data-jp-energy></span>
+      <span data-jp-items></span>
+      <span data-jp-status></span>
+      <button type="button" data-jp-mute></button>
+      <button type="button" data-jp-fs></button>
+    </div>
+    <div class="touch" aria-label="Touch controls">
+      <button type="button" data-touch-bit="1">◀</button>
+      <button type="button" data-touch-bit="16">▲</button>
+      <button type="button" data-touch-bit="32">▼</button>
+      <button type="button" data-touch-bit="2">▶</button>
+      <button type="button" data-touch-bit="4">bubble</button>
+    </div>
+  </main>
+  <script type="module" src="/assets/jamespond.js"></script>
+</body>
+</html>

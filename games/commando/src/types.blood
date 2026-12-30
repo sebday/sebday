@@ -1,0 +1,293 @@
+namespace commando
+
+pub const VIEW_W: u64 = 384u64
+pub const VIEW_H: u64 = 480u64
+pub const TILE: i32 = 16i32
+pub const MAP_W: u64 = 24u64
+pub const MAP_H_MAX: u64 = 168u64
+
+pub const INPUT_LEFT: u32 = 1u32
+pub const INPUT_RIGHT: u32 = 2u32
+pub const INPUT_FIRE: u32 = 4u32
+pub const INPUT_BOMB: u32 = 8u32
+pub const INPUT_UP: u32 = 16u32
+pub const INPUT_DOWN: u32 = 32u32
+
+pub const PHASE_INTRO: u32 = 0u32
+pub const PHASE_PLAYING: u32 = 1u32
+pub const PHASE_STAGE_CLEAR: u32 = 2u32
+pub const PHASE_GAME_OVER: u32 = 3u32
+pub const PHASE_VICTORY: u32 = 4u32
+
+pub const TILE_GRASS: u8 = 0u8
+pub const TILE_JUNGLE: u8 = 1u8
+pub const TILE_PATH: u8 = 2u8
+pub const TILE_TRENCH: u8 = 3u8
+pub const TILE_WATER: u8 = 4u8
+pub const TILE_TREE: u8 = 5u8
+pub const TILE_ROCK: u8 = 6u8
+pub const TILE_SANDBAG: u8 = 7u8
+pub const TILE_BUNKER: u8 = 8u8
+pub const TILE_BRIDGE: u8 = 9u8
+pub const TILE_EXTRACT: u8 = 10u8
+pub const TILE_CRATE: u8 = 11u8
+
+pub const ENEMY_SOLDIER: u8 = 0u8
+pub const ENEMY_RUNNER: u8 = 1u8
+pub const ENEMY_TRENCH: u8 = 2u8
+pub const ENEMY_TURRET: u8 = 3u8
+pub const ENEMY_JEEP: u8 = 4u8
+pub const ENEMY_BUNKER: u8 = 5u8
+pub const ENEMY_BOSS: u8 = 6u8
+
+pub const DROP_GRENADE: u8 = 0u8
+pub const DROP_RAPID: u8 = 1u8
+pub const DROP_SPREAD: u8 = 2u8
+pub const DROP_LIFE: u8 = 3u8
+pub const DROP_MEDAL: u8 = 4u8
+
+pub const SFX_RIFLE: u32 = 1u32
+pub const SFX_HIT: u32 = 2u32
+pub const SFX_EXPLODE: u32 = 4u32
+pub const SFX_GRENADE: u32 = 8u32
+pub const SFX_PICKUP: u32 = 16u32
+pub const SFX_PLAYER_HIT: u32 = 32u32
+pub const SFX_STAGE: u32 = 64u32
+pub const SFX_ENEMY_FIRE: u32 = 128u32
+pub const SFX_BOSS: u32 = 256u32
+pub const SFX_EXTRACT: u32 = 512u32
+
+pub const MAX_ENEMIES: u64 = 56u64
+pub const MAX_BULLETS: u64 = 72u64
+pub const MAX_EBULLETS: u64 = 88u64
+pub const MAX_GRENADES: u64 = 10u64
+pub const MAX_DROPS: u64 = 20u64
+pub const MAX_PARTICLES: u64 = 260u64
+pub const MAX_POPUPS: u64 = 20u64
+
+pub const POPUP_SCORE: u8 = 0u8
+pub const POPUP_GRENADE: u8 = 1u8
+pub const POPUP_RAPID: u8 = 2u8
+pub const POPUP_SPREAD: u8 = 3u8
+pub const POPUP_LIFE: u8 = 4u8
+pub const POPUP_MEDAL: u8 = 5u8
+pub const POPUP_LOCKED: u8 = 6u8
+pub const POPUP_CLEAR: u8 = 7u8
+
+@derive(Copy)
+pub struct Enemy {
+    pub active: bool,
+    pub kind: u8,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub face: u8,
+    pub fire_cd: f32,
+    pub hit_flash: f32,
+    pub state: u8,
+    pub timer: f32,
+    pub home_x: f32,
+    pub home_y: f32,
+    pub ducked: bool,
+}
+
+@derive(Copy)
+pub struct Bullet {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub power: i32,
+}
+
+@derive(Copy)
+pub struct Grenade {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub fuse: f32,
+    pub max_fuse: f32,
+}
+
+@derive(Copy)
+pub struct DropItem {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub age: f32,
+}
+
+@derive(Copy)
+pub struct Particle {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub life: f32,
+    pub max_life: f32,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub size: i32,
+    pub is_ring: bool,
+}
+
+@derive(Copy)
+pub struct Popup {
+    pub active: bool,
+    pub kind: u8,
+    pub x: f32,
+    pub y: f32,
+    pub life: f32,
+    pub value: u32,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub score: u32,
+    pub high_score: u32,
+    pub stage: u32,
+    pub lives: u32,
+    pub grenades: u32,
+    pub weapon: u32,
+    pub enemies_left: u32,
+    pub sfx_flags: u32,
+    pub boss_hp: u32,
+    pub boss_max: u32,
+    pub progress: u32,
+    pub player_alive: u32,
+    pub stage_timer_ms: u32,
+    pub kills: u32,
+    pub extract_ready: u32,
+}
+
+pub struct GameState {
+    pub phase: u32,
+    pub time: f32,
+    pub phase_timer: f32,
+    pub stage: u32,
+    pub score: u32,
+    pub high_score: u32,
+    pub lives: u32,
+    pub grenades: u32,
+    pub weapon: u32,
+    pub rapid_timer: f32,
+    pub kills: u32,
+    pub map_h: u64,
+    pub world_h: f32,
+    pub cam_y: f32,
+    pub player_x: f32,
+    pub player_y: f32,
+    pub player_face: u8,
+    pub player_alive: bool,
+    pub walk_t: f32,
+    pub moving: bool,
+    pub respawn_timer: f32,
+    pub invuln_timer: f32,
+    pub fire_cd: f32,
+    pub nade_cd: f32,
+    pub prev_bomb_down: bool,
+    pub extract_ready: bool,
+    pub boss_alive: bool,
+    pub shake_timer: f32,
+    pub shake_mag: f32,
+    pub flash_alpha: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub tiles: Vec<u8>,
+    pub enemies: Vec<Enemy>,
+    pub bullets: Vec<Bullet>,
+    pub ebullets: Vec<Bullet>,
+    pub nades: Vec<Grenade>,
+    pub drops: Vec<DropItem>,
+    pub particles: Vec<Particle>,
+    pub popups: Vec<Popup>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = (next_rng(mut s) >> 8u32) & 0xFFFFu32
+    v.to_f32() / 65535.0f32
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn stage_map_h(stage: u32) -> u64 {
+    match stage {
+        1u32 => 128u64,
+        2u32 => 148u64,
+        _ => 164u64,
+    }
+}
+
+pub fn tile_solid(t: u8) -> bool {
+    t == TILE_TREE || t == TILE_ROCK || t == TILE_SANDBAG || t == TILE_BUNKER || t == TILE_WATER || t == TILE_CRATE
+}
+
+pub fn face_dx(face: u8) -> f32 {
+    match face {
+        1u8 => 0.7071f32,
+        2u8 => 1.0f32,
+        3u8 => 0.7071f32,
+        5u8 => -0.7071f32,
+        6u8 => -1.0f32,
+        7u8 => -0.7071f32,
+        _ => 0.0f32,
+    }
+}
+
+pub fn face_dy(face: u8) -> f32 {
+    match face {
+        0u8 => -1.0f32,
+        1u8 => -0.7071f32,
+        3u8 => 0.7071f32,
+        4u8 => 1.0f32,
+        5u8 => 0.7071f32,
+        7u8 => -0.7071f32,
+        _ => 0.0f32,
+    }
+}
+
+pub fn face_from_dir(dx: f32, dy: f32) -> u8 {
+    let ax = abs_f32(dx)
+    let ay = abs_f32(dy)
+    if ax < 0.2f32 && dy < 0.0f32 {
+        0u8
+    } else if ax < 0.2f32 && dy > 0.0f32 {
+        4u8
+    } else if ay < 0.2f32 && dx > 0.0f32 {
+        2u8
+    } else if ay < 0.2f32 && dx < 0.0f32 {
+        6u8
+    } else if dx > 0.0f32 && dy < 0.0f32 {
+        1u8
+    } else if dx > 0.0f32 && dy > 0.0f32 {
+        3u8
+    } else if dx < 0.0f32 && dy > 0.0f32 {
+        5u8
+    } else if dx < 0.0f32 && dy < 0.0f32 {
+        7u8
+    } else {
+        0u8
+    }
+}

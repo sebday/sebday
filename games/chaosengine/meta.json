@@ -1,0 +1,17 @@
+{
+  "slug": "chaosengine",
+  "prefix": "ce",
+  "title": "CHAOS ENGINE",
+  "page_title": "Chaos Engine",
+  "desc": "Amiga Chaos Engine-inspired top-down maze shooter written in Blood and compiled to WebAssembly.",
+  "view_w": 480,
+  "view_h": 300,
+  "year": 1993,
+  "sub": "Steam, brass, and a maze that only opens when the nodes go live.",
+  "spec": "Blood · WASM · 480×300 · 3 worlds",
+  "keys": "WASD/arrows move · IJKL aim · Space fire · X special · P partner · R restart · N next world",
+  "blurb": "Run a pair of original steampunk mercenaries through brick foundries and clockwork vaults, capture the nodes, smash the spawners, and walk out when the exit unlocks.",
+  "root_attr": "data-chaosengine-root",
+  "canvas_attr": "data-ce-canvas",
+  "restart_attr": "data-ce-restart"
+}

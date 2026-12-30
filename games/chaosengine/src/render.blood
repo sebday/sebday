@@ -1,0 +1,524 @@
+namespace chaosengine
+
+fn put_px(mut fb: [u8], x: i32, y: i32, r: u8, g: u8, b: u8) {
+    if x < 0i32 || y < 0i32 || x >= VIEW_W.to_i32() || y >= VIEW_H.to_i32() {
+        return
+    }
+    let idx = (y.to_u64() * VIEW_W + x.to_u64()) * 4u64
+    fb[idx] = r
+    fb[idx + 1u64] = g
+    fb[idx + 2u64] = b
+    fb[idx + 3u64] = 255u8
+}
+
+fn blend_px(mut fb: [u8], x: i32, y: i32, r: u8, g: u8, b: u8, alpha: u32) {
+    if x < 0i32 || y < 0i32 || x >= VIEW_W.to_i32() || y >= VIEW_H.to_i32() {
+        return
+    }
+    let idx = (y.to_u64() * VIEW_W + x.to_u64()) * 4u64
+    let inv = 255u32 - alpha
+    fb[idx] = ((fb[idx].to_u32() * inv + r.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 1u64] = ((fb[idx + 1u64].to_u32() * inv + g.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 2u64] = ((fb[idx + 2u64].to_u32() * inv + b.to_u32() * alpha) / 255u32).to_u8()
+    fb[idx + 3u64] = 255u8
+}
+
+fn fill_rect(mut fb: [u8], x0: i32, y0: i32, w: i32, h: i32, r: u8, g: u8, b: u8) {
+    let dy = 0i32
+    while dy < h {
+        let dx = 0i32
+        while dx < w {
+            put_px(mut fb, x0 + dx, y0 + dy, r, g, b)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn fill_rect_alpha(mut fb: [u8], x0: i32, y0: i32, w: i32, h: i32, r: u8, g: u8, b: u8, alpha: u32) {
+    let dy = 0i32
+    while dy < h {
+        let dx = 0i32
+        while dx < w {
+            blend_px(mut fb, x0 + dx, y0 + dy, r, g, b, alpha)
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn draw_disc(mut fb: [u8], cx: i32, cy: i32, rad: i32, r: u8, g: u8, b: u8) {
+    let r2 = rad * rad
+    let dy = -rad
+    while dy <= rad {
+        let dx = -rad
+        while dx <= rad {
+            if dx * dx + dy * dy <= r2 {
+                put_px(mut fb, cx + dx, cy + dy, r, g, b)
+            }
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn draw_ring(mut fb: [u8], cx: i32, cy: i32, rad: i32, thick: i32, r: u8, g: u8, b: u8, alpha: u32) {
+    let r_out = rad * rad
+    let r_in_v = if rad - thick > 0i32 { rad - thick } else { 0i32 }
+    let r_in = r_in_v * r_in_v
+    let dy = -rad
+    while dy <= rad {
+        let dx = -rad
+        while dx <= rad {
+            let d2 = dx * dx + dy * dy
+            if d2 <= r_out && d2 >= r_in {
+                blend_px(mut fb, cx + dx, cy + dy, r, g, b, alpha)
+            }
+            dx = dx + 1i32
+        }
+        dy = dy + 1i32
+    }
+}
+
+fn glyph_row(ch: u8, row: i32) -> u8 {
+    match ch {
+        48u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 19u8, 3i32 => 21u8, 4i32 => 25u8, 5i32 => 17u8, _ => 14u8 },
+        49u8 => match row { 0i32 => 4u8, 1i32 => 12u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 14u8 },
+        50u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 1u8, 3i32 => 6u8, 4i32 => 8u8, 5i32 => 16u8, _ => 31u8 },
+        51u8 => match row { 0i32 => 30u8, 1i32 => 1u8, 2i32 => 1u8, 3i32 => 14u8, 4i32 => 1u8, 5i32 => 17u8, _ => 14u8 },
+        52u8 => match row { 0i32 => 2u8, 1i32 => 6u8, 2i32 => 10u8, 3i32 => 18u8, 4i32 => 31u8, 5i32 => 2u8, _ => 2u8 },
+        53u8 => match row { 0i32 => 31u8, 1i32 => 16u8, 2i32 => 30u8, 3i32 => 1u8, 4i32 => 1u8, 5i32 => 17u8, _ => 14u8 },
+        54u8 => match row { 0i32 => 14u8, 1i32 => 16u8, 2i32 => 30u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        55u8 => match row { 0i32 => 31u8, 1i32 => 1u8, 2i32 => 2u8, 3i32 => 4u8, 4i32 => 8u8, 5i32 => 8u8, _ => 8u8 },
+        56u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 14u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        57u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 15u8, 4i32 => 1u8, 5i32 => 2u8, _ => 12u8 },
+        33u8 => match row { 0i32 => 4u8, 1i32 => 4u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 0u8, _ => 4u8 },
+        45u8 => match row { 0i32 => 0u8, 1i32 => 0u8, 2i32 => 0u8, 3i32 => 14u8, 4i32 => 0u8, 5i32 => 0u8, _ => 0u8 },
+        47u8 => match row { 0i32 => 1u8, 1i32 => 2u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 8u8, 5i32 => 16u8, _ => 16u8 },
+        58u8 => match row { 0i32 => 0u8, 1i32 => 4u8, 2i32 => 0u8, 3i32 => 0u8, 4i32 => 4u8, 5i32 => 0u8, _ => 0u8 },
+        65u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 31u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        66u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 30u8, 4i32 => 17u8, 5i32 => 17u8, _ => 30u8 },
+        67u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 16u8, 3i32 => 16u8, 4i32 => 16u8, 5i32 => 17u8, _ => 14u8 },
+        68u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 30u8 },
+        69u8 => match row { 0i32 => 31u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 30u8, 4i32 => 16u8, 5i32 => 16u8, _ => 31u8 },
+        70u8 => match row { 0i32 => 31u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 30u8, 4i32 => 16u8, 5i32 => 16u8, _ => 16u8 },
+        71u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 16u8, 3i32 => 23u8, 4i32 => 17u8, 5i32 => 17u8, _ => 15u8 },
+        72u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 31u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        73u8 => match row { 0i32 => 14u8, 1i32 => 4u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 14u8 },
+        74u8 => match row { 0i32 => 7u8, 1i32 => 2u8, 2i32 => 2u8, 3i32 => 2u8, 4i32 => 2u8, 5i32 => 18u8, _ => 12u8 },
+        75u8 => match row { 0i32 => 17u8, 1i32 => 18u8, 2i32 => 20u8, 3i32 => 24u8, 4i32 => 20u8, 5i32 => 18u8, _ => 17u8 },
+        76u8 => match row { 0i32 => 16u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 16u8, 4i32 => 16u8, 5i32 => 16u8, _ => 31u8 },
+        77u8 => match row { 0i32 => 17u8, 1i32 => 27u8, 2i32 => 21u8, 3i32 => 21u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        78u8 => match row { 0i32 => 17u8, 1i32 => 25u8, 2i32 => 21u8, 3i32 => 19u8, 4i32 => 17u8, 5i32 => 17u8, _ => 17u8 },
+        79u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        80u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 30u8, 4i32 => 16u8, 5i32 => 16u8, _ => 16u8 },
+        81u8 => match row { 0i32 => 14u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 21u8, 5i32 => 18u8, _ => 13u8 },
+        82u8 => match row { 0i32 => 30u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 30u8, 4i32 => 20u8, 5i32 => 18u8, _ => 17u8 },
+        83u8 => match row { 0i32 => 15u8, 1i32 => 16u8, 2i32 => 16u8, 3i32 => 14u8, 4i32 => 1u8, 5i32 => 1u8, _ => 30u8 },
+        84u8 => match row { 0i32 => 31u8, 1i32 => 4u8, 2i32 => 4u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 4u8 },
+        85u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 17u8, _ => 14u8 },
+        86u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 17u8, 4i32 => 17u8, 5i32 => 10u8, _ => 4u8 },
+        87u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 17u8, 3i32 => 21u8, 4i32 => 21u8, 5i32 => 27u8, _ => 17u8 },
+        88u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 10u8, 3i32 => 4u8, 4i32 => 10u8, 5i32 => 17u8, _ => 17u8 },
+        89u8 => match row { 0i32 => 17u8, 1i32 => 17u8, 2i32 => 10u8, 3i32 => 4u8, 4i32 => 4u8, 5i32 => 4u8, _ => 4u8 },
+        90u8 => match row { 0i32 => 31u8, 1i32 => 1u8, 2i32 => 2u8, 3i32 => 4u8, 4i32 => 8u8, 5i32 => 16u8, _ => 31u8 },
+        _ => 0u8,
+    }
+}
+
+fn draw_char(mut fb: [u8], x: i32, y: i32, ch: u8, scale: i32, r: u8, g: u8, b: u8) {
+    let row = 0i32
+    while row < 7i32 {
+        let bits = glyph_row(ch, row)
+        let col = 0i32
+        while col < 5i32 {
+            let mask = 16u8 >> col.to_u8()
+            if (bits & mask) != 0u8 {
+                fill_rect(mut fb, x + col * scale, y + row * scale, scale, scale, r, g, b)
+            }
+            col = col + 1i32
+        }
+        row = row + 1i32
+    }
+}
+
+fn draw_bytes(mut fb: [u8], x: i32, y: i32, text: [u8], scale: i32, r: u8, g: u8, b: u8) {
+    let cx = x
+    for i in 0u64..text.len() {
+        let ch = text[i]
+        if ch != 32u8 {
+            draw_char(mut fb, cx + 1i32, y + 1i32, ch, scale, 12u8, 8u8, 6u8)
+            draw_char(mut fb, cx, y, ch, scale, r, g, b)
+        }
+        cx = cx + 6i32 * scale
+    }
+}
+
+fn draw_uint(mut fb: [u8], x: i32, y: i32, val: u32, min_digits: i32, scale: i32, r: u8, g: u8, b: u8) {
+    let digits: [u8; 10] = [48u8; 10]
+    let len = 0i32
+    let v = val
+    if v == 0u32 {
+        digits[0u64] = 48u8
+        len = 1i32
+    } else {
+        while v > 0u32 && len < 10i32 {
+            digits[len.to_u64()] = (48u32 + (v % 10u32)).to_u8()
+            v = v / 10u32
+            len = len + 1i32
+        }
+    }
+    while len < min_digits && len < 10i32 {
+        digits[len.to_u64()] = 48u8
+        len = len + 1i32
+    }
+    let cx = x
+    let i = len - 1i32
+    while i >= 0i32 {
+        let ch = digits[i.to_u64()]
+        draw_char(mut fb, cx + 1i32, y + 1i32, ch, scale, 12u8, 8u8, 6u8)
+        draw_char(mut fb, cx, y, ch, scale, r, g, b)
+        cx = cx + 6i32 * scale
+        i = i - 1i32
+    }
+}
+
+fn draw_brick_tile(mut fb: [u8], sx: i32, sy: i32, tx: i32, ty: i32, metal: bool) {
+    let h = hash2d(tx.to_u32(), ty.to_u32(), 91u32)
+    if metal {
+        let base = 78u8 + ((h >> 3u32) & 18u32).to_u8()
+        fill_rect(mut fb, sx, sy, 16i32, 16i32, base, (base.to_u32() - 8u32).to_u8(), (base.to_u32() - 18u32).to_u8())
+        fill_rect(mut fb, sx, sy, 16i32, 1i32, 150u8, 138u8, 96u8)
+        fill_rect(mut fb, sx, sy + 15i32, 16i32, 1i32, 42u8, 36u8, 28u8)
+        put_px(mut fb, sx + 3i32, sy + 3i32, 210u8, 190u8, 120u8)
+        put_px(mut fb, sx + 12i32, sy + 3i32, 210u8, 190u8, 120u8)
+        put_px(mut fb, sx + 3i32, sy + 12i32, 210u8, 190u8, 120u8)
+        put_px(mut fb, sx + 12i32, sy + 12i32, 210u8, 190u8, 120u8)
+    } else {
+        let shade = ((h >> 2u32) & 20u32).to_u8()
+        fill_rect(mut fb, sx, sy, 16i32, 16i32, 92u8 + shade, 48u8 + shade / 2u8, 36u8)
+        fill_rect(mut fb, sx, sy + 7i32, 16i32, 1i32, 58u8, 30u8, 24u8)
+        let off = if (ty & 1i32) == 0i32 { 0i32 } else { 8i32 }
+        fill_rect(mut fb, sx + off, sy, 1i32, 7i32, 58u8, 30u8, 24u8)
+        fill_rect(mut fb, sx + ((off + 8i32) & 15i32), sy + 8i32, 1i32, 8i32, 58u8, 30u8, 24u8)
+        put_px(mut fb, sx + 2i32, sy + 2i32, 130u8, 78u8, 54u8)
+    }
+}
+
+fn draw_floor_tile(mut fb: [u8], sx: i32, sy: i32, tx: i32, ty: i32) {
+    let h = hash2d(tx.to_u32(), ty.to_u32(), 17u32)
+    let grit = ((h >> 4u32) & 12u32).to_u8()
+    fill_rect(mut fb, sx, sy, 16i32, 16i32, 46u8 + grit, 38u8 + grit / 2u8, 30u8)
+    if (h & 7u32) == 0u32 {
+        put_px(mut fb, sx + 4i32, sy + 9i32, 70u8, 58u8, 42u8)
+    }
+    if (h & 11u32) == 3u32 {
+        put_px(mut fb, sx + 11i32, sy + 5i32, 34u8, 28u8, 22u8)
+    }
+}
+
+fn draw_node_tile(s: GameState, mut fb: [u8], sx: i32, sy: i32) {
+    draw_floor_tile(mut fb, sx, sy, 0i32, 0i32)
+    let pulse = (140.0f32 + 80.0f32 * std.f32.sin(s.time * 6.0f32)).to_u8()
+    draw_disc(mut fb, sx + 8i32, sy + 8i32, 6i32, 28u8, 70u8, 92u8)
+    draw_disc(mut fb, sx + 8i32, sy + 8i32, 4i32, 40u8, pulse, 230u8)
+    put_px(mut fb, sx + 8i32, sy + 8i32, 230u8, 255u8, 255u8)
+}
+
+fn draw_exit_tile(s: GameState, mut fb: [u8], sx: i32, sy: i32) {
+    draw_floor_tile(mut fb, sx, sy, 1i32, 1i32)
+    if s.exit_open {
+        let pulse = (160.0f32 + 70.0f32 * std.f32.sin(s.time * 8.0f32)).to_u8()
+        fill_rect(mut fb, sx + 3i32, sy + 2i32, 10i32, 12i32, 40u8, pulse, 90u8)
+        fill_rect(mut fb, sx + 5i32, sy + 4i32, 6i32, 8i32, 180u8, 255u8, 160u8)
+    } else {
+        fill_rect(mut fb, sx + 3i32, sy + 2i32, 10i32, 12i32, 70u8, 42u8, 28u8)
+        fill_rect(mut fb, sx + 5i32, sy + 4i32, 6i32, 8i32, 36u8, 22u8, 16u8)
+    }
+}
+
+fn draw_door_tile(mut fb: [u8], sx: i32, sy: i32) {
+    fill_rect(mut fb, sx, sy, 16i32, 16i32, 96u8, 62u8, 28u8)
+    fill_rect(mut fb, sx + 2i32, sy + 1i32, 12i32, 14i32, 128u8, 84u8, 36u8)
+    fill_rect(mut fb, sx + 7i32, sy + 7i32, 3i32, 3i32, 220u8, 180u8, 60u8)
+}
+
+fn draw_spawner_tile(s: GameState, mut fb: [u8], sx: i32, sy: i32, flash: bool) {
+    let pulse = ((s.time * 9.0f32).to_i32() & 1i32) == 0i32
+    fill_rect(mut fb, sx + 1i32, sy + 1i32, 14i32, 14i32, if flash { 255u8 } else { 88u8 }, 36u8, 28u8)
+    draw_disc(mut fb, sx + 8i32, sy + 8i32, 5i32, if pulse { 220u8 } else { 160u8 }, 48u8, 32u8)
+    put_px(mut fb, sx + 8i32, sy + 7i32, 255u8, 210u8, 80u8)
+}
+
+priv fn draw_merc(mut fb: [u8], cx: i32, cy: i32, aim: u8, walk: f32, partner: bool, flash: bool) {
+    let coat_r = if partner { 48u8 } else { 168u8 }
+    let coat_g = if partner { 92u8 } else { 78u8 }
+    let coat_b = if partner { 78u8 } else { 36u8 }
+    let step = ((walk * 2.0f32).to_i32() & 1i32)
+    if flash {
+        draw_disc(mut fb, cx, cy, 7i32, 255u8, 255u8, 255u8)
+        return
+    }
+    fill_rect(mut fb, cx - 3i32, cy + 3i32, 3i32, 4i32 + step, 42u8, 32u8, 24u8)
+    fill_rect(mut fb, cx + 1i32, cy + 3i32, 3i32, 5i32 - step, 42u8, 32u8, 24u8)
+    fill_rect(mut fb, cx - 4i32, cy - 2i32, 8i32, 7i32, coat_r, coat_g, coat_b)
+    fill_rect(mut fb, cx - 3i32, cy - 6i32, 6i32, 5i32, 214u8, 176u8, 132u8)
+    fill_rect(mut fb, cx - 4i32, cy - 8i32, 8i32, 3i32, 62u8, 48u8, 32u8)
+    put_px(mut fb, cx - 1i32, cy - 4i32, 30u8, 24u8, 18u8)
+    put_px(mut fb, cx + 2i32, cy - 4i32, 30u8, 24u8, 18u8)
+    let gx = cx + (dir_dx(aim) * 7.0f32).to_i32()
+    let gy = cy + (dir_dy(aim) * 7.0f32).to_i32()
+    fill_rect(mut fb, gx - 1i32, gy - 1i32, 3i32, 3i32, 190u8, 190u8, 200u8)
+}
+
+fn draw_monster(mut fb: [u8], e: Enemy, sx: i32, sy: i32, time: f32) {
+    let flash = e.hit_flash > 0.0f32
+    if e.kind == MON_BOSS {
+        draw_disc(mut fb, sx, sy, 12i32, if flash { 255u8 } else { 92u8 }, 48u8, 28u8)
+        draw_disc(mut fb, sx, sy, 8i32, 160u8, 72u8, 32u8)
+        fill_rect(mut fb, sx - 10i32, sy - 4i32, 4i32, 8i32, 70u8, 70u8, 78u8)
+        fill_rect(mut fb, sx + 6i32, sy - 4i32, 4i32, 8i32, 70u8, 70u8, 78u8)
+        put_px(mut fb, sx - 3i32, sy - 2i32, 255u8, 80u8, 40u8)
+        put_px(mut fb, sx + 3i32, sy - 2i32, 255u8, 80u8, 40u8)
+        let bar = (e.hp * 20i32) / e.max_hp
+        fill_rect(mut fb, sx - 10i32, sy - 16i32, 20i32, 2i32, 40u8, 16u8, 12u8)
+        fill_rect(mut fb, sx - 10i32, sy - 16i32, bar, 2i32, 255u8, 72u8, 48u8)
+    } else if e.kind == MON_BRUTE {
+        fill_rect(mut fb, sx - 6i32, sy - 6i32, 12i32, 12i32, if flash { 255u8 } else { 110u8 }, 64u8, 40u8)
+        fill_rect(mut fb, sx - 4i32, sy - 8i32, 8i32, 4i32, 70u8, 70u8, 76u8)
+        put_px(mut fb, sx - 2i32, sy - 2i32, 255u8, 200u8, 60u8)
+        put_px(mut fb, sx + 2i32, sy - 2i32, 255u8, 200u8, 60u8)
+    } else if e.kind == MON_GUNNER {
+        draw_disc(mut fb, sx, sy, 6i32, if flash { 255u8 } else { 72u8 }, 96u8, 58u8)
+        fill_rect(mut fb, sx + (dir_dx(e.aim) * 6.0f32).to_i32() - 1i32, sy + (dir_dy(e.aim) * 6.0f32).to_i32() - 1i32, 3i32, 3i32, 200u8, 200u8, 80u8)
+        put_px(mut fb, sx - 2i32, sy - 1i32, 20u8, 20u8, 16u8)
+        put_px(mut fb, sx + 2i32, sy - 1i32, 20u8, 20u8, 16u8)
+    } else {
+        let bob = (std.f32.sin(time * 8.0f32 + e.wander) * 1.5f32).to_i32()
+        draw_disc(mut fb, sx, sy + bob, 5i32, if flash { 255u8 } else { 148u8 }, 86u8, 36u8)
+        put_px(mut fb, sx - 2i32, sy - 1i32 + bob, 30u8, 18u8, 12u8)
+        put_px(mut fb, sx + 2i32, sy - 1i32 + bob, 30u8, 18u8, 12u8)
+        fill_rect(mut fb, sx - 4i32, sy + 3i32 + bob, 2i32, 3i32, 90u8, 50u8, 24u8)
+        fill_rect(mut fb, sx + 2i32, sy + 3i32 + bob, 2i32, 3i32, 90u8, 50u8, 24u8)
+    }
+}
+
+fn draw_pickup(mut fb: [u8], p: Pickup, sx: i32, sy: i32) {
+    let bob = (std.f32.sin(p.age * 6.0f32) * 1.6f32).to_i32()
+    match p.kind {
+        0u8 => {
+            draw_disc(mut fb, sx, sy + bob, 4i32, 220u8, 176u8, 40u8)
+            put_px(mut fb, sx, sy + bob, 255u8, 230u8, 120u8)
+        },
+        1u8 => {
+            fill_rect(mut fb, sx - 3i32, sy - 2i32 + bob, 6i32, 5i32, 196u8, 72u8, 48u8)
+            fill_rect(mut fb, sx - 2i32, sy - 3i32 + bob, 4i32, 2i32, 230u8, 210u8, 160u8)
+        },
+        2u8 => {
+            fill_rect(mut fb, sx - 4i32, sy - 1i32 + bob, 8i32, 3i32, 180u8, 190u8, 210u8)
+            fill_rect(mut fb, sx + 2i32, sy - 2i32 + bob, 3i32, 5i32, 90u8, 70u8, 40u8)
+        },
+        _ => {
+            fill_rect(mut fb, sx - 1i32, sy - 4i32 + bob, 2i32, 8i32, 230u8, 200u8, 70u8)
+            fill_rect(mut fb, sx - 1i32, sy - 4i32 + bob, 5i32, 2i32, 230u8, 200u8, 70u8)
+            put_px(mut fb, sx + 3i32, sy - 1i32 + bob, 230u8, 200u8, 70u8)
+        },
+    }
+}
+
+fn world_to_sx(s: GameState, x: f32, ox: i32) -> i32 {
+    (x - s.cam_x).to_i32() + ox
+}
+
+fn world_to_sy(s: GameState, y: f32, oy: i32) -> i32 {
+    (y - s.cam_y).to_i32() + HUD_H + oy
+}
+
+fn draw_hud(s: GameState, mut fb: [u8]) {
+    fill_rect(mut fb, 0i32, 0i32, VIEW_W.to_i32(), HUD_H, 22u8, 16u8, 12u8)
+    fill_rect(mut fb, 0i32, HUD_H - 1i32, VIEW_W.to_i32(), 1i32, 168u8, 112u8, 48u8)
+    let l_sc: [u8; 5] = [83u8, 67u8, 79u8, 82u8, 69u8]
+    draw_bytes(mut fb, 6i32, 3i32, l_sc, 1i32, 230u8, 190u8, 90u8)
+    draw_uint(mut fb, 40i32, 3i32, s.score, 6i32, 1i32, 245u8, 236u8, 210u8)
+    let l_hp: [u8; 2] = [72u8, 80u8]
+    draw_bytes(mut fb, 92i32, 3i32, l_hp, 1i32, 255u8, 96u8, 72u8)
+    draw_uint(mut fb, 108i32, 3i32, if s.player.hp > 0i32 { s.player.hp.to_u32() } else { 0u32 }, 1i32, 1i32, 255u8, 180u8, 150u8)
+    let l_nd: [u8; 5] = [78u8, 79u8, 68u8, 69u8, 83u8]
+    draw_bytes(mut fb, 128i32, 3i32, l_nd, 1i32, 80u8, 220u8, 230u8)
+    draw_uint(mut fb, 162i32, 3i32, s.nodes_left, 1i32, 1i32, 180u8, 245u8, 255u8)
+    let l_gd: [u8; 4] = [71u8, 79u8, 76u8, 68u8]
+    draw_bytes(mut fb, 180i32, 3i32, l_gd, 1i32, 240u8, 200u8, 60u8)
+    draw_uint(mut fb, 208i32, 3i32, s.gold, 2i32, 1i32, 255u8, 230u8, 120u8)
+    let l_ky: [u8; 3] = [75u8, 69u8, 89u8]
+    draw_bytes(mut fb, 232i32, 3i32, l_ky, 1i32, 230u8, 200u8, 80u8)
+    draw_uint(mut fb, 254i32, 3i32, s.keys, 1i32, 1i32, 255u8, 230u8, 140u8)
+    let l_wp: [u8; 3] = [87u8, 80u8, 78u8]
+    draw_bytes(mut fb, 272i32, 3i32, l_wp, 1i32, 190u8, 200u8, 220u8)
+    draw_uint(mut fb, 294i32, 3i32, s.weapon_tier, 1i32, 1i32, 230u8, 236u8, 255u8)
+    let l_lv: [u8; 2] = [76u8, 86u8]
+    draw_bytes(mut fb, 312i32, 3i32, l_lv, 1i32, 210u8, 170u8, 90u8)
+    draw_uint(mut fb, 328i32, 3i32, s.lives, 1i32, 1i32, 255u8, 220u8, 160u8)
+    let l_wd: [u8; 2] = [87u8, 68u8]
+    draw_bytes(mut fb, 348i32, 3i32, l_wd, 1i32, 180u8, 200u8, 160u8)
+    draw_uint(mut fb, 364i32, 3i32, s.world + 1u32, 1i32, 1i32, 220u8, 240u8, 200u8)
+    if s.player.special_cd <= 0.0f32 {
+        let l_sp: [u8; 4] = [83u8, 80u8, 69u8, 67u8]
+        draw_bytes(mut fb, 384i32, 3i32, l_sp, 1i32, 140u8, 230u8, 255u8)
+    }
+    if s.exit_open {
+        let l_ex: [u8; 4] = [69u8, 88u8, 73u8, 84u8]
+        draw_bytes(mut fb, 430i32, 3i32, l_ex, 1i32, 120u8, 255u8, 140u8)
+    } else if s.partner_on {
+        let l_pt: [u8; 3] = [65u8, 73u8, 68u8]
+        draw_bytes(mut fb, 436i32, 3i32, l_pt, 1i32, 120u8, 200u8, 150u8)
+    }
+
+    let hp_w = 70i32
+    fill_rect(mut fb, 6i32, 14i32, hp_w, 5i32, 40u8, 18u8, 14u8)
+    let fill = if s.player.max_hp > 0i32 { (s.player.hp * hp_w) / s.player.max_hp } else { 0i32 }
+    if fill > 0i32 {
+        fill_rect(mut fb, 6i32, 14i32, fill, 5i32, 210u8, 64u8, 42u8)
+    }
+}
+
+fn draw_banner(s: GameState, mut fb: [u8]) {
+    if s.phase == PHASE_INTRO {
+        fill_rect_alpha(mut fb, 70i32, 118i32, 340i32, 52i32, 18u8, 12u8, 8u8, 210u32)
+        fill_rect(mut fb, 70i32, 118i32, 340i32, 2i32, 200u8, 140u8, 50u8)
+        let title: [u8; 12] = [67u8, 72u8, 65u8, 79u8, 83u8, 32u8, 69u8, 78u8, 71u8, 73u8, 78u8, 69u8]
+        draw_bytes(mut fb, 168i32, 128i32, title, 1i32, 255u8, 210u8, 90u8)
+        if s.world == 0u32 {
+            let n: [u8; 13] = [66u8, 82u8, 65u8, 83u8, 83u8, 32u8, 70u8, 79u8, 85u8, 78u8, 68u8, 82u8, 89u8]
+            draw_bytes(mut fb, 186i32, 146i32, n, 1i32, 230u8, 200u8, 140u8)
+        } else if s.world == 1u32 {
+            let n: [u8; 14] = [67u8, 76u8, 79u8, 67u8, 75u8, 87u8, 79u8, 82u8, 75u8, 32u8, 86u8, 65u8, 85u8, 76u8]
+            draw_bytes(mut fb, 180i32, 146i32, n, 1i32, 230u8, 200u8, 140u8)
+        } else {
+            let n: [u8; 11] = [69u8, 78u8, 71u8, 73u8, 78u8, 69u8, 32u8, 67u8, 79u8, 82u8, 69u8]
+            draw_bytes(mut fb, 198i32, 146i32, n, 1i32, 230u8, 200u8, 140u8)
+        }
+    } else if s.phase == PHASE_WORLD_CLEAR {
+        fill_rect_alpha(mut fb, 90i32, 120i32, 300i32, 44i32, 12u8, 22u8, 14u8, 215u32)
+        let n: [u8; 10] = [87u8, 79u8, 82u8, 76u8, 68u8, 32u8, 67u8, 76u8, 69u8, 65u8]
+        draw_bytes(mut fb, 168i32, 134i32, n, 2i32, 140u8, 255u8, 160u8)
+    } else if s.phase == PHASE_GAME_OVER {
+        fill_rect_alpha(mut fb, 100i32, 118i32, 280i32, 48i32, 28u8, 8u8, 8u8, 220u32)
+        let n: [u8; 9] = [71u8, 65u8, 77u8, 69u8, 32u8, 79u8, 86u8, 69u8, 82u8]
+        draw_bytes(mut fb, 168i32, 134i32, n, 2i32, 255u8, 86u8, 72u8)
+    } else if s.phase == PHASE_VICTORY {
+        fill_rect_alpha(mut fb, 80i32, 118i32, 320i32, 48i32, 16u8, 18u8, 10u8, 220u32)
+        let n: [u8; 13] = [69u8, 78u8, 71u8, 73u8, 78u8, 69u8, 32u8, 83u8, 84u8, 79u8, 80u8, 80u8, 69u8]
+        draw_bytes(mut fb, 150i32, 134i32, n, 2i32, 255u8, 220u8, 90u8)
+    }
+}
+
+pub fn render_frame(s: GameState, mut fb: [u8]) {
+    if fb.len() < VIEW_W * VIEW_H * 4u64 {
+        return
+    }
+    let ox = if s.shake > 0.0f32 { (std.f32.sin(s.time * 61.0f32) * 3.0f32).to_i32() } else { 0i32 }
+    let oy = if s.shake > 0.0f32 { (std.f32.cos(s.time * 53.0f32) * 2.0f32).to_i32() } else { 0i32 }
+
+    fill_rect(mut fb, 0i32, 0i32, VIEW_W.to_i32(), VIEW_H.to_i32(), 18u8, 14u8, 12u8)
+
+    let tx0 = (s.cam_x / 16.0f32).to_i32() - 1i32
+    let ty0 = (s.cam_y / 16.0f32).to_i32() - 1i32
+    let tx1 = tx0 + 33i32
+    let ty1 = ty0 + 20i32
+    let ty = ty0
+    while ty <= ty1 {
+        let tx = tx0
+        while tx <= tx1 {
+            let sx = (tx * 16i32) - s.cam_x.to_i32() + ox
+            let sy = (ty * 16i32) - s.cam_y.to_i32() + HUD_H + oy
+            let t = tile_at(s, tx, ty)
+            if t == TILE_BRICK {
+                draw_brick_tile(mut fb, sx, sy, tx, ty, false)
+            } else if t == TILE_METAL {
+                draw_brick_tile(mut fb, sx, sy, tx, ty, true)
+            } else if t == TILE_DOOR {
+                draw_door_tile(mut fb, sx, sy)
+            } else if t == TILE_NODE {
+                draw_node_tile(s, mut fb, sx, sy)
+            } else if t == TILE_EXIT {
+                draw_exit_tile(s, mut fb, sx, sy)
+            } else if t == TILE_SPAWNER {
+                let fl = false
+                for i in 0u64..s.spawners.len() {
+                    if s.spawners[i].active {
+                        let dx = s.spawners[i].x - (tx.to_f32() * 16.0f32 + 8.0f32)
+                        let dy = s.spawners[i].y - (ty.to_f32() * 16.0f32 + 8.0f32)
+                        if dx * dx + dy * dy < 4.0f32 {
+                            fl = s.spawners[i].hit_flash > 0.0f32
+                        }
+                    }
+                }
+                draw_spawner_tile(s, mut fb, sx, sy, fl)
+            } else {
+                draw_floor_tile(mut fb, sx, sy, tx, ty)
+            }
+            tx = tx + 1i32
+        }
+        ty = ty + 1i32
+    }
+
+    for i in 0u64..s.pickups.len() {
+        if s.pickups[i].active {
+            draw_pickup(mut fb, s.pickups[i], world_to_sx(s, s.pickups[i].x, ox), world_to_sy(s, s.pickups[i].y, oy))
+        }
+    }
+
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active {
+            draw_monster(mut fb, s.enemies[i], world_to_sx(s, s.enemies[i].x, ox), world_to_sy(s, s.enemies[i].y, oy), s.time)
+        }
+    }
+
+    if s.partner_on && s.partner.alive {
+        draw_merc(mut fb, world_to_sx(s, s.partner.x, ox), world_to_sy(s, s.partner.y, oy), s.partner.aim, s.partner.walk, true, false)
+    }
+    if s.player.alive {
+        let blink = s.player.invuln > 0.0f32 && (((s.time * 16.0f32).to_i32() & 1i32) == 0i32)
+        if !blink {
+            draw_merc(mut fb, world_to_sx(s, s.player.x, ox), world_to_sy(s, s.player.y, oy), s.player.aim, s.player.walk, false, false)
+        }
+    }
+
+    for i in 0u64..s.bullets.len() {
+        if s.bullets[i].active {
+            let bx = world_to_sx(s, s.bullets[i].x, ox)
+            let by = world_to_sy(s, s.bullets[i].y, oy)
+            fill_rect(mut fb, bx - 1i32, by - 1i32, 3i32, 3i32, 255u8, 220u8, 90u8)
+            put_px(mut fb, bx, by, 255u8, 255u8, 220u8)
+        }
+    }
+    for i in 0u64..s.ebullets.len() {
+        if s.ebullets[i].active {
+            let bx = world_to_sx(s, s.ebullets[i].x, ox)
+            let by = world_to_sy(s, s.ebullets[i].y, oy)
+            fill_rect(mut fb, bx - 1i32, by - 1i32, 3i32, 3i32, 255u8, 80u8, 48u8)
+        }
+    }
+
+    for i in 0u64..s.particles.len() {
+        if s.particles[i].active {
+            let p = s.particles[i]
+            let px = world_to_sx(s, p.x, ox)
+            let py = world_to_sy(s, p.y, oy)
+            fill_rect(mut fb, px, py, p.size, p.size, p.r, p.g, p.b)
+        }
+    }
+
+    if s.special_wave > 0.0f32 {
+        let rad = (s.special_wave * 54.0f32).to_i32()
+        let alpha = ((1.0f32 - s.special_wave) * 210.0f32).to_u32()
+        draw_ring(mut fb, world_to_sx(s, s.special_x, ox), world_to_sy(s, s.special_y, oy), rad, 3i32, 160u8, 230u8, 255u8, alpha)
+    }
+
+    if s.flash > 0.02f32 {
+        fill_rect_alpha(mut fb, 0i32, HUD_H, VIEW_W.to_i32(), VIEW_H.to_i32() - HUD_H, 255u8, 80u8, 50u8, (s.flash * 140.0f32).to_u32())
+    }
+
+    draw_hud(s, mut fb)
+    draw_banner(s, mut fb)
+}

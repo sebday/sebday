@@ -1,0 +1,298 @@
+namespace settlers
+
+pub const VIEW_W: u64 = 640u64
+pub const VIEW_H: u64 = 400u64
+pub const MAP_W: i32 = 24i32
+pub const MAP_H: i32 = 18i32
+pub const MAP_N: u64 = 432u64
+pub const TILE_HW: i32 = 15i32
+pub const TILE_HH: i32 = 8i32
+
+pub const TERRAIN_GRASS: u8 = 0u8
+pub const TERRAIN_FOREST: u8 = 1u8
+pub const TERRAIN_STONE: u8 = 2u8
+pub const TERRAIN_WATER: u8 = 3u8
+pub const TERRAIN_DIRT: u8 = 4u8
+
+pub const BLD_NONE: u8 = 0u8
+pub const BLD_HQ: u8 = 1u8
+pub const BLD_WOODCUTTER: u8 = 2u8
+pub const BLD_FORESTER: u8 = 3u8
+pub const BLD_SAWMILL: u8 = 4u8
+pub const BLD_QUARRY: u8 = 5u8
+pub const BLD_BARRACKS: u8 = 6u8
+pub const BLD_TOWER: u8 = 7u8
+pub const BLD_ROAD: u8 = 8u8
+
+pub const GOOD_NONE: u8 = 0u8
+pub const GOOD_LOG: u8 = 1u8
+pub const GOOD_STONE: u8 = 2u8
+pub const GOOD_PLANK: u8 = 3u8
+
+pub const OWNER_NONE: u8 = 255u8
+pub const OWNER_P0: u8 = 0u8
+pub const OWNER_P1: u8 = 1u8
+
+pub const UNIT_WORKER: u8 = 0u8
+pub const UNIT_BUILDER: u8 = 1u8
+pub const UNIT_SOLDIER: u8 = 2u8
+
+pub const JOB_IDLE: u8 = 0u8
+pub const JOB_GOTO: u8 = 1u8
+pub const JOB_WORK: u8 = 2u8
+pub const JOB_HARVEST: u8 = 3u8
+pub const JOB_RETURN: u8 = 4u8
+pub const JOB_CARRY: u8 = 5u8
+pub const JOB_BUILD: u8 = 6u8
+pub const JOB_MARCH: u8 = 7u8
+
+pub const PHASE_PLAYING: u32 = 0u32
+pub const PHASE_PAUSED: u32 = 1u32
+pub const PHASE_WON: u32 = 2u32
+pub const PHASE_LOST: u32 = 3u32
+
+pub const INPUT_LEFT: u32 = 1u32
+pub const INPUT_RIGHT: u32 = 2u32
+pub const INPUT_UP: u32 = 4u32
+pub const INPUT_DOWN: u32 = 8u32
+pub const INPUT_PAUSE: u32 = 16u32
+
+pub const PTR_LEFT: u32 = 1u32
+pub const PTR_RIGHT: u32 = 2u32
+
+pub const SFX_PLACE: u32 = 1u32
+pub const SFX_CHOP: u32 = 2u32
+pub const SFX_BUILD: u32 = 4u32
+pub const SFX_CARRY: u32 = 8u32
+pub const SFX_TRAIN: u32 = 16u32
+pub const SFX_WIN: u32 = 32u32
+pub const SFX_LOSE: u32 = 64u32
+pub const SFX_DENY: u32 = 128u32
+pub const SFX_PAUSE: u32 = 256u32
+
+pub const MAX_BUILDINGS: u64 = 48u64
+pub const MAX_SETTLERS: u64 = 40u64
+pub const HUD_BAR_Y: i32 = 368i32
+
+@derive(Copy)
+pub struct Tile {
+    pub terrain: u8,
+    pub trees: u8,
+    pub stone: u8,
+    pub road: u8,
+    pub owner: u8,
+    pub bld: u8,
+    pub bld_idx: u8,
+}
+
+@derive(Copy)
+pub struct Building {
+    pub active: bool,
+    pub kind: u8,
+    pub owner: u8,
+    pub tx: i32,
+    pub ty: i32,
+    pub built: bool,
+    pub progress: f32,
+    pub work: f32,
+    pub stock_in: u8,
+    pub stock_out: u8,
+    pub out_kind: u8,
+    pub worker: i32,
+}
+
+@derive(Copy)
+pub struct Settler {
+    pub active: bool,
+    pub owner: u8,
+    pub kind: u8,
+    pub job: u8,
+    pub tx: i32,
+    pub ty: i32,
+    pub nx: i32,
+    pub ny: i32,
+    pub dest_tx: i32,
+    pub dest_ty: i32,
+    pub move_t: f32,
+    pub work_t: f32,
+    pub carry: u8,
+    pub home: i32,
+    pub target: i32,
+    pub bob: f32,
+}
+
+@repr(C)
+pub struct HudOut {
+    pub phase: u32,
+    pub map_id: u32,
+    pub wood: u32,
+    pub stone: u32,
+    pub planks: u32,
+    pub settlers: u32,
+    pub soldiers: u32,
+    pub territory: u32,
+    pub rival_soldiers: u32,
+    pub build_kind: u32,
+    pub paused: u32,
+    pub won: u32,
+    pub lost: u32,
+    pub sfx_flags: u32,
+    pub time_ms: u32,
+    pub hover: u32,
+    pub selected: u32,
+    pub goal: u32,
+}
+
+pub struct GameState {
+    pub map_id: u32,
+    pub phase: u32,
+    pub time: f32,
+    pub rng: u32,
+    pub sfx_flags: u32,
+    pub cam_x: f32,
+    pub cam_y: f32,
+    pub wood: u32,
+    pub stone: u32,
+    pub planks: u32,
+    pub rival_wood: u32,
+    pub rival_stone: u32,
+    pub rival_planks: u32,
+    pub build_kind: u8,
+    pub hover_tx: i32,
+    pub hover_ty: i32,
+    pub selected: i32,
+    pub ptr_x: i32,
+    pub ptr_y: i32,
+    pub ptr_buttons: u32,
+    pub prev_buttons: u32,
+    pub prev_pause: bool,
+    pub hq0: i32,
+    pub hq1: i32,
+    pub ai_timer: f32,
+    pub ai_step: u32,
+    pub tiles: Vec<Tile>,
+    pub buildings: Vec<Building>,
+    pub settlers: Vec<Settler>,
+    pub visit: Vec<u8>,
+    pub prev: Vec<i32>,
+    pub queue: Vec<i32>,
+}
+
+@overflow(wrap)
+pub fn next_rng(mut s: GameState) -> u32 {
+    s.rng = s.rng * 1664525u32 + 1013904223u32
+    s.rng
+}
+
+pub fn rng_f32(mut s: GameState) -> f32 {
+    let v = (next_rng(mut s) >> 8u32) & 0xFFFFu32
+    v.to_f32() / 65535.0f32
+}
+
+@overflow(wrap)
+pub fn hash2d(x: u32, y: u32, seed: u32) -> u32 {
+    let h = x * 374761393u32 + y * 668265263u32 + seed * 1442695041u32
+    let h2 = (h ^ (h >> 13u32)) * 1274126177u32
+    h2 ^ (h2 >> 16u32)
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn abs_i32(x: i32) -> i32 {
+    if x < 0i32 { -x } else { x }
+}
+
+pub fn in_map(tx: i32, ty: i32) -> bool {
+    tx >= 0i32 && ty >= 0i32 && tx < MAP_W && ty < MAP_H
+}
+
+pub fn tile_index(tx: i32, ty: i32) -> u64 {
+    (ty * MAP_W + tx).to_u64()
+}
+
+pub fn empty_tile() -> Tile {
+    Tile {
+        terrain: TERRAIN_GRASS,
+        trees: 0u8,
+        stone: 0u8,
+        road: 0u8,
+        owner: OWNER_NONE,
+        bld: BLD_NONE,
+        bld_idx: 255u8,
+    }
+}
+
+pub fn empty_building() -> Building {
+    Building {
+        active: false,
+        kind: BLD_NONE,
+        owner: OWNER_P0,
+        tx: 0i32,
+        ty: 0i32,
+        built: false,
+        progress: 0.0f32,
+        work: 0.0f32,
+        stock_in: 0u8,
+        stock_out: 0u8,
+        out_kind: GOOD_NONE,
+        worker: -1i32,
+    }
+}
+
+pub fn empty_settler() -> Settler {
+    Settler {
+        active: false,
+        owner: OWNER_P0,
+        kind: UNIT_WORKER,
+        job: JOB_IDLE,
+        tx: 0i32,
+        ty: 0i32,
+        nx: 0i32,
+        ny: 0i32,
+        dest_tx: 0i32,
+        dest_ty: 0i32,
+        move_t: 0.0f32,
+        work_t: 0.0f32,
+        carry: GOOD_NONE,
+        home: -1i32,
+        target: -1i32,
+        bob: 0.0f32,
+    }
+}
+
+pub fn building_cost_planks(kind: u8) -> u32 {
+    match kind {
+        2u8 => 2u32,
+        3u8 => 2u32,
+        4u8 => 3u32,
+        5u8 => 3u32,
+        6u8 => 4u32,
+        7u8 => 2u32,
+        _ => 0u32,
+    }
+}
+
+pub fn building_cost_stone(kind: u8) -> u32 {
+    match kind {
+        4u8 => 2u32,
+        6u8 => 3u32,
+        7u8 => 2u32,
+        _ => 0u32,
+    }
+}
+
+pub fn tile_screen(tx: i32, ty: i32, cam_x: f32, cam_y: f32) -> (i32, i32) {
+    let sx = cam_x + ((tx - ty) * TILE_HW).to_f32()
+    let sy = cam_y + ((tx + ty) * TILE_HH).to_f32()
+    (sx.to_i32(), sy.to_i32())
+}
+
+pub fn screen_tile(sx: i32, sy: i32, cam_x: f32, cam_y: f32) -> (i32, i32) {
+    let dx = (sx.to_f32() - cam_x) / TILE_HW.to_f32()
+    let dy = (sy.to_f32() - cam_y) / TILE_HH.to_f32()
+    let tx = ((dx + dy) * 0.5f32 + 0.5f32).to_i32()
+    let ty = ((dy - dx) * 0.5f32 + 0.5f32).to_i32()
+    (tx, ty)
+}

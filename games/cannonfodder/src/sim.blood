@@ -1,0 +1,775 @@
+namespace cannonfodder
+
+priv fn spawn_particle(mut s: GameState, x: f32, y: f32, vx: f32, vy: f32, life: f32, r: u8, g: u8, b: u8, size: i32) {
+    for i in 0u64..s.particles.len() {
+        if !s.particles[i].active {
+            s.particles[i] = Particle {
+                active: true,
+                x,
+                y,
+                vx,
+                vy,
+                life,
+                max_life: life,
+                r,
+                g,
+                b,
+                size,
+            }
+            return
+        }
+    }
+}
+
+priv fn burst(mut s: GameState, x: f32, y: f32, n: u32, speed: f32, r: u8, g: u8, b: u8) {
+    let i = 0u32
+    while i < n {
+        let ang = rng_f32(mut s) * 6.28318f32
+        let spd = speed * (0.35f32 + rng_f32(mut s) * 0.75f32)
+        spawn_particle(
+            mut s,
+            x,
+            y,
+            std.f32.cos(ang) * spd,
+            std.f32.sin(ang) * spd,
+            0.28f32 + rng_f32(mut s) * 0.35f32,
+            r,
+            g,
+            b,
+            1i32 + (next_rng(mut s) % 2u32).to_i32(),
+        )
+        i = i + 1u32
+    }
+}
+
+priv fn spawn_bullet(mut s: GameState, x: f32, y: f32, vx: f32, vy: f32, enemy: bool) {
+    for i in 0u64..s.bullets.len() {
+        if !s.bullets[i].active {
+            s.bullets[i] = Bullet { active: true, enemy, x, y, vx, vy, life: 0.85f32 }
+            return
+        }
+    }
+}
+
+priv fn try_step(s: GameState, x: f32, y: f32, nx: f32, ny: f32) -> (f32, f32) {
+    if walkable_at(s, nx, ny) {
+        (nx, ny)
+    } else if walkable_at(s, nx, y) {
+        (nx, y)
+    } else if walkable_at(s, x, ny) {
+        (x, ny)
+    } else {
+        (x, y)
+    }
+}
+
+priv fn move_toward(s: GameState, x: f32, y: f32, tx: f32, ty: f32, speed: f32, dt: f32) -> (f32, f32, f32, bool) {
+    let dx = tx - x
+    let dy = ty - y
+    let d2 = dx * dx + dy * dy
+    if d2 < 4.0f32 {
+        (x, y, 0.0f32, false)
+    } else {
+        let d = std.f32.sqrt(d2)
+        let step = speed * dt
+        let ux = dx / d
+        let uy = dy / d
+        let nx = x + ux * step
+        let ny = y + uy * step
+        let (px, py) = try_step(s, x, y, nx, ny)
+        let facing = std.f32.atan2(uy, ux)
+        (px, py, facing, true)
+    }
+}
+
+pub fn issue_move(mut s: GameState, wx: f32, wy: f32) {
+    issue_move_sfx(mut s, wx, wy, true)
+}
+
+pub fn issue_move_sfx(mut s: GameState, wx: f32, wy: f32, play_sfx: bool) {
+    let x = clamp_f32(wx, 8.0f32, WORLD_W - 8.0f32)
+    let y = clamp_f32(wy, 8.0f32, WORLD_H - 8.0f32)
+    s.order_x = x
+    s.order_y = y
+    s.has_order = true
+    let slot = 0i32
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].active && s.soldiers[i].alive && s.soldiers[i].selected {
+            let col = slot % 4i32
+            let row = slot / 4i32
+            s.soldiers[i].tx = x + (col - 1i32).to_f32() * 9.0f32
+            s.soldiers[i].ty = y + (row - 1i32).to_f32() * 9.0f32
+            slot = slot + 1i32
+        }
+    }
+    if play_sfx {
+        s.sfx_flags = s.sfx_flags | SFX_ORDER
+    }
+}
+
+pub fn select_all(mut s: GameState) {
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].active && s.soldiers[i].alive {
+            s.soldiers[i].selected = true
+        }
+    }
+}
+
+priv fn nearest_soldier(s: GameState, wx: f32, wy: f32) -> i32 {
+    let best = -1i32
+    let best_d = 14.0f32 * 14.0f32
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].active && s.soldiers[i].alive {
+            let d = dist2(s.soldiers[i].x, s.soldiers[i].y, wx, wy)
+            if d < best_d {
+                best_d = d
+                best = i.to_i32()
+            }
+        }
+    }
+    best
+}
+
+priv fn select_only(mut s: GameState, idx: i32) {
+    for i in 0u64..s.soldiers.len() {
+        s.soldiers[i].selected = i.to_i32() == idx && s.soldiers[i].alive
+    }
+}
+
+priv fn screen_to_world(s: GameState, sx: i32, sy: i32) -> (f32, f32) {
+    (s.cam_x + sx.to_f32(), s.cam_y + sy.to_f32())
+}
+
+priv fn hurt_soldier(mut s: GameState, idx: u64, dmg: i32) {
+    if idx >= s.soldiers.len() || !s.soldiers[idx].alive {
+        return
+    }
+    s.soldiers[idx].hp = s.soldiers[idx].hp - dmg
+    s.soldiers[idx].hit_flash = 0.12f32
+    if s.soldiers[idx].hp <= 0i32 {
+        s.soldiers[idx].alive = false
+        s.soldiers[idx].selected = false
+        burst(mut s, s.soldiers[idx].x, s.soldiers[idx].y, 10u32, 70.0f32, 220u8, 70u8, 50u8)
+        s.sfx_flags = s.sfx_flags | SFX_DIE
+    } else {
+        s.sfx_flags = s.sfx_flags | SFX_HIT
+    }
+}
+
+priv fn hurt_enemy(mut s: GameState, idx: u64, dmg: i32) {
+    if idx >= s.enemies.len() || !s.enemies[idx].alive {
+        return
+    }
+    s.enemies[idx].hp = s.enemies[idx].hp - dmg
+    s.enemies[idx].hit_flash = 0.12f32
+    if s.enemies[idx].hp <= 0i32 {
+        s.enemies[idx].alive = false
+        s.score = s.score + 100u32
+        burst(mut s, s.enemies[idx].x, s.enemies[idx].y, 12u32, 80.0f32, 240u8, 90u8, 40u8)
+        s.sfx_flags = s.sfx_flags | SFX_DIE
+    } else {
+        s.sfx_flags = s.sfx_flags | SFX_HIT
+    }
+}
+
+priv fn destroy_building_tiles(mut s: GameState, b: Building) {
+    let y = b.ty
+    while y < b.ty + b.th {
+        let x = b.tx
+        while x < b.tx + b.tw {
+            set_tile(mut s, x, y, TILE_RUBBLE)
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+priv fn hurt_building(mut s: GameState, idx: u64, dmg: i32) {
+    if idx >= s.buildings.len() || !s.buildings[idx].alive {
+        return
+    }
+    s.buildings[idx].hp = s.buildings[idx].hp - dmg
+    if s.buildings[idx].hp <= 0i32 {
+        s.buildings[idx].alive = false
+        destroy_building_tiles(mut s, s.buildings[idx])
+        let cx = (s.buildings[idx].tx.to_f32() + s.buildings[idx].tw.to_f32() * 0.5f32) * TILE.to_f32()
+        let cy = (s.buildings[idx].ty.to_f32() + s.buildings[idx].th.to_f32() * 0.5f32) * TILE.to_f32()
+        burst(mut s, cx, cy, 22u32, 110.0f32, 255u8, 170u8, 50u8)
+        burst(mut s, cx, cy, 10u32, 60.0f32, 90u8, 80u8, 70u8)
+        s.score = s.score + 250u32
+        s.shake = 0.28f32
+        s.flash = 0.12f32
+        s.sfx_flags = s.sfx_flags | SFX_EXPLODE
+    }
+}
+
+priv fn explode_at(mut s: GameState, x: f32, y: f32, radius: f32, dmg: i32) {
+    burst(mut s, x, y, 18u32, 120.0f32, 255u8, 190u8, 60u8)
+    burst(mut s, x, y, 8u32, 50.0f32, 80u8, 80u8, 80u8)
+    s.shake = 0.22f32
+    s.flash = 0.1f32
+    s.sfx_flags = s.sfx_flags | SFX_EXPLODE
+    let r2 = radius * radius
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].alive && dist2(s.enemies[i].x, s.enemies[i].y, x, y) <= r2 {
+            hurt_enemy(mut s, i, dmg)
+        }
+    }
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].alive && dist2(s.soldiers[i].x, s.soldiers[i].y, x, y) <= r2 * 0.55f32 {
+            hurt_soldier(mut s, i, 1i32)
+        }
+    }
+    for i in 0u64..s.buildings.len() {
+        if s.buildings[i].alive {
+            let cx = (s.buildings[i].tx.to_f32() + s.buildings[i].tw.to_f32() * 0.5f32) * TILE.to_f32()
+            let cy = (s.buildings[i].ty.to_f32() + s.buildings[i].th.to_f32() * 0.5f32) * TILE.to_f32()
+            if dist2(cx, cy, x, y) <= (radius + 16.0f32) * (radius + 16.0f32) {
+                hurt_building(mut s, i, dmg + 2i32)
+            }
+        }
+    }
+    let (tx, ty) = world_tile(x, y)
+    let oy = -1i32
+    while oy <= 1i32 {
+        let ox = -1i32
+        while ox <= 1i32 {
+            if tile_at(s, tx + ox, ty + oy) == TILE_TREE {
+                set_tile(mut s, tx + ox, ty + oy, TILE_RUBBLE)
+            }
+            ox = ox + 1i32
+        }
+        oy = oy + 1i32
+    }
+}
+
+priv fn fire_from_squad(mut s: GameState, ax: f32, ay: f32) {
+    for i in 0u64..s.soldiers.len() {
+        if !s.soldiers[i].alive || !s.soldiers[i].selected {
+            continue
+        }
+        if s.soldiers[i].fire_cd > 0.0f32 || s.ammo == 0u32 {
+            continue
+        }
+        let dx = ax - s.soldiers[i].x
+        let dy = ay - s.soldiers[i].y
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        if d < 2.0f32 {
+            continue
+        }
+        let spd = 260.0f32
+        spawn_bullet(mut s, s.soldiers[i].x, s.soldiers[i].y, dx / d * spd, dy / d * spd, false)
+        s.soldiers[i].facing = std.f32.atan2(dy, dx)
+        s.soldiers[i].fire_cd = 0.16f32
+        s.soldiers[i].muzzle = 0.06f32
+        s.ammo = s.ammo - 1u32
+        s.sfx_flags = s.sfx_flags | SFX_FIRE
+    }
+}
+
+priv fn throw_grenade(mut s: GameState, ax: f32, ay: f32) {
+    if s.grenades == 0u32 {
+        return
+    }
+    let (cx, cy) = squad_centroid(s)
+    let dx = ax - cx
+    let dy = ay - cy
+    let d = std.f32.sqrt(dx * dx + dy * dy)
+    if d < 4.0f32 {
+        return
+    }
+    let dist = if d > 150.0f32 { 150.0f32 } else { d }
+    for i in 0u64..s.nades.len() {
+        if !s.nades[i].active {
+            s.nades[i] = Grenade {
+                active: true,
+                x: cx,
+                y: cy,
+                vx: dx / d * dist * 1.6f32,
+                vy: dy / d * dist * 1.6f32,
+                fuse: 0.72f32,
+            }
+            s.grenades = s.grenades - 1u32
+            s.sfx_flags = s.sfx_flags | SFX_GRENADE
+            return
+        }
+    }
+}
+
+priv fn fire_rocket(mut s: GameState, ax: f32, ay: f32) {
+    if s.rockets == 0u32 {
+        return
+    }
+    let (cx, cy) = squad_centroid(s)
+    let dx = ax - cx
+    let dy = ay - cy
+    let d = std.f32.sqrt(dx * dx + dy * dy)
+    if d < 4.0f32 {
+        return
+    }
+    for i in 0u64..s.rockets_v.len() {
+        if !s.rockets_v[i].active {
+            s.rockets_v[i] = Rocket {
+                active: true,
+                x: cx,
+                y: cy,
+                vx: dx / d * 210.0f32,
+                vy: dy / d * 210.0f32,
+                life: 1.1f32,
+            }
+            s.rockets = s.rockets - 1u32
+            s.sfx_flags = s.sfx_flags | SFX_ROCKET
+            return
+        }
+    }
+}
+
+priv fn handle_confirm(mut s: GameState) {
+    if s.phase == PHASE_BRIEFING {
+        s.phase = PHASE_PLAYING
+        s.sfx_flags = s.sfx_flags | SFX_ORDER
+    } else if s.phase == PHASE_RECRUIT {
+        if s.recruits > 0u32 && count_alive_soldiers(s) < MAX_SOLDIERS.to_u32() {
+            let n = count_alive_soldiers(s)
+            let (cx, cy) = squad_centroid(s)
+            for i in 0u64..s.soldiers.len() {
+                if !s.soldiers[i].active || !s.soldiers[i].alive {
+                    s.soldiers[i] = Soldier {
+                        active: true,
+                        alive: true,
+                        selected: true,
+                        x: cx + 8.0f32,
+                        y: cy + 8.0f32,
+                        tx: cx,
+                        ty: cy,
+                        facing: 0.0f32,
+                        hp: 3i32,
+                        fire_cd: 0.0f32,
+                        walk: 0.0f32,
+                        hit_flash: 0.0f32,
+                        muzzle: 0.0f32,
+                    }
+                    s.recruits = s.recruits - 1u32
+                    s.sfx_flags = s.sfx_flags | SFX_RECRUIT
+                    break
+                }
+            }
+            let _ = n
+        }
+        let next = s.mission + 1u32
+        if next >= MISSION_COUNT {
+            s.phase = PHASE_VICTORY
+            s.sfx_flags = s.sfx_flags | SFX_WIN
+        } else {
+            build_mission(mut s, next, true)
+            s.phase = PHASE_BRIEFING
+        }
+    } else if s.phase == PHASE_GAME_OVER || s.phase == PHASE_VICTORY {
+        reset_campaign(mut s)
+    }
+}
+
+priv fn handle_pointer(mut s: GameState) {
+    let left = (s.mouse_buttons & BTN_LEFT) != 0u32
+    let right = (s.mouse_buttons & BTN_RIGHT) != 0u32
+    let prev_left = (s.prev_buttons & BTN_LEFT) != 0u32
+    let left_click = s.left_latch || (left && !prev_left)
+    let right_fire = right || s.right_latch
+    s.left_latch = false
+    s.right_latch = false
+    let (wx, wy) = screen_to_world(s, s.mouse_x, s.mouse_y)
+    s.aim_x = wx
+    s.aim_y = wy
+    if s.phase != PHASE_PLAYING {
+        if left_click {
+            handle_confirm(mut s)
+        }
+        return
+    }
+    if left_click {
+        let hit = nearest_soldier(s, wx, wy)
+        if hit >= 0i32 {
+            select_only(mut s, hit)
+        } else {
+            if count_selected(s) == 0u32 {
+                select_all(mut s)
+            }
+            issue_move(mut s, wx, wy)
+        }
+    }
+    if right_fire {
+        fire_from_squad(mut s, wx, wy)
+    }
+}
+
+priv fn handle_keys(mut s: GameState, input: u32, dt: f32) {
+    let confirm = (input & INPUT_CONFIRM) != 0u32 && (s.prev_input & INPUT_CONFIRM) == 0u32
+    let grenade = (input & INPUT_GRENADE) != 0u32 && (s.prev_input & INPUT_GRENADE) == 0u32
+    let rocket = (input & INPUT_ROCKET) != 0u32 && (s.prev_input & INPUT_ROCKET) == 0u32
+    let sel_all = (input & INPUT_SELECT_ALL) != 0u32 && (s.prev_input & INPUT_SELECT_ALL) == 0u32
+    if confirm {
+        handle_confirm(mut s)
+    }
+    if s.phase != PHASE_PLAYING {
+        return
+    }
+    if sel_all {
+        select_all(mut s)
+    }
+    let (cx, cy) = squad_centroid(s)
+    let mx = 0.0f32
+    let my = 0.0f32
+    if (input & INPUT_LEFT) != 0u32 { mx = mx - 1.0f32 }
+    if (input & INPUT_RIGHT) != 0u32 { mx = mx + 1.0f32 }
+    if (input & INPUT_UP) != 0u32 { my = my - 1.0f32 }
+    if (input & INPUT_DOWN) != 0u32 { my = my + 1.0f32 }
+    if mx != 0.0f32 || my != 0.0f32 {
+        issue_move_sfx(mut s, cx + mx * 48.0f32, cy + my * 48.0f32, false)
+    }
+    if (input & INPUT_FIRE) != 0u32 {
+        fire_from_squad(mut s, s.aim_x, s.aim_y)
+    }
+    if grenade {
+        throw_grenade(mut s, s.aim_x, s.aim_y)
+    }
+    if rocket {
+        fire_rocket(mut s, s.aim_x, s.aim_y)
+    }
+    let _ = dt
+}
+
+priv fn step_soldiers(mut s: GameState, dt: f32) {
+    for i in 0u64..s.soldiers.len() {
+        if !s.soldiers[i].active || !s.soldiers[i].alive {
+            continue
+        }
+        if s.soldiers[i].fire_cd > 0.0f32 {
+            s.soldiers[i].fire_cd = s.soldiers[i].fire_cd - dt
+        }
+        if s.soldiers[i].hit_flash > 0.0f32 {
+            s.soldiers[i].hit_flash = s.soldiers[i].hit_flash - dt
+        }
+        if s.soldiers[i].muzzle > 0.0f32 {
+            s.soldiers[i].muzzle = s.soldiers[i].muzzle - dt
+        }
+        let (nx, ny, facing, moving) = move_toward(
+            s,
+            s.soldiers[i].x,
+            s.soldiers[i].y,
+            s.soldiers[i].tx,
+            s.soldiers[i].ty,
+            62.0f32,
+            dt,
+        )
+        s.soldiers[i].x = nx
+        s.soldiers[i].y = ny
+        if moving {
+            s.soldiers[i].facing = facing
+            s.soldiers[i].walk = s.soldiers[i].walk + dt * 10.0f32
+        }
+    }
+}
+
+priv fn nearest_living_soldier(s: GameState, x: f32, y: f32) -> i32 {
+    let best = -1i32
+    let best_d = 1.0e12f32
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].alive {
+            let d = dist2(s.soldiers[i].x, s.soldiers[i].y, x, y)
+            if d < best_d {
+                best_d = d
+                best = i.to_i32()
+            }
+        }
+    }
+    best
+}
+
+priv fn step_enemies(mut s: GameState, dt: f32) {
+    for i in 0u64..s.enemies.len() {
+        if !s.enemies[i].active || !s.enemies[i].alive {
+            continue
+        }
+        if s.enemies[i].fire_cd > 0.0f32 {
+            s.enemies[i].fire_cd = s.enemies[i].fire_cd - dt
+        }
+        if s.enemies[i].hit_flash > 0.0f32 {
+            s.enemies[i].hit_flash = s.enemies[i].hit_flash - dt
+        }
+        if s.enemies[i].muzzle > 0.0f32 {
+            s.enemies[i].muzzle = s.enemies[i].muzzle - dt
+        }
+        s.enemies[i].think = s.enemies[i].think - dt
+        let tgt = nearest_living_soldier(s, s.enemies[i].x, s.enemies[i].y)
+        let sees = tgt >= 0i32 && dist2(s.enemies[i].x, s.enemies[i].y, s.soldiers[tgt.to_u64()].x, s.soldiers[tgt.to_u64()].y) < 170.0f32 * 170.0f32 && los_clear(s, s.enemies[i].x, s.enemies[i].y, s.soldiers[tgt.to_u64()].x, s.soldiers[tgt.to_u64()].y)
+        if sees {
+            let tx = s.soldiers[tgt.to_u64()].x
+            let ty = s.soldiers[tgt.to_u64()].y
+            s.enemies[i].facing = std.f32.atan2(ty - s.enemies[i].y, tx - s.enemies[i].x)
+            if s.enemies[i].fire_cd <= 0.0f32 {
+                let dx = tx - s.enemies[i].x
+                let dy = ty - s.enemies[i].y
+                let d = std.f32.sqrt(dx * dx + dy * dy)
+                if d > 1.0f32 {
+                    spawn_bullet(mut s, s.enemies[i].x, s.enemies[i].y, dx / d * 190.0f32, dy / d * 190.0f32, true)
+                    s.enemies[i].fire_cd = 0.55f32 + rng_f32(mut s) * 0.35f32
+                    s.enemies[i].muzzle = 0.06f32
+                    s.sfx_flags = s.sfx_flags | SFX_FIRE
+                }
+            }
+            if dist2(s.enemies[i].x, s.enemies[i].y, tx, ty) > 70.0f32 * 70.0f32 {
+                let (nx, ny, facing, moving) = move_toward(s, s.enemies[i].x, s.enemies[i].y, tx, ty, 38.0f32, dt)
+                s.enemies[i].x = nx
+                s.enemies[i].y = ny
+                s.enemies[i].facing = facing
+                if moving {
+                    s.enemies[i].walk = s.enemies[i].walk + dt * 8.0f32
+                }
+            }
+        } else if s.enemies[i].think <= 0.0f32 {
+            let ang = rng_f32(mut s) * 6.28318f32
+            let rad = 18.0f32 + rng_f32(mut s) * 28.0f32
+            let hx = s.enemies[i].home_x + std.f32.cos(ang) * rad
+            let hy = s.enemies[i].home_y + std.f32.sin(ang) * rad
+            let (nx, ny, facing, moving) = move_toward(s, s.enemies[i].x, s.enemies[i].y, hx, hy, 28.0f32, dt)
+            s.enemies[i].x = nx
+            s.enemies[i].y = ny
+            if moving {
+                s.enemies[i].facing = facing
+                s.enemies[i].walk = s.enemies[i].walk + dt * 7.0f32
+            }
+            s.enemies[i].think = 0.4f32 + rng_f32(mut s) * 0.8f32
+        } else {
+            let (nx, ny, facing, moving) = move_toward(
+                s,
+                s.enemies[i].x,
+                s.enemies[i].y,
+                s.enemies[i].home_x,
+                s.enemies[i].home_y,
+                22.0f32,
+                dt,
+            )
+            s.enemies[i].x = nx
+            s.enemies[i].y = ny
+            if moving {
+                s.enemies[i].facing = facing
+            }
+        }
+    }
+}
+
+priv fn step_bullets(mut s: GameState, dt: f32) {
+    for i in 0u64..s.bullets.len() {
+        if !s.bullets[i].active {
+            continue
+        }
+        s.bullets[i].x = s.bullets[i].x + s.bullets[i].vx * dt
+        s.bullets[i].y = s.bullets[i].y + s.bullets[i].vy * dt
+        s.bullets[i].life = s.bullets[i].life - dt
+        let bx = s.bullets[i].x
+        let by = s.bullets[i].y
+        if s.bullets[i].life <= 0.0f32 || bx < 0.0f32 || by < 0.0f32 || bx > WORLD_W || by > WORLD_H {
+            s.bullets[i].active = false
+            continue
+        }
+        let (tx, ty) = world_tile(bx, by)
+        let kind = tile_at(s, tx, ty)
+        if tile_blocks_shot(kind) {
+            s.bullets[i].active = false
+            spawn_particle(mut s, bx, by, 0.0f32, 0.0f32, 0.12f32, 255u8, 230u8, 140u8, 1i32)
+            if kind == TILE_BUILDING {
+                for bi in 0u64..s.buildings.len() {
+                    if s.buildings[bi].alive {
+                        let b = s.buildings[bi]
+                        if tx >= b.tx && ty >= b.ty && tx < b.tx + b.tw && ty < b.ty + b.th {
+                            hurt_building(mut s, bi, 1i32)
+                        }
+                    }
+                }
+            }
+            continue
+        }
+        if s.bullets[i].enemy {
+            for si in 0u64..s.soldiers.len() {
+                if s.soldiers[si].alive && dist2(s.soldiers[si].x, s.soldiers[si].y, bx, by) < 36.0f32 {
+                    s.bullets[i].active = false
+                    hurt_soldier(mut s, si, 1i32)
+                    break
+                }
+            }
+        } else {
+            let hit = false
+            for ei in 0u64..s.enemies.len() {
+                if s.enemies[ei].alive && dist2(s.enemies[ei].x, s.enemies[ei].y, bx, by) < 36.0f32 {
+                    s.bullets[i].active = false
+                    hurt_enemy(mut s, ei, 1i32)
+                    hit = true
+                    break
+                }
+            }
+            if !hit {
+                for bi in 0u64..s.buildings.len() {
+                    if s.buildings[bi].alive {
+                        let b = s.buildings[bi]
+                        let x0 = b.tx.to_f32() * TILE.to_f32()
+                        let y0 = b.ty.to_f32() * TILE.to_f32()
+                        let x1 = x0 + b.tw.to_f32() * TILE.to_f32()
+                        let y1 = y0 + b.th.to_f32() * TILE.to_f32()
+                        if bx >= x0 && bx <= x1 && by >= y0 && by <= y1 {
+                            s.bullets[i].active = false
+                            hurt_building(mut s, bi, 1i32)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn step_nades(mut s: GameState, dt: f32) {
+    for i in 0u64..s.nades.len() {
+        if !s.nades[i].active {
+            continue
+        }
+        s.nades[i].x = s.nades[i].x + s.nades[i].vx * dt
+        s.nades[i].y = s.nades[i].y + s.nades[i].vy * dt
+        s.nades[i].vx = s.nades[i].vx * (1.0f32 - dt * 1.4f32)
+        s.nades[i].vy = s.nades[i].vy * (1.0f32 - dt * 1.4f32)
+        s.nades[i].fuse = s.nades[i].fuse - dt
+        if s.nades[i].fuse <= 0.0f32 {
+            let x = s.nades[i].x
+            let y = s.nades[i].y
+            s.nades[i].active = false
+            explode_at(mut s, x, y, 28.0f32, 3i32)
+        }
+    }
+}
+
+priv fn step_rockets(mut s: GameState, dt: f32) {
+    for i in 0u64..s.rockets_v.len() {
+        if !s.rockets_v[i].active {
+            continue
+        }
+        s.rockets_v[i].x = s.rockets_v[i].x + s.rockets_v[i].vx * dt
+        s.rockets_v[i].y = s.rockets_v[i].y + s.rockets_v[i].vy * dt
+        s.rockets_v[i].life = s.rockets_v[i].life - dt
+        spawn_particle(mut s, s.rockets_v[i].x, s.rockets_v[i].y, 0.0f32, 0.0f32, 0.18f32, 255u8, 160u8, 50u8, 1i32)
+        let x = s.rockets_v[i].x
+        let y = s.rockets_v[i].y
+        let (tx, ty) = world_tile(x, y)
+        let hit_wall = tile_blocks_shot(tile_at(s, tx, ty))
+        let hit_unit = false
+        for ei in 0u64..s.enemies.len() {
+            if s.enemies[ei].alive && dist2(s.enemies[ei].x, s.enemies[ei].y, x, y) < 64.0f32 {
+                hit_unit = true
+            }
+        }
+        if hit_wall || hit_unit || s.rockets_v[i].life <= 0.0f32 {
+            s.rockets_v[i].active = false
+            explode_at(mut s, x, y, 34.0f32, 4i32)
+        }
+    }
+}
+
+priv fn step_particles(mut s: GameState, dt: f32) {
+    for i in 0u64..s.particles.len() {
+        if !s.particles[i].active {
+            continue
+        }
+        s.particles[i].x = s.particles[i].x + s.particles[i].vx * dt
+        s.particles[i].y = s.particles[i].y + s.particles[i].vy * dt
+        s.particles[i].life = s.particles[i].life - dt
+        if s.particles[i].life <= 0.0f32 {
+            s.particles[i].active = false
+        }
+    }
+}
+
+priv fn check_end(mut s: GameState) {
+    if s.phase != PHASE_PLAYING {
+        return
+    }
+    if count_alive_soldiers(s) == 0u32 {
+        s.phase = PHASE_GAME_OVER
+        s.sfx_flags = s.sfx_flags | SFX_LOSE
+        return
+    }
+    if objective_ready(s) {
+        let (cx, cy) = squad_centroid(s)
+        if dist2(cx, cy, s.exit_x, s.exit_y) < 28.0f32 * 28.0f32 {
+            s.score = s.score + 500u32
+            s.sfx_flags = s.sfx_flags | SFX_WIN
+            if s.mission + 1u32 >= MISSION_COUNT {
+                s.phase = PHASE_VICTORY
+            } else {
+                s.phase = PHASE_RECRUIT
+                s.recruits = s.recruits + 1u32
+            }
+        }
+    }
+}
+
+priv fn follow_camera(mut s: GameState, dt: f32) {
+    let (cx, cy) = squad_centroid(s)
+    let tx = clamp_f32(cx - VIEW_W.to_f32() * 0.5f32, 0.0f32, WORLD_W - VIEW_W.to_f32())
+    let ty = clamp_f32(cy - VIEW_H.to_f32() * 0.5f32, 0.0f32, WORLD_H - VIEW_H.to_f32())
+    s.cam_x = s.cam_x + (tx - s.cam_x) * clamp_f32(dt * 6.0f32, 0.0f32, 1.0f32)
+    s.cam_y = s.cam_y + (ty - s.cam_y) * clamp_f32(dt * 6.0f32, 0.0f32, 1.0f32)
+}
+
+pub fn apply_pointer(mut s: GameState, x: i32, y: i32, buttons: u32) {
+    if (buttons & BTN_LEFT) != 0u32 && (s.mouse_buttons & BTN_LEFT) == 0u32 {
+        s.left_latch = true
+    }
+    if (buttons & BTN_RIGHT) != 0u32 && (s.mouse_buttons & BTN_RIGHT) == 0u32 {
+        s.right_latch = true
+    }
+    s.mouse_x = x
+    s.mouse_y = y
+    s.mouse_buttons = buttons
+}
+
+pub fn step_game(mut s: GameState, raw_dt: f32, input: u32) {
+    let dt = clamp_f32(raw_dt, 0.001f32, 0.05f32)
+    s.sfx_flags = 0u32
+    s.time = s.time + dt
+    if s.shake > 0.0f32 {
+        s.shake = s.shake - dt
+    }
+    if s.flash > 0.0f32 {
+        s.flash = s.flash - dt
+    }
+    handle_keys(mut s, input, dt)
+    handle_pointer(mut s)
+    if s.phase == PHASE_PLAYING {
+        s.mission_time = s.mission_time + dt
+        step_soldiers(mut s, dt)
+        step_enemies(mut s, dt)
+        step_bullets(mut s, dt)
+        step_nades(mut s, dt)
+        step_rockets(mut s, dt)
+        check_end(mut s)
+    }
+    step_particles(mut s, dt)
+    follow_camera(mut s, dt)
+    s.prev_buttons = s.mouse_buttons
+    s.prev_input = input
+}
+
+pub fn fill_hud(s: GameState, mut hud: HudOut) {
+    hud.phase = s.phase
+    hud.mission = s.mission + 1u32
+    hud.alive = count_alive_soldiers(s)
+    hud.ammo = s.ammo
+    hud.grenades = s.grenades
+    hud.rockets = s.rockets
+    hud.enemies_left = count_alive_enemies(s)
+    hud.buildings_left = count_alive_buildings(s)
+    hud.score = s.score
+    hud.sfx_flags = s.sfx_flags
+    hud.objective_ready = if objective_ready(s) { 1u32 } else { 0u32 }
+    hud.recruits = s.recruits
+    hud.selected = count_selected(s)
+    hud.mission_ms = (s.mission_time * 1000.0f32).to_u32()
+}

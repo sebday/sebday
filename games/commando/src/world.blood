@@ -1,0 +1,369 @@
+namespace commando
+
+fn empty_enemy() -> Enemy {
+    Enemy {
+        active: false,
+        kind: ENEMY_SOLDIER,
+        hp: 1i32,
+        max_hp: 1i32,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        face: 4u8,
+        fire_cd: 1.0f32,
+        hit_flash: 0.0f32,
+        state: 0u8,
+        timer: 0.0f32,
+        home_x: 0.0f32,
+        home_y: 0.0f32,
+        ducked: false,
+    }
+}
+
+fn empty_bullet() -> Bullet {
+    Bullet { active: false, x: 0.0f32, y: 0.0f32, vx: 0.0f32, vy: 0.0f32, power: 1i32 }
+}
+
+fn empty_nade() -> Grenade {
+    Grenade { active: false, x: 0.0f32, y: 0.0f32, vx: 0.0f32, vy: 0.0f32, fuse: 0.0f32, max_fuse: 1.0f32 }
+}
+
+fn empty_drop() -> DropItem {
+    DropItem { active: false, kind: DROP_GRENADE, x: 0.0f32, y: 0.0f32, age: 0.0f32 }
+}
+
+fn empty_particle() -> Particle {
+    Particle {
+        active: false,
+        x: 0.0f32,
+        y: 0.0f32,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        life: 0.0f32,
+        max_life: 1.0f32,
+        r: 255u8,
+        g: 255u8,
+        b: 255u8,
+        size: 2i32,
+        is_ring: false,
+    }
+}
+
+fn empty_popup() -> Popup {
+    Popup { active: false, kind: POPUP_SCORE, x: 0.0f32, y: 0.0f32, life: 0.0f32, value: 0u32 }
+}
+
+pub fn reset_pools(mut s: GameState) {
+    s.enemies = Vec.filled<Enemy>(MAX_ENEMIES, empty_enemy())
+    s.bullets = Vec.filled<Bullet>(MAX_BULLETS, empty_bullet())
+    s.ebullets = Vec.filled<Bullet>(MAX_EBULLETS, empty_bullet())
+    s.nades = Vec.filled<Grenade>(MAX_GRENADES, empty_nade())
+    s.drops = Vec.filled<DropItem>(MAX_DROPS, empty_drop())
+    s.particles = Vec.filled<Particle>(MAX_PARTICLES, empty_particle())
+    s.popups = Vec.filled<Popup>(MAX_POPUPS, empty_popup())
+}
+
+pub fn tile_index(tx: i32, ty: i32, map_h: u64) -> u64 {
+    if tx < 0i32 || ty < 0i32 || tx >= MAP_W.to_i32() || ty >= map_h.to_i32() {
+        0xFFFFFFFFu64
+    } else {
+        ty.to_u64() * MAP_W + tx.to_u64()
+    }
+}
+
+pub fn tile_at(s: GameState, tx: i32, ty: i32) -> u8 {
+    let idx = tile_index(tx, ty, s.map_h)
+    if idx == 0xFFFFFFFFu64 || idx >= s.tiles.len() {
+        TILE_TREE
+    } else {
+        s.tiles[idx]
+    }
+}
+
+pub fn set_tile(mut s: GameState, tx: i32, ty: i32, t: u8) {
+    let idx = tile_index(tx, ty, s.map_h)
+    if idx != 0xFFFFFFFFu64 && idx < s.tiles.len() {
+        s.tiles[idx] = t
+    }
+}
+
+pub fn world_tile(s: GameState, x: f32, y: f32) -> u8 {
+    tile_at(s, (x / TILE.to_f32()).to_i32(), (y / TILE.to_f32()).to_i32())
+}
+
+pub fn blocked_at(s: GameState, x: f32, y: f32) -> bool {
+    if x < 8.0f32 || x > VIEW_W.to_f32() - 8.0f32 || y < 8.0f32 || y > s.world_h - 8.0f32 {
+        return true
+    }
+    tile_solid(world_tile(s, x, y))
+}
+
+pub fn body_blocked(s: GameState, x: f32, y: f32, hw: f32, hh: f32) -> bool {
+    blocked_at(s, x - hw, y - hh) || blocked_at(s, x + hw, y - hh) || blocked_at(s, x - hw, y + hh) || blocked_at(s, x + hw, y + hh)
+}
+
+fn fill_rect_tiles(mut s: GameState, x0: i32, y0: i32, w: i32, h: i32, t: u8) {
+    let y = y0
+    while y < y0 + h {
+        let x = x0
+        while x < x0 + w {
+            set_tile(mut s, x, y, t)
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+fn spawn_enemy_slot(mut s: GameState, e: Enemy) {
+    let n = s.enemies.len()
+    for i in 0u64..n {
+        if !s.enemies[i].active {
+            s.enemies[i] = e
+            return
+        }
+    }
+}
+
+fn make_enemy(kind: u8, x: f32, y: f32, hp: i32) -> Enemy {
+    Enemy {
+        active: true,
+        kind,
+        hp,
+        max_hp: hp,
+        x,
+        y,
+        vx: 0.0f32,
+        vy: 0.0f32,
+        face: 4u8,
+        fire_cd: 1.35f32,
+        hit_flash: 0.0f32,
+        state: 0u8,
+        timer: 0.4f32,
+        home_x: x,
+        home_y: y,
+        ducked: kind == ENEMY_TRENCH,
+    }
+}
+
+fn place_on_path(s: GameState, ty: i32) -> f32 {
+    let tx = 0i32
+    while tx < MAP_W.to_i32() {
+        let t = tile_at(s, tx, ty)
+        if t == TILE_PATH || t == TILE_BRIDGE || t == TILE_EXTRACT {
+            return tx.to_f32() * 16.0f32 + 8.0f32
+        }
+        tx = tx + 1i32
+    }
+    VIEW_W.to_f32() * 0.5f32
+}
+
+pub fn generate_stage(mut s: GameState, stage: u32) {
+    s.stage = stage
+    s.map_h = stage_map_h(stage)
+    s.world_h = s.map_h.to_f32() * 16.0f32
+    s.tiles = Vec.filled<u8>(MAP_W * s.map_h, TILE_GRASS)
+    s.extract_ready = false
+    s.boss_alive = true
+
+    for i in 0u64..s.enemies.len() {
+        s.enemies[i].active = false
+    }
+    for i in 0u64..s.bullets.len() {
+        s.bullets[i].active = false
+    }
+    for i in 0u64..s.ebullets.len() {
+        s.ebullets[i].active = false
+    }
+    for i in 0u64..s.nades.len() {
+        s.nades[i].active = false
+    }
+    for i in 0u64..s.drops.len() {
+        s.drops[i].active = false
+    }
+
+    // Jungle floor variation
+    for ty in 0u64..s.map_h {
+        for tx in 0u64..MAP_W {
+            let n = ((tx.to_u32() * 73u32 + ty.to_u32() * 149u32 + stage * 19u32) ^ 0xA5A5u32) & 7u32
+            if n < 3u32 {
+                s.tiles[ty * MAP_W + tx] = TILE_JUNGLE
+            }
+        }
+    }
+
+    // Winding dirt road from spawn (bottom) to extraction (top)
+    let path_x = 11i32
+    let ty = s.map_h.to_i32() - 1i32
+    while ty >= 0i32 {
+        let wobble = ((ty * 3i32 + stage.to_i32() * 5i32) % 7i32) - 3i32
+        path_x = path_x + if wobble == 0i32 { 0i32 } else if wobble > 0i32 { 1i32 } else { -1i32 }
+        if path_x < 6i32 { path_x = 6i32 }
+        if path_x > 16i32 { path_x = 16i32 }
+        let dx = -2i32
+        while dx <= 2i32 {
+            set_tile(mut s, path_x + dx, ty, TILE_PATH)
+            dx = dx + 1i32
+        }
+        // Jungle walls
+        if ty > 4i32 && ty < s.map_h.to_i32() - 3i32 {
+            if ((ty + stage.to_i32()) & 1i32) == 0i32 {
+                set_tile(mut s, 1i32, ty, TILE_TREE)
+                set_tile(mut s, 2i32, ty, TILE_TREE)
+            }
+            if ((ty + stage.to_i32()) & 1i32) == 1i32 {
+                set_tile(mut s, 21i32, ty, TILE_TREE)
+                set_tile(mut s, 22i32, ty, TILE_TREE)
+            }
+            if (ty % 9i32) == 0i32 {
+                set_tile(mut s, 4i32, ty, TILE_TREE)
+                set_tile(mut s, 19i32, ty, TILE_TREE)
+            }
+            if (ty % 11i32) == 3i32 {
+                set_tile(mut s, 3i32, ty, TILE_ROCK)
+                set_tile(mut s, 20i32, ty, TILE_ROCK)
+            }
+        }
+        ty = ty - 1i32
+    }
+
+    // Keep spawn pad and extraction pad open
+    fill_rect_tiles(mut s, 8i32, s.map_h.to_i32() - 6i32, 8i32, 5i32, TILE_PATH)
+    fill_rect_tiles(mut s, 8i32, 1i32, 8i32, 5i32, TILE_PATH)
+    fill_rect_tiles(mut s, 10i32, 2i32, 4i32, 3i32, TILE_EXTRACT)
+
+    // Trenches across the road
+    let trench_step = if stage == 1u32 { 16i32 } else { 13i32 }
+    let ty2 = 18i32
+    while ty2 < s.map_h.to_i32() - 14i32 {
+        let cx = 12i32
+        let x = cx - 4i32
+        while x <= cx + 4i32 {
+            if tile_at(s, x, ty2) == TILE_PATH || tile_at(s, x, ty2) == TILE_GRASS || tile_at(s, x, ty2) == TILE_JUNGLE {
+                set_tile(mut s, x, ty2, TILE_TRENCH)
+            }
+            x = x + 1i32
+        }
+        set_tile(mut s, cx - 5i32, ty2, TILE_SANDBAG)
+        set_tile(mut s, cx + 5i32, ty2, TILE_SANDBAG)
+        ty2 = ty2 + trench_step
+    }
+
+    // Stage 2 river with a bridge
+    if stage >= 2u32 {
+        let river_y = (s.map_h / 2u64).to_i32()
+        let ry = river_y
+        while ry <= river_y + 2i32 {
+            let rx = 0i32
+            while rx < MAP_W.to_i32() {
+                let t = tile_at(s, rx, ry)
+                if t != TILE_PATH && t != TILE_BRIDGE {
+                    set_tile(mut s, rx, ry, TILE_WATER)
+                } else {
+                    set_tile(mut s, rx, ry, TILE_BRIDGE)
+                }
+                rx = rx + 1i32
+            }
+            ry = ry + 1i32
+        }
+        // Guarantee a 3-wide bridge on the road
+        let bx = 10i32
+        while bx <= 13i32 {
+            set_tile(mut s, bx, river_y, TILE_BRIDGE)
+            set_tile(mut s, bx, river_y + 1i32, TILE_BRIDGE)
+            set_tile(mut s, bx, river_y + 2i32, TILE_BRIDGE)
+            bx = bx + 1i32
+        }
+    }
+
+    // Stage 3 bunker walls near HQ
+    if stage >= 3u32 {
+        fill_rect_tiles(mut s, 6i32, 8i32, 2i32, 6i32, TILE_BUNKER)
+        fill_rect_tiles(mut s, 16i32, 8i32, 2i32, 6i32, TILE_BUNKER)
+        set_tile(mut s, 8i32, 10i32, TILE_CRATE)
+        set_tile(mut s, 15i32, 10i32, TILE_CRATE)
+    }
+
+    // Scatter crates
+    set_tile(mut s, 7i32, s.map_h.to_i32() - 20i32, TILE_CRATE)
+    set_tile(mut s, 16i32, s.map_h.to_i32() - 36i32, TILE_CRATE)
+
+    spawn_stage_enemies(mut s, stage)
+
+    s.player_x = place_on_path(s, s.map_h.to_i32() - 4i32)
+    s.player_y = s.world_h - 52.0f32
+    s.player_face = 0u8
+    s.cam_y = clamp_f32(s.player_y - 330.0f32, 0.0f32, s.world_h - VIEW_H.to_f32())
+}
+
+fn spawn_stage_enemies(mut s: GameState, stage: u32) {
+    let density = 10i32 - stage.to_i32()
+    let ty = s.map_h.to_i32() - 28i32
+    while ty > 12i32 {
+        let px = place_on_path(s, ty)
+        let side = if (ty & 1i32) == 0i32 { -28.0f32 } else { 28.0f32 }
+        let kind_roll = (ty + stage.to_i32() * 3i32) % 7i32
+        if tile_at(s, (px / 16.0f32).to_i32(), ty) == TILE_TRENCH || kind_roll == 0i32 {
+            spawn_enemy_slot(mut s, make_enemy(ENEMY_TRENCH, px, ty.to_f32() * 16.0f32 + 8.0f32, 2i32))
+        } else if kind_roll == 1i32 {
+            spawn_enemy_slot(mut s, make_enemy(ENEMY_RUNNER, px + side, ty.to_f32() * 16.0f32 + 8.0f32, 1i32))
+        } else if kind_roll == 2i32 && stage >= 2u32 {
+            spawn_enemy_slot(mut s, make_enemy(ENEMY_TURRET, px + side * 1.4f32, ty.to_f32() * 16.0f32 + 8.0f32, 4i32))
+        } else if kind_roll == 3i32 && stage >= 2u32 {
+            spawn_enemy_slot(mut s, make_enemy(ENEMY_JEEP, px, ty.to_f32() * 16.0f32 + 8.0f32, 6i32))
+        } else {
+            spawn_enemy_slot(mut s, make_enemy(ENEMY_SOLDIER, px + side * 0.6f32, ty.to_f32() * 16.0f32 + 8.0f32, 2i32))
+        }
+        ty = ty - density
+    }
+
+    // Extra soldiers on flanks
+    spawn_enemy_slot(mut s, make_enemy(ENEMY_SOLDIER, 96.0f32, s.world_h * 0.62f32, 2i32))
+    spawn_enemy_slot(mut s, make_enemy(ENEMY_SOLDIER, 288.0f32, s.world_h * 0.48f32, 2i32))
+    spawn_enemy_slot(mut s, make_enemy(ENEMY_RUNNER, 192.0f32, s.world_h * 0.40f32, 1i32))
+
+    if stage == 1u32 {
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_TURRET, 120.0f32, 220.0f32, 4i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_TURRET, 264.0f32, 220.0f32, 4i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_BUNKER, 192.0f32, 96.0f32, 16i32))
+    } else if stage == 2u32 {
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_TURRET, 88.0f32, s.world_h * 0.52f32, 5i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_TURRET, 296.0f32, s.world_h * 0.52f32, 5i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_JEEP, 192.0f32, 280.0f32, 7i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_BOSS, 192.0f32, 110.0f32, 26i32))
+    } else {
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_BUNKER, 112.0f32, 150.0f32, 14i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_BUNKER, 272.0f32, 150.0f32, 14i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_TURRET, 192.0f32, 200.0f32, 6i32))
+        spawn_enemy_slot(mut s, make_enemy(ENEMY_BOSS, 192.0f32, 88.0f32, 40i32))
+    }
+}
+
+pub fn count_living_enemies(s: GameState) -> u32 {
+    let c = 0u32
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active {
+            c = c + 1u32
+        }
+    }
+    c
+}
+
+pub fn boss_hp_now(s: GameState) -> (u32, u32) {
+    for i in 0u64..s.enemies.len() {
+        let e = s.enemies[i]
+        if e.active && (e.kind == ENEMY_BOSS || e.kind == ENEMY_BUNKER) && e.max_hp >= 14i32 {
+            return (e.hp.to_u32(), e.max_hp.to_u32())
+        }
+    }
+    (0u32, 0u32)
+}
+
+pub fn stage_progress(s: GameState) -> u32 {
+    let span = s.world_h - 80.0f32
+    if span <= 1.0f32 {
+        return 0u32
+    }
+    let p = (1.0f32 - (s.player_y / span)) * 100.0f32
+    clamp_f32(p, 0.0f32, 100.0f32).to_u32()
+}

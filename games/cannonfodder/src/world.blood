@@ -1,0 +1,425 @@
+namespace cannonfodder
+
+pub fn tile_index(tx: i32, ty: i32) -> u64 {
+    ty.to_u64() * MAP_W + tx.to_u64()
+}
+
+pub fn tile_at(s: GameState, tx: i32, ty: i32) -> u8 {
+    if tx < 0i32 || ty < 0i32 || tx >= MAP_W.to_i32() || ty >= MAP_H.to_i32() {
+        TILE_WATER
+    } else {
+        s.tiles[tile_index(tx, ty)]
+    }
+}
+
+pub fn set_tile(mut s: GameState, tx: i32, ty: i32, kind: u8) {
+    if tx < 0i32 || ty < 0i32 || tx >= MAP_W.to_i32() || ty >= MAP_H.to_i32() {
+        return
+    }
+    s.tiles[tile_index(tx, ty)] = kind
+}
+
+pub fn world_tile(x: f32, y: f32) -> (i32, i32) {
+    ((x / TILE.to_f32()).to_i32(), (y / TILE.to_f32()).to_i32())
+}
+
+pub fn tile_blocks_walk(kind: u8) -> bool {
+    kind == TILE_WATER || kind == TILE_TREE || kind == TILE_BUILDING
+}
+
+pub fn tile_blocks_shot(kind: u8) -> bool {
+    kind == TILE_TREE || kind == TILE_BUILDING
+}
+
+pub fn walkable_at(s: GameState, x: f32, y: f32) -> bool {
+    if x < 4.0f32 || y < 4.0f32 || x > WORLD_W - 4.0f32 || y > WORLD_H - 4.0f32 {
+        return false
+    }
+    let (tx, ty) = world_tile(x, y)
+    !tile_blocks_walk(tile_at(s, tx, ty))
+}
+
+pub fn los_clear(s: GameState, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    if dist < 1.0f32 {
+        return true
+    }
+    let steps = (dist / 6.0f32).to_i32() + 1i32
+    let i = 1i32
+    while i < steps {
+        let t = i.to_f32() / steps.to_f32()
+        let x = x0 + dx * t
+        let y = y0 + dy * t
+        let (tx, ty) = world_tile(x, y)
+        if tile_blocks_shot(tile_at(s, tx, ty)) {
+            return false
+        }
+        i = i + 1i32
+    }
+    true
+}
+
+priv fn paint_rect(mut s: GameState, x0: i32, y0: i32, w: i32, h: i32, kind: u8) {
+    let y = y0
+    while y < y0 + h {
+        let x = x0
+        while x < x0 + w {
+            set_tile(mut s, x, y, kind)
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+priv fn paint_disk(mut s: GameState, cx: i32, cy: i32, rad: i32, kind: u8) {
+    let y = cy - rad
+    while y <= cy + rad {
+        let x = cx - rad
+        while x <= cx + rad {
+            let dx = x - cx
+            let dy = y - cy
+            if dx * dx + dy * dy <= rad * rad {
+                set_tile(mut s, x, y, kind)
+            }
+            x = x + 1i32
+        }
+        y = y + 1i32
+    }
+}
+
+priv fn scatter_trees(mut s: GameState, seed: u32, count: u32) {
+    let n = 0u32
+    while n < count {
+        let h = hash2d(n, seed, 91u32)
+        let tx = 4i32 + (h % 72u32).to_i32()
+        let ty = 3i32 + ((h >> 8u32) % 44u32).to_i32()
+        if tile_at(s, tx, ty) == TILE_GRASS {
+            set_tile(mut s, tx, ty, TILE_TREE)
+            if (h & 3u32) == 0u32 && tile_at(s, tx + 1i32, ty) == TILE_GRASS {
+                set_tile(mut s, tx + 1i32, ty, TILE_TREE)
+            }
+        }
+        n = n + 1u32
+    }
+}
+
+priv fn add_building(mut s: GameState, tx: i32, ty: i32, tw: i32, th: i32, hp: i32) {
+    paint_rect(mut s, tx, ty, tw, th, TILE_BUILDING)
+    for i in 0u64..s.buildings.len() {
+        if !s.buildings[i].active {
+            s.buildings[i] = Building {
+                active: true,
+                alive: true,
+                tx,
+                ty,
+                tw,
+                th,
+                hp,
+                max_hp: hp,
+            }
+            return
+        }
+    }
+}
+
+priv fn add_enemy(mut s: GameState, x: f32, y: f32) {
+    for i in 0u64..s.enemies.len() {
+        if !s.enemies[i].active {
+            s.enemies[i] = Enemy {
+                active: true,
+                alive: true,
+                x,
+                y,
+                home_x: x,
+                home_y: y,
+                facing: 3.14f32,
+                hp: 2i32,
+                fire_cd: 0.4f32 + rng_f32(mut s) * 0.6f32,
+                think: rng_f32(mut s),
+                walk: 0.0f32,
+                hit_flash: 0.0f32,
+                muzzle: 0.0f32,
+            }
+            return
+        }
+    }
+}
+
+priv fn spawn_squad(mut s: GameState, cx: f32, cy: f32, count: u32) {
+    let n = 0u32
+    while n < count && n.to_u64() < MAX_SOLDIERS {
+        let col = (n % 4u32).to_i32()
+        let row = (n / 4u32).to_i32()
+        let x = cx + col.to_f32() * 10.0f32
+        let y = cy + row.to_f32() * 10.0f32
+        s.soldiers[n.to_u64()] = Soldier {
+            active: true,
+            alive: true,
+            selected: true,
+            x,
+            y,
+            tx: x,
+            ty: y,
+            facing: 0.0f32,
+            hp: 3i32,
+            fire_cd: 0.0f32,
+            walk: 0.0f32,
+            hit_flash: 0.0f32,
+            muzzle: 0.0f32,
+        }
+        n = n + 1u32
+    }
+}
+
+priv fn clear_units(mut s: GameState) {
+    for i in 0u64..s.soldiers.len() {
+        s.soldiers[i] = empty_soldier()
+    }
+    for i in 0u64..s.enemies.len() {
+        s.enemies[i] = empty_enemy()
+    }
+    for i in 0u64..s.bullets.len() {
+        s.bullets[i] = empty_bullet()
+    }
+    for i in 0u64..s.nades.len() {
+        s.nades[i] = empty_grenade()
+    }
+    for i in 0u64..s.rockets_v.len() {
+        s.rockets_v[i] = empty_rocket()
+    }
+    for i in 0u64..s.particles.len() {
+        s.particles[i] = empty_particle()
+    }
+    for i in 0u64..s.buildings.len() {
+        s.buildings[i] = empty_building()
+    }
+}
+
+priv fn fill_grass(mut s: GameState) {
+    for i in 0u64..s.tiles.len() {
+        s.tiles[i] = TILE_GRASS
+    }
+}
+
+priv fn mission_outpost(mut s: GameState) {
+    fill_grass(mut s)
+    paint_rect(mut s, 0i32, 0i32, 80i32, 2i32, TILE_WATER)
+    paint_rect(mut s, 0i32, 48i32, 80i32, 2i32, TILE_WATER)
+    paint_disk(mut s, 28i32, 18i32, 5i32, TILE_WATER)
+    paint_rect(mut s, 36i32, 22i32, 3i32, 16i32, TILE_WATER)
+    paint_rect(mut s, 18i32, 30i32, 10i32, 2i32, TILE_DIRT)
+    scatter_trees(mut s, 11u32, 46u32)
+    paint_rect(mut s, 6i32, 22i32, 8i32, 8i32, TILE_GRASS)
+    add_building(mut s, 52i32, 14i32, 4i32, 3i32, 8i32)
+    paint_rect(mut s, 58i32, 28i32, 5i32, 4i32, TILE_CAMP)
+    add_enemy(mut s, 700.0f32, 350.0f32)
+    add_enemy(mut s, 730.0f32, 368.0f32)
+    add_enemy(mut s, 690.0f32, 380.0f32)
+    add_enemy(mut s, 640.0f32, 190.0f32)
+    add_enemy(mut s, 655.0f32, 210.0f32)
+    paint_rect(mut s, 74i32, 22i32, 4i32, 6i32, TILE_EXIT)
+    s.exit_x = 912.0f32
+    s.exit_y = 300.0f32
+    spawn_squad(mut s, 70.0f32, 280.0f32, 6u32)
+}
+
+priv fn mission_river(mut s: GameState) {
+    fill_grass(mut s)
+    paint_rect(mut s, 0i32, 0i32, 80i32, 2i32, TILE_WATER)
+    paint_rect(mut s, 0i32, 48i32, 80i32, 2i32, TILE_WATER)
+    paint_rect(mut s, 30i32, 2i32, 4i32, 20i32, TILE_WATER)
+    paint_rect(mut s, 30i32, 28i32, 4i32, 20i32, TILE_WATER)
+    paint_rect(mut s, 28i32, 22i32, 8i32, 6i32, TILE_DIRT)
+    paint_disk(mut s, 54i32, 36i32, 4i32, TILE_WATER)
+    scatter_trees(mut s, 29u32, 58u32)
+    paint_rect(mut s, 5i32, 20i32, 10i32, 10i32, TILE_GRASS)
+    add_building(mut s, 42i32, 10i32, 4i32, 3i32, 10i32)
+    add_building(mut s, 60i32, 18i32, 5i32, 3i32, 10i32)
+    paint_rect(mut s, 46i32, 32i32, 5i32, 4i32, TILE_CAMP)
+    paint_rect(mut s, 66i32, 34i32, 5i32, 4i32, TILE_CAMP)
+    add_enemy(mut s, 530.0f32, 150.0f32)
+    add_enemy(mut s, 548.0f32, 168.0f32)
+    add_enemy(mut s, 750.0f32, 240.0f32)
+    add_enemy(mut s, 770.0f32, 258.0f32)
+    add_enemy(mut s, 580.0f32, 410.0f32)
+    add_enemy(mut s, 604.0f32, 424.0f32)
+    add_enemy(mut s, 820.0f32, 430.0f32)
+    add_enemy(mut s, 400.0f32, 300.0f32)
+    paint_rect(mut s, 74i32, 8i32, 4i32, 6i32, TILE_EXIT)
+    s.exit_x = 912.0f32
+    s.exit_y = 132.0f32
+    spawn_squad(mut s, 64.0f32, 250.0f32, 6u32)
+}
+
+priv fn mission_fortress(mut s: GameState) {
+    fill_grass(mut s)
+    paint_rect(mut s, 0i32, 0i32, 80i32, 2i32, TILE_WATER)
+    paint_rect(mut s, 0i32, 48i32, 80i32, 2i32, TILE_WATER)
+    paint_disk(mut s, 22i32, 12i32, 4i32, TILE_WATER)
+    paint_disk(mut s, 24i32, 38i32, 5i32, TILE_WATER)
+    paint_rect(mut s, 40i32, 8i32, 28i32, 2i32, TILE_DIRT)
+    paint_rect(mut s, 40i32, 40i32, 28i32, 2i32, TILE_DIRT)
+    paint_rect(mut s, 40i32, 8i32, 2i32, 34i32, TILE_DIRT)
+    scatter_trees(mut s, 47u32, 40u32)
+    paint_rect(mut s, 4i32, 20i32, 10i32, 10i32, TILE_GRASS)
+    add_building(mut s, 48i32, 14i32, 5i32, 4i32, 12i32)
+    add_building(mut s, 60i32, 22i32, 4i32, 4i32, 12i32)
+    add_building(mut s, 50i32, 32i32, 6i32, 3i32, 12i32)
+    paint_rect(mut s, 44i32, 22i32, 4i32, 4i32, TILE_CAMP)
+    paint_rect(mut s, 68i32, 12i32, 4i32, 4i32, TILE_CAMP)
+    paint_rect(mut s, 66i32, 36i32, 4i32, 4i32, TILE_CAMP)
+    add_enemy(mut s, 560.0f32, 280.0f32)
+    add_enemy(mut s, 590.0f32, 190.0f32)
+    add_enemy(mut s, 610.0f32, 210.0f32)
+    add_enemy(mut s, 750.0f32, 290.0f32)
+    add_enemy(mut s, 770.0f32, 310.0f32)
+    add_enemy(mut s, 640.0f32, 400.0f32)
+    add_enemy(mut s, 670.0f32, 418.0f32)
+    add_enemy(mut s, 840.0f32, 170.0f32)
+    add_enemy(mut s, 820.0f32, 450.0f32)
+    add_enemy(mut s, 500.0f32, 250.0f32)
+    paint_rect(mut s, 74i32, 22i32, 4i32, 6i32, TILE_EXIT)
+    s.exit_x = 912.0f32
+    s.exit_y = 300.0f32
+    spawn_squad(mut s, 58.0f32, 270.0f32, 6u32)
+}
+
+pub fn count_alive_soldiers(s: GameState) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].active && s.soldiers[i].alive {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn count_alive_enemies(s: GameState) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.enemies.len() {
+        if s.enemies[i].active && s.enemies[i].alive {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn count_alive_buildings(s: GameState) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.buildings.len() {
+        if s.buildings[i].active && s.buildings[i].alive {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn count_selected(s: GameState) -> u32 {
+    let n = 0u32
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].active && s.soldiers[i].alive && s.soldiers[i].selected {
+            n = n + 1u32
+        }
+    }
+    n
+}
+
+pub fn objective_ready(s: GameState) -> bool {
+    count_alive_enemies(s) == 0u32 && count_alive_buildings(s) == 0u32
+}
+
+pub fn squad_centroid(s: GameState) -> (f32, f32) {
+    let sx = 0.0f32
+    let sy = 0.0f32
+    let n = 0.0f32
+    for i in 0u64..s.soldiers.len() {
+        if s.soldiers[i].active && s.soldiers[i].alive {
+            sx = sx + s.soldiers[i].x
+            sy = sy + s.soldiers[i].y
+            n = n + 1.0f32
+        }
+    }
+    if n < 1.0f32 {
+        (80.0f32, 280.0f32)
+    } else {
+        (sx / n, sy / n)
+    }
+}
+
+pub fn build_mission(mut s: GameState, mission: u32, keep_squad: bool) {
+    let saved = Vec.with_capacity<Soldier>(MAX_SOLDIERS)
+    if keep_squad {
+        for i in 0u64..s.soldiers.len() {
+            if s.soldiers[i].active && s.soldiers[i].alive {
+                saved.push(s.soldiers[i])
+            }
+        }
+    }
+    s.mission = mission % MISSION_COUNT
+    s.mission_time = 0.0f32
+    s.has_order = false
+    s.shake = 0.0f32
+    s.flash = 0.0f32
+    clear_units(mut s)
+    match s.mission {
+        0u32 => mission_outpost(mut s),
+        1u32 => mission_river(mut s),
+        _ => mission_fortress(mut s),
+    }
+    if keep_squad && saved.len() > 0u64 {
+        for i in 0u64..s.soldiers.len() {
+            s.soldiers[i] = empty_soldier()
+        }
+        let n = if saved.len() > MAX_SOLDIERS { MAX_SOLDIERS } else { saved.len() }
+        let start_x = match s.mission {
+            0u32 => 70.0f32,
+            1u32 => 64.0f32,
+            _ => 58.0f32,
+        }
+        let start_y = match s.mission {
+            0u32 => 280.0f32,
+            1u32 => 250.0f32,
+            _ => 270.0f32,
+        }
+        for i in 0u64..n {
+            let col = (i % 4u64).to_i32()
+            let row = (i / 4u64).to_i32()
+            let soldier = saved[i]
+            soldier.x = start_x + col.to_f32() * 10.0f32
+            soldier.y = start_y + row.to_f32() * 10.0f32
+            soldier.tx = soldier.x
+            soldier.ty = soldier.y
+            soldier.selected = true
+            soldier.alive = true
+            soldier.active = true
+            soldier.hp = 3i32
+            s.soldiers[i] = soldier
+        }
+    }
+    s.ammo = 280u32 + s.mission * 40u32
+    s.grenades = 5u32
+    s.rockets = 3u32
+    let (sx, sy) = squad_centroid(s)
+    s.cam_x = clamp_f32(sx - VIEW_W.to_f32() * 0.5f32, 0.0f32, WORLD_W - VIEW_W.to_f32())
+    s.cam_y = clamp_f32(sy - VIEW_H.to_f32() * 0.5f32, 0.0f32, WORLD_H - VIEW_H.to_f32())
+    s.aim_x = sx + 40.0f32
+    s.aim_y = sy
+    s.order_x = sx
+    s.order_y = sy
+}
+
+pub fn reset_campaign(mut s: GameState) {
+    s.phase = PHASE_BRIEFING
+    s.score = 0u32
+    s.recruits = 2u32
+    s.time = 0.0f32
+    s.sfx_flags = 0u32
+    s.mouse_buttons = 0u32
+    s.prev_buttons = 0u32
+    s.prev_input = 0u32
+    s.left_latch = false
+    s.right_latch = false
+    build_mission(mut s, 0u32, false)
+}

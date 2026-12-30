@@ -1,0 +1,9 @@
+{
+  "slug": "jamespond",
+  "title": "JAMES POND",
+  "viewWidth": 480,
+  "viewHeight": 270,
+  "wasm": "/games/jamespond/jamespond.wasm",
+  "script": "/assets/jamespond.js",
+  "root": "data-jamespond-root"
+}

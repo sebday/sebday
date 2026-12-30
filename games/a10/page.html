@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>A-10 TANK KILLER — sebday.dev</title>
+  <meta name="description" content="Arcade twin-engine attack jet combat over a desert heightfield, written in Blood and compiled to WebAssembly." />
+  <meta name="theme-color" content="#0b0b0d" />
+  <link rel="stylesheet" href="/assets/minimal.css" />
+</head>
+<body class="is-game">
+<main class="game-full" data-a10-root>
+  <div data-a10-stage class="game-stage-full">
+    <canvas data-a10-canvas width="480" height="300" class="game-canvas-full" aria-label="A-10 Tank Killer 3D flat-shaded attack jet canvas"></canvas>
+    <div data-a10-overlay class="stage-overlay hidden">
+      <p data-a10-overlay-title class="overlay-title">MISSION COMPLETE</p>
+      <p data-a10-overlay-sub class="overlay-sub"></p>
+      <div class="btn-row">
+        <button type="button" data-a10-restart class="ui-btn is-accent">fly again [r]</button>
+        <button type="button" data-a10-next class="ui-btn">next mission [n]</button>
+      </div>
+    </div>
+  </div>
+  <div class="hidden" aria-hidden="true">
+    <span data-a10-status></span>
+    <strong data-a10-targets></strong>
+    <strong data-a10-alt></strong>
+    <strong data-a10-speed></strong>
+    <strong data-a10-armor></strong>
+    <span data-a10-mission-label></span>
+    <strong data-a10-gun></strong>
+    <strong data-a10-missiles></strong>
+    <strong data-a10-score></strong>
+    <button type="button" data-mission="0" data-active="true"></button>
+    <button type="button" data-mission="1"></button>
+    <button type="button" data-mission="2"></button>
+    <button type="button" data-a10-mute></button>
+    <button type="button" data-a10-fs></button>
+  </div>
+  <div class="touch-bar" aria-label="Touch flight controls">
+    <div class="btn-row">
+      <button type="button" data-touch-bit="4" class="touch-btn">◀</button>
+      <button type="button" data-touch-bit="16" class="touch-btn">▲</button>
+      <button type="button" data-touch-bit="8" class="touch-btn">▶</button>
+    </div>
+    <div class="btn-row">
+      <button type="button" data-touch-bit="1" class="touch-btn">thr</button>
+      <button type="button" data-touch-bit="32" class="touch-btn">dn</button>
+      <button type="button" data-touch-bit="2" class="touch-btn">idle</button>
+      <button type="button" data-touch-bit="128" class="touch-btn">msl</button>
+      <button type="button" data-touch-bit="64" class="touch-btn is-accent">fire</button>
+    </div>
+  </div>
+</main>
+<script type="module" src="/assets/a10.js"></script>
+</body>
+</html>

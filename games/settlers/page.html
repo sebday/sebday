@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>THE SETTLERS — sebday.dev</title>
+  <meta name="description" content="Amiga The Settlers-inspired settlement economy written in Blood and compiled to WebAssembly." />
+  <meta name="theme-color" content="#0b0b0d" />
+  <link rel="stylesheet" href="/assets/minimal.css" />
+  <style>
+    html, body { margin: 0; background: #0b0b0d; color: #e8eadf; font-family: ui-sans-serif, system-ui, sans-serif; }
+    .game-full { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    .game-stage-full { position: relative; }
+    .game-canvas-full { width: min(100vw, 960px); height: auto; image-rendering: pixelated; background: #5c94c4; display: block; }
+    .stage-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(8,10,8,.62); }
+    .hidden { display: none !important; }
+    .overlay-title { font-size: 28px; letter-spacing: .12em; margin: 0 0 8px; }
+    .overlay-sub { margin: 0 0 14px; opacity: .85; }
+    .btn-row, .touch-bar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .ui-btn, .touch-btn { background: #1c2418; color: #e8eadf; border: 1px solid #4d6840; padding: 6px 10px; cursor: pointer; }
+    .ui-btn.is-accent, .touch-btn.is-accent { background: #3d5a2c; }
+    .touch-bar { padding: 8px; }
+  </style>
+</head>
+<body class="is-game">
+<main class="game-full" data-settlers-root>
+  <div data-set-stage class="game-stage-full">
+    <canvas data-set-canvas width="640" height="400" class="game-canvas-full" aria-label="The Settlers settlement economy canvas"></canvas>
+    <div data-set-overlay class="stage-overlay hidden">
+      <p data-set-overlay-title class="overlay-title">VICTORY</p>
+      <p data-set-overlay-sub class="overlay-sub"></p>
+      <div class="btn-row">
+        <button type="button" data-set-restart class="ui-btn is-accent">settle again [r]</button>
+        <button type="button" data-set-next class="ui-btn">next map [n]</button>
+      </div>
+    </div>
+  </div>
+  <div class="hidden" aria-hidden="true">
+    <span data-set-status></span>
+    <strong data-set-wood></strong>
+    <strong data-set-stone></strong>
+    <strong data-set-planks></strong>
+    <strong data-set-settlers></strong>
+    <strong data-set-soldiers></strong>
+    <span data-set-map-label></span>
+  </div>
+  <div class="touch-bar" aria-label="Build tools">
+    <div class="btn-row">
+      <button type="button" data-build="8" class="touch-btn is-accent">1 road</button>
+      <button type="button" data-build="2" class="touch-btn">2 cut</button>
+      <button type="button" data-build="3" class="touch-btn">3 tree</button>
+      <button type="button" data-build="4" class="touch-btn">4 mill</button>
+      <button type="button" data-build="5" class="touch-btn">5 quarry</button>
+      <button type="button" data-build="6" class="touch-btn">6 barracks</button>
+      <button type="button" data-build="7" class="touch-btn">7 tower</button>
+      <button type="button" data-set-pause class="touch-btn">pause [p]</button>
+    </div>
+  </div>
+</main>
+<script type="module" src="/assets/settlers.js"></script>
+</body>
+</html>

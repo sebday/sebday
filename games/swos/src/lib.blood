@@ -1,0 +1,170 @@
+namespace swos
+
+fn new_game_state() -> GameState {
+    let state = GameState {
+        phase: PHASE_KICKOFF,
+        set_kind: SET_KICKOFF,
+        time: 0.0f32,
+        phase_timer: 2.4f32,
+        match_time: 0.0f32,
+        score_home: 0u32,
+        score_away: 0u32,
+        kit_id: 0u32,
+        kickoff_team: TEAM_HOME,
+        last_touch_team: TEAM_HOME,
+        last_touch_idx: 4i32,
+        owner: NO_OWNER,
+        controlled: 4i32,
+        fire_hold: 0.0f32,
+        fire_was_down: false,
+        aftertouch_t: 0.0f32,
+        shot_dir_x: 1.0f32,
+        shot_dir_y: 0.0f32,
+        cam_x: 0.0f32,
+        cam_y: 0.0f32,
+        rng: 0x51F05EEDu32,
+        sfx_flags: 0u32,
+        shake: 0.0f32,
+        banner: 1u32,
+        kickoff_grace: 0.0f32,
+        players: [],
+        ball: Ball {
+            x: PITCH_CX,
+            y: PITCH_CY,
+            z: 0.0f32,
+            vx: 0.0f32,
+            vy: 0.0f32,
+            vz: 0.0f32,
+            spin: 0.0f32,
+        },
+        particles: [],
+    }
+    reset_match(mut state)
+    state
+}
+
+@export("swos_width")
+pub fn swos_width() -> u32 {
+    VIEW_W.to_u32()
+}
+
+@export("swos_height")
+pub fn swos_height() -> u32 {
+    VIEW_H.to_u32()
+}
+
+@export("swos_create")
+pub fn swos_create() -> u64 {
+    let state = new_game_state()
+    match std.hot.try_box_new(move state) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("swos_restart")
+pub fn swos_restart(handle: u64) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    reset_match(mut s)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("swos_set_kit")
+pub fn swos_set_kit(handle: u64, kit_id: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    set_kit(mut s, kit_id)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("swos_step")
+pub fn swos_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    step_game(mut s, dt, input)
+    fill_hud(s, mut hud)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("swos_render")
+pub fn swos_render(handle: u64, mut fb: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
+    render_frame(s, mut fb)
+    let _ = std.hot.try_box_put(handle, move s)
+    1i32
+}
+
+@export("swos_destroy")
+pub fn swos_destroy(handle: u64) -> i32 {
+    if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
+}
+
+test "kickoff, move, shoot, full match clock and render" {
+    let s = new_game_state()
+    assert s.players.len() == NUM_PLAYERS
+    assert s.phase == PHASE_KICKOFF
+    assert s.score_home == 0u32
+    assert s.score_away == 0u32
+
+    // Countdown into live play; kickoff auto-starts after the whistle window
+    for _ in 0u64..90u64 {
+        step_game(mut s, 0.04f32, 0u32)
+    }
+    assert s.phase == PHASE_PLAYING
+    assert s.owner == 4i32 || s.owner == 9i32
+
+    let start_x = s.players[s.controlled.to_u64()].x
+    let start_y = s.players[s.controlled.to_u64()].y
+    for _ in 0u64..24u64 {
+        step_game(mut s, 0.03f32, INPUT_RIGHT | INPUT_UP)
+    }
+    let dx = s.players[s.controlled.to_u64()].x - start_x
+    let dy = s.players[s.controlled.to_u64()].y - start_y
+    assert dx * dx + dy * dy > 16.0f32
+
+    // Recover possession if needed, then hold fire and release to shoot
+    for _ in 0u64..80u64 {
+        if s.owner >= 0i32 && s.players[s.owner.to_u64()].team == TEAM_HOME {
+            break
+        }
+        step_game(mut s, 0.03f32, INPUT_RIGHT)
+    }
+    for _ in 0u64..14u64 {
+        step_game(mut s, 0.03f32, INPUT_FIRE | INPUT_RIGHT)
+    }
+    step_game(mut s, 0.03f32, INPUT_RIGHT)
+    let ball_spd = len2(s.ball.vx, s.ball.vy)
+    assert ball_spd > 40.0f32
+    assert s.aftertouch_t > 0.0f32 || s.owner < 0i32
+
+    // Aftertouch still steps cleanly
+    for _ in 0u64..8u64 {
+        step_game(mut s, 0.03f32, INPUT_LEFT)
+    }
+
+    // Render 480x300 framebuffer
+    let fb = Vec.filled<u8>(VIEW_W * VIEW_H * 4u64, 0u8)
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+    assert fb[(150u64 * VIEW_W + 240u64) * 4u64 + 3u64] == 255u8
+
+    // Second kit / night pitch
+    set_kit(mut s, 1u32)
+    assert s.kit_id == 1u32
+    assert s.phase == PHASE_KICKOFF
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+
+    // Run the clock out for a full match
+    for _ in 0u64..90u64 {
+        step_game(mut s, 0.04f32, 0u32)
+    }
+    assert s.phase == PHASE_PLAYING
+    s.match_time = MATCH_LEN - 0.05f32
+    step_game(mut s, 0.05f32, 0u32)
+    step_game(mut s, 0.05f32, 0u32)
+    assert s.phase == PHASE_FULLTIME
+    render_frame(s, mut fb.items.slice_mut(0u64, fb.len()))
+    assert fb[3u64] == 255u8
+}
