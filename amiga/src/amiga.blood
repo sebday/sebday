@@ -184,7 +184,7 @@ fn map_ptr(s: State, nx: f32, ny: f32) -> (i32, i32) {
         let cx = u * 2.0f32 - 1.0f32
         let cy = v * 2.0f32 - 1.0f32
         let r2 = cx * cx + cy * cy
-        let k = 1.0f32 + 0.022f32 * r2 + 0.005f32 * r2 * r2
+        let k = 1.0f32 + 0.009f32 * r2 + 0.0015f32 * r2 * r2
         u = cx * k * 0.5f32 + 0.5f32
         v = cy * k * 0.5f32 + 0.5f32
     }
