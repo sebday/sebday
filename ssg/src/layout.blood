@@ -1,6 +1,6 @@
 namespace ssg
 
-pub fn font_head_tags(title: str, desc: str, canonical: str, stage_detect: bool) -> Vec<web.Tag> {
+pub fn font_head_tags(title: str, desc: str, canonical: str) -> Vec<web.Tag> {
     let more: Vec<web.Tag> = []
     more.push(web.Tag.meta("color-scheme", "dark"))
     more.push(web.Tag.meta("author", SITE_AUTHOR))
@@ -8,19 +8,13 @@ pub fn font_head_tags(title: str, desc: str, canonical: str, stage_detect: bool)
     more.push(web.Tag.meta("og:title", title))
     more.push(web.Tag.meta("og:description", desc))
     if canonical.len() > 0u64 {
+        more.push(web.Tag.link("canonical", canonical))
         more.push(web.Tag.meta("og:url", canonical))
     }
     more.push(web.Tag.link("preconnect", "https://fonts.googleapis.com"))
     let gs = web.Tag.link("preconnect", "https://fonts.gstatic.com")
     more.push(web.Tag.attr(move gs, "crossorigin", ""))
     more.push(web.Tag.link("stylesheet", "https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"))
-    if stage_detect {
-        more.push(web.Tag {
-            kind: "script",
-            attrs: [],
-            body: "(function(){try{if(window.parent!==window&&window.name==='sebstage')document.documentElement.classList.add('in-stage');}catch(e){}})();",
-        })
-    }
     more
 }
 

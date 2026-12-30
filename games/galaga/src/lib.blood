@@ -53,17 +53,14 @@ fn new_game_state() -> GameState {
     state
 }
 
-@export("gal_width")
 pub fn gal_width() -> u32 {
     VIEW_W.to_u32()
 }
 
-@export("gal_height")
 pub fn gal_height() -> u32 {
     VIEW_H.to_u32()
 }
 
-@export("gal_create")
 pub fn gal_create() -> u64 {
     let state = new_game_state()
     match std.hot.try_box_new(move state) {
@@ -72,7 +69,6 @@ pub fn gal_create() -> u64 {
     }
 }
 
-@export("gal_restart")
 pub fn gal_restart(handle: u64) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     reset_game(mut s)
@@ -80,7 +76,6 @@ pub fn gal_restart(handle: u64) -> i32 {
     1i32
 }
 
-@export("gal_step")
 pub fn gal_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     step_game(mut s, dt, input)
@@ -89,7 +84,6 @@ pub fn gal_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
     1i32
 }
 
-@export("gal_render")
 pub fn gal_render(handle: u64, mut fb: [u8]) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     render_frame(s, mut fb)
@@ -97,7 +91,6 @@ pub fn gal_render(handle: u64, mut fb: [u8]) -> i32 {
     1i32
 }
 
-@export("gal_buy")
 pub fn gal_buy(handle: u64, item_id: u32) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     let ok = buy_shop_item(mut s, item_id)
@@ -105,7 +98,6 @@ pub fn gal_buy(handle: u64, item_id: u32) -> i32 {
     ok
 }
 
-@export("gal_next_wave")
 pub fn gal_next_wave(handle: u64) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     let ok = advance_from_shop(mut s)
@@ -113,7 +105,6 @@ pub fn gal_next_wave(handle: u64) -> i32 {
     ok
 }
 
-@export("gal_destroy")
 pub fn gal_destroy(handle: u64) -> i32 {
     if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
 }

@@ -1,29 +1,31 @@
-# sebday.dev (Pure Blood)
+# Sebastien Day
 
-Static site generator and retro Amiga WASM arcade written in **Blood (`0.0.26`)**, hosted on **Cloudflare Pages** with zero `node_modules` and zero JS build tools.
+**Amiga A600 at 8 → Linux → Blood** · Derby, UK
 
-## Layout
+[sebday.dev](https://sebday.dev) · [X (@sebday_)](https://x.com/sebday_) · [Day Marketing](https://day.marketing) · [day.technology](https://day.technology)
 
-- **`ssg/`** — Native Blood static site generator (`content/blog/` + `data/` + `public/` → `dist/`)
-- **`games/skidmarks/`** — Isometric 2.5D drift racer (Blood → `public/games/skidmarks/skidmarks.wasm`)
-- **`games/galaga/`** — Deluxe Galaga wave shooter (Blood → `public/games/galaga/galaga.wasm`)
-- **`games/zeewolf/`** — Flat-shaded 3D helicopter action (Blood → `public/games/zeewolf/zeewolf.wasm`)
-- **`content/blog/`** — Markdown posts (synced from `~/Notes/blog/`)
-- **`data/`** — JSON snapshots (`fastfetch.json`, `play-books.json`, `wallpaper.json`)
-- **`public/`** — Static assets (`assets/site.css`, zero-bundler ES module bridges, `images/blog/`, `3d/shed/`, `games/*/*.wasm`, `_headers`)
-- **`workers/now/`** — Cloudflare Worker powering `https://now.sebday.dev`
+Given an Amiga A600 at 8 by my Uncle Tim and never really stopped. Tinkering with Linux, hardware, sheds, and retro Amiga games rewritten in **Blood**.
 
-## Commands
+I'm also good at selling things online — running numerous Shopify stores and developing apps at [Day Marketing](https://day.marketing) and [day.technology](https://day.technology).
 
-```bash
-./scripts/build.sh                 # Build all 3 Blood WASM games + Blood SSG + dist/
-python3 -m http.server 4322 -d dist # Preview locally at http://localhost:4322/
-./scripts/deploy.sh                # Build and deploy dist/ to Cloudflare Pages (sebday-blog)
-```
+`Arch Linux` · `Hyprland` · `Ghostty` · `Blood` · `Obsidian`
 
-## Testing Blood packages
+---
 
-```bash
-~/.blood/bin/blood check --all-errors
-~/.blood/bin/blood test
-```
+## sebday.dev — Everything written in Blood
+
+This repository powers **[sebday.dev](https://sebday.dev)** — built end-to-end in **Blood (`0.0.26`)** on [blood-web](https://github.com/anomalyco/blood-web) and hosted on **Cloudflare Pages**.
+
+- **Zero `node_modules`**, zero JS build tools, and **`0 B` JS** on all 34 blog posts and static pages.
+- **Single Blood WASM shell** — SSR-hydrated interactive shell with a 3D depth posts carousel, interactive 3D studio viewer, and 3 playable Amiga WASM remakes.
+
+### Playable Blood WASM Arcade
+
+| [**01 Skidmarks**](https://sebday.dev/skidmarks/) | [**02 Deluxe Galaga**](https://sebday.dev/galaga/) | [**03 Zeewolf**](https://sebday.dev/zeewolf/) |
+| :---: | :---: | :---: |
+| [![Skidmarks](public/images/games/skidmarks.png)](https://sebday.dev/skidmarks/) | [![Deluxe Galaga](public/images/games/galaga.png)](https://sebday.dev/galaga/) | [![Zeewolf](public/images/games/zeewolf.png)](https://sebday.dev/zeewolf/) |
+| Isometric 2.5D drift racer · `640×400` | Vertical wave shooter · `384×480` | Flat-shaded 3D heli combat · `480×300` |
+
+### Interactive 3D Studio
+
+- **[sebday.dev/3d/shed](https://sebday.dev/3d/shed/)** — Pure Blood 3D Office Studio & Workshop configurator (zero Three.js, custom Blood Z-buffer rasterizer + procedural brick/oak/art textures + real-time sconces, stove fire & linear LED shelf lighting).

@@ -1,0 +1,15 @@
+/// Pure Blood blood-web island hosting Skidmarks, Deluxe Galaga, and Zeewolf
+/// via web.gpu (WebGL2) + web.audio (PCM WebAudio) — zero user JS.
+Package {
+    name: "sebday_arcade"
+    entry: "sebday_arcade.bw_call"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "web" }
+        Dep { name: "skidmarks" }
+        Dep { name: "galaga" }
+        Dep { name: "zeewolf" }
+    ]
+}

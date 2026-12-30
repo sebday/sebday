@@ -126,11 +126,21 @@ pub fn stage_base_url(s: State) -> str {
 }
 
 pub fn stage_iframe_src(s: State) -> str {
-    let base = stage_base_url(s)
-    if s.stage_kind == 0u8 && s.reload_gen > 0u64 {
-        "${base}?r=${s.reload_gen}"
+    if s.stage_kind == 0u8 {
+        let base = if s.game_id == 1u8 {
+            "/embed/galaga/"
+        } else if s.game_id == 2u8 {
+            "/embed/zeewolf/"
+        } else {
+            "/embed/skidmarks/"
+        }
+        if s.reload_gen > 0u64 { "${base}?r=${s.reload_gen}" } else { base }
+    } else if s.stage_kind == 1u8 {
+        if s.post_idx < s.posts.len() { "/embed${s.posts[s.post_idx].url}" } else { "/posts/" }
+    } else if s.stage_kind == 2u8 {
+        "/embed/shed/"
     } else {
-        base
+        "/embed/about/"
     }
 }
 
@@ -158,7 +168,7 @@ pub fn stage_badge(s: State) -> str {
             ""
         }
     } else if s.stage_kind == 2u8 {
-        "THREE.JS · SOOTY LASHES"
+        "BLOOD 3D · SOOTY LASHES"
     } else {
         "08 → 42 · DERBY UK"
     }
@@ -285,7 +295,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.span { v => v.text("SEBDAY.DEV") }
                 }
                 v.span(class: "app-badge") { v => v.text("BLOOD-WEB") }
-                v.link("https://github.com/sebday/sebday-astro", class: "app-tagline") { v =>
+                v.link("https://github.com/sebday/sebday", class: "app-tagline") { v =>
                     v.attr("target", "_blank")
                     v.attr("rel", "noreferrer")
                     v.text("Everything you see is written in Blood")
@@ -335,7 +345,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                             v.el("iframe", key: "post-iframe", class: "stage-iframe") { v =>
                                 v.attr("name", "sebstage")
                                 v.attr("title", stage_title(s))
-                                v.attr("src", stage_base_url(s))
+                                v.attr("src", stage_iframe_src(s))
                                 v.attr("allow", "fullscreen")
                             }
                         }

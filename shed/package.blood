@@ -1,0 +1,12 @@
+/// Pure Blood 3D Office Studio & Workshop engine + blood-web WebGL2 island.
+/// Zero Three.js, zero user JS.
+Package {
+    name: "sebday_shed"
+    entry: "sebday_shed.bw_call"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "web" }
+    ]
+}

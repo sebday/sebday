@@ -4,6 +4,8 @@ Workspace {
         "vendor/blood-web/pkg/web",
         "vendor/blood-web/pkg/web_build",
         "app",
+        "arcade",
+        "shed",
         "ssg",
         "games/skidmarks",
         "games/galaga",

@@ -478,9 +478,9 @@ html.in-stage .top-bar { display: none; }
 .top-nav a.is-active { color: var(--accent-hi); }
 
 .wrap { max-width: none; width: 100%; margin: 0; padding: 28px 40px 64px; }
-html.in-stage .wrap { max-width: none; width: 100%; padding: 24px 36px 56px; }
+.wrap.is-embed { max-width: none; width: 100%; padding: 24px 36px 56px; }
 @media (max-width: 640px) {
-  .wrap, html.in-stage .wrap { padding: 20px 18px 48px; }
+  .wrap, .wrap.is-embed { padding: 20px 18px 48px; }
 }
 
 .page-kicker {
@@ -603,23 +603,89 @@ html.in-stage .wrap { max-width: none; width: 100%; padding: 24px 36px 56px; }
 @media (max-width: 640px) { .about-grid { grid-template-columns: 1fr; } .about-photo { max-width: 180px; } }
 
 /* ==========================================================================
-   Bare Full-Bleed Blood WASM Game Stage
+   Pure Blood WASM Arcade & 3D Studio Islands (zero user JS)
    ========================================================================== */
-body.is-game { background: var(--void); overflow: hidden; width: 100vw; height: 100svh; }
-body.is-game.is-playing,
-body.is-game.is-playing .game-full,
-body.is-game.is-playing .game-stage-full,
-body.is-game.is-playing .game-canvas-full { cursor: none; }
-body.is-game .stage-overlay,
-body.is-game .stage-overlay *,
-body.is-game .shop-banner,
-body.is-game .shop-banner *,
-body.is-game .touch-bar,
-body.is-game .touch-bar * { cursor: pointer; }
-.game-full { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--void); }
-.game-stage-full { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-.game-canvas-full { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; display: block; }
-.stage-overlay, .shop-banner {
+.game-island, .shed-island { width: 100vw; height: 100dvh; overflow: hidden; background: var(--void); }
+.arcade-shell, .shed-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--void);
+  overflow: hidden;
+  gap: 10px;
+}
+.arcade-shell.is-standalone, .shed-shell.is-standalone { padding: 12px 14px; }
+.arcade-shell.is-playing .game-full,
+.arcade-shell.is-playing .game-canvas-full { cursor: none; }
+.arcade-shell .stage-overlay,
+.arcade-shell .stage-overlay * { cursor: pointer; }
+.game-full {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--void);
+  overflow: hidden;
+}
+.arcade-shell.is-standalone .game-full {
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
+.game-full.is-crt::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.25) 3px,
+    rgba(0, 0, 0, 0.25) 4px
+  );
+}
+.game-canvas-full {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  display: block;
+}
+.arcade-ft, .shed-panel {
+  flex: 0 0 auto;
+  min-height: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  background: var(--void);
+}
+.shed-vp {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: #06080d;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.shed-vp:active { cursor: grabbing; }
+.shed-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.stage-overlay {
   position: absolute;
   inset: 0;
   display: flex;
@@ -627,15 +693,14 @@ body.is-game .touch-bar * { cursor: pointer; }
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: rgba(11, 11, 13, 0.78);
+  background: rgba(11, 11, 13, 0.84);
   text-align: center;
   padding: 20px;
 }
-.shop-banner { inset: auto 0 12px 0; background: transparent; }
 .overlay-title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.1em; color: var(--hi); }
 .overlay-sub { margin: 0; font-size: 12.5px; color: var(--muted); }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.ui-btn, .touch-btn {
+.ui-btn {
   appearance: none;
   font-family: var(--font);
   font-size: 12px;
@@ -647,9 +712,6 @@ body.is-game .touch-bar * { cursor: pointer; }
   color: var(--hi);
   cursor: pointer;
 }
-.ui-btn:hover, .touch-btn:hover { border-color: var(--accent); color: var(--accent-hi); }
-.ui-btn.is-accent, .touch-btn.is-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
-.touch-bar { display: none; position: fixed; left: 10px; right: 10px; bottom: 10px; justify-content: space-between; pointer-events: none; }
-.touch-bar .btn-row { pointer-events: auto; }
-@media (pointer: coarse) { .touch-bar { display: flex; } }
+.ui-btn:hover { border-color: var(--accent); color: var(--accent-hi); }
+.ui-btn.is-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
 .hidden { display: none !important; }

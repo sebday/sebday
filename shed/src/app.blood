@@ -1,0 +1,382 @@
+namespace sebday_shed
+
+const BLIT_FRAG: str = "#version 300 es\nprecision mediump float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\nout vec4 o;\nvoid main(){ o = texture(u_tex, vec2(v_uv.x, 1.0 - v_uv.y)); }"
+
+const KEY_FWD: u32 = 1u32
+const KEY_BACK: u32 = 2u32
+const KEY_LEFT: u32 = 4u32
+const KEY_RIGHT: u32 = 8u32
+const KEY_UP: u32 = 16u32
+const KEY_DOWN: u32 = 32u32
+
+pub struct ShedEngine {
+    pub atlas: TexAtlas,
+    pub mesh: SceneMesh,
+    pub fb: Vec<u8>,
+    pub zbuf: Vec<f32>,
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Props {
+    pub standalone: bool = true
+}
+
+// view_id: 0=Kitchen, 1=Desk alcove, 2=Desk, 3=Daybed, 4=Top
+@derive(Eq, Show, Default, web.Wire)
+pub struct State {
+    pub standalone: bool = true
+    pub layout: u8 = 0u8
+    pub view_id: u8 = 0u8
+    pub hide_ceil: bool = false
+    pub eng_handle: u64 = 0u64
+    pub gpu_inited: bool = false
+    pub tick: u64 = 0u64
+    pub dragging: bool = false
+    pub last_x: f32 = 0.0f32
+    pub last_y: f32 = 0.0f32
+    pub keys: u32 = 0u32
+    pub theta: f32 = -0.74f32
+    pub phi: f32 = 1.40f32
+    pub radius: f32 = 2.57f32
+    pub tx: f32 = 1.95f32
+    pub ty: f32 = 1.05f32
+    pub tz: f32 = -2.35f32
+    pub g_theta: f32 = -0.74f32
+    pub g_phi: f32 = 1.40f32
+    pub g_radius: f32 = 2.57f32
+    pub g_tx: f32 = 1.95f32
+    pub g_ty: f32 = 1.05f32
+    pub g_tz: f32 = -2.35f32
+}
+
+pub enum Msg {
+    Tick
+    SetLayout(u8)
+    SetView(u8)
+    Zoom(f32)
+    PtrDown(f32, f32)
+    PtrMove(f32, f32)
+    PtrUp
+    KeySet(u32, bool)
+}
+
+fn look_from(mut s: State, cam: Vec3, tgt: Vec3, instant: bool) {
+    s.g_tx = tgt.x
+    s.g_ty = tgt.y
+    s.g_tz = tgt.z
+    let dx = cam.x - tgt.x
+    let dy = cam.y - tgt.y
+    let dz = cam.z - tgt.z
+    let rad = std.f32.sqrt(dx * dx + dy * dy + dz * dz)
+    s.g_radius = max_f32(0.5f32, rad)
+    s.g_phi = std.f32.acos(clamp_f32(dy / s.g_radius, -1.0f32, 1.0f32))
+    s.g_theta = std.f32.atan2(dx, dz)
+    if instant {
+        s.tx = s.g_tx
+        s.ty = s.g_ty
+        s.tz = s.g_tz
+        s.radius = s.g_radius
+        s.phi = s.g_phi
+        s.theta = s.g_theta
+    }
+}
+
+fn apply_view(mut s: State, vid: u8, instant: bool) {
+    s.view_id = vid
+    if vid == 0u8 {
+        // Kitchen doorway view
+        look_from(mut s, v3(0.24f32, 1.48f32, -0.48f32), v3(1.95f32, 1.05f32, -2.35f32), instant)
+        s.hide_ceil = false
+    } else if vid == 1u8 {
+        // Desk alcove / RC bench
+        look_from(mut s, v3(1.62f32, 1.44f32, -2.28f32), v3(2.78f32, 1.10f32, -4.05f32), instant)
+        s.hide_ceil = false
+    } else if vid == 2u8 {
+        // From desk looking back
+        look_from(mut s, v3(2.42f32, 1.46f32, -3.55f32), v3(1.15f32, 0.92f32, -1.05f32), instant)
+        s.hide_ceil = false
+    } else if vid == 3u8 {
+        if s.layout == 1u8 {
+            look_from(mut s, v3(0.78f32, 1.38f32, -1.25f32), v3(2.45f32, 1.24f32, -1.10f32), instant)
+        } else {
+            look_from(mut s, v3(1.88f32, 0.78f32, -0.45f32), v3(0.85f32, 1.15f32, -2.10f32), instant)
+        }
+        s.hide_ceil = false
+    } else {
+        // Top cutaway view (ceiling hidden!)
+        s.g_tx = 1.55f32
+        s.g_ty = 0.20f32
+        s.g_tz = -2.20f32
+        s.g_theta = 0.0f32
+        s.g_phi = 0.16f32
+        s.g_radius = 6.0f32
+        if instant {
+            s.tx = s.g_tx
+            s.ty = s.g_ty
+            s.tz = s.g_tz
+            s.theta = s.g_theta
+            s.phi = s.g_phi
+            s.radius = s.g_radius
+        }
+        s.hide_ceil = true
+    }
+}
+
+fn ensure_engine(mut s: State) {
+    if s.eng_handle == 0u64 {
+        let eng = ShedEngine {
+            atlas: build_textures(),
+            mesh: build_scene(s.layout),
+            fb: Vec.filled<u8>(PIXEL_COUNT * 4u64, 255u8),
+            zbuf: Vec.filled<f32>(PIXEL_COUNT, 0.0f32),
+        }
+        s.eng_handle = match std.hot.try_box_new(move eng) {
+            .Ok(h) => h,
+            .Err(_) => 0u64,
+        }
+    }
+}
+
+fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
+    ensure_engine(mut s)
+    if s.eng_handle == 0u64 { return }
+    let .Some(eng) = std.hot.try_box_take<ShedEngine>(s.eng_handle) else { return }
+    if eng.mesh.layout != s.layout {
+        eng.mesh = build_scene(s.layout)
+    }
+
+    let sin_phi = std.f32.sin(s.phi)
+    let cam_pos = v3(
+        s.tx + s.radius * sin_phi * std.f32.sin(s.theta),
+        s.ty + s.radius * std.f32.cos(s.phi),
+        s.tz + s.radius * sin_phi * std.f32.cos(s.theta),
+    )
+    let cam = make_camera(cam_pos, v3(s.tx, s.ty, s.tz), VIEW_W.to_f32(), VIEW_H.to_f32(), 58.0f32)
+    let time = s.tick.to_f32() * 0.033f32
+    render_scene(eng.mesh, eng.atlas, cam, s.hide_ceil, time, mut eng.fb, mut eng.zbuf)
+
+    let g = web.GpuBuf.new()
+    if !s.gpu_inited {
+        s.gpu_inited = true
+        g.resize(VIEW_W.to_f32(), VIEW_H.to_f32(), 1.0f32)
+        g.create_frag_program(1u32, BLIT_FRAG)
+        g.create_texture_rgba(1u32, VIEW_W.to_u32(), VIEW_H.to_u32(), eng.fb.view_of(), true, false)
+    } else {
+        g.update_texture_rgba(1u32, VIEW_W.to_u32(), VIEW_H.to_u32(), eng.fb.view_of())
+    }
+    g.use_program(1u32)
+    g.bind_texture(0u32, 1u32, "u_tex")
+    g.draw_fullscreen()
+    cmds.gpu("#shed-cv", g.to_vec())
+
+    let _ = std.hot.try_box_put<ShedEngine>(s.eng_handle, move eng)
+}
+
+pub fn init(move p: Props) -> State {
+    let s = State {
+        standalone: p.standalone,
+        layout: 0u8,
+        view_id: 0u8,
+        hide_ceil: false,
+        eng_handle: 0u64,
+        gpu_inited: false,
+        tick: 0u64,
+        dragging: false,
+        last_x: 0.0f32,
+        last_y: 0.0f32,
+        keys: 0u32,
+        theta: 0.0f32, phi: 1.2f32, radius: 3.0f32,
+        tx: 1.5f32, ty: 1.0f32, tz: -2.0f32,
+        g_theta: 0.0f32, g_phi: 1.2f32, g_radius: 3.0f32,
+        g_tx: 1.5f32, g_ty: 1.0f32, g_tz: -2.0f32,
+    }
+    apply_view(mut s, 0u8, true)
+    s
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    match move msg {
+        .Tick => {
+            s.tick += 1u64
+            let dt: f32 = 0.033f32
+            // WASD / Arrow camera pan
+            let fwd_in: f32 = (if (s.keys & KEY_FWD) != 0u32 { 1.0f32 } else { 0.0f32 })
+                - (if (s.keys & KEY_BACK) != 0u32 { 1.0f32 } else { 0.0f32 })
+            let strafe_in: f32 = (if (s.keys & KEY_RIGHT) != 0u32 { 1.0f32 } else { 0.0f32 })
+                - (if (s.keys & KEY_LEFT) != 0u32 { 1.0f32 } else { 0.0f32 })
+            if fwd_in != 0.0f32 || strafe_in != 0.0f32 {
+                let fx = -std.f32.sin(s.theta)
+                let fz = -std.f32.cos(s.theta)
+                let rx = -fz
+                let rz = fx
+                let step = 1.6f32 * dt
+                s.g_tx += (fx * fwd_in + rx * strafe_in) * step
+                s.g_tz += (fz * fwd_in + rz * strafe_in) * step
+            }
+            if (s.keys & KEY_UP) != 0u32 { s.g_ty = clamp_f32(s.g_ty + 1.1f32 * dt, 0.25f32, 2.05f32) }
+            if (s.keys & KEY_DOWN) != 0u32 { s.g_ty = clamp_f32(s.g_ty - 1.1f32 * dt, 0.25f32, 2.05f32) }
+
+            // Smooth exponential damping
+            let k: f32 = 0.26f32
+            s.theta += (s.g_theta - s.theta) * k
+            s.phi += (s.g_phi - s.phi) * k
+            s.radius += (s.g_radius - s.radius) * k
+            s.tx += (s.g_tx - s.tx) * k
+            s.ty += (s.g_ty - s.ty) * k
+            s.tz += (s.g_tz - s.tz) * k
+
+            render_and_present(mut s, mut cmds)
+        },
+        .SetLayout(lay) => {
+            s.layout = if lay > 1u8 { 0u8 } else { lay }
+            render_and_present(mut s, mut cmds)
+        },
+        .SetView(vid) => {
+            apply_view(mut s, vid, false)
+            render_and_present(mut s, mut cmds)
+        },
+        .Zoom(delta) => {
+            s.g_radius = clamp_f32(s.g_radius + delta, 0.75f32, 8.5f32)
+            cmds.skip_draw()
+        },
+        .PtrDown(x, y) => {
+            s.dragging = true
+            s.last_x = x
+            s.last_y = y
+            cmds.skip_draw()
+        },
+        .PtrMove(x, y) => {
+            if s.dragging {
+                let dx = x - s.last_x
+                let dy = y - s.last_y
+                s.last_x = x
+                s.last_y = y
+                s.g_theta -= dx * 0.0062f32
+                s.g_phi = clamp_f32(s.g_phi + dy * 0.0062f32, 0.12f32, 1.48f32)
+            }
+            cmds.skip_draw()
+        },
+        .PtrUp => {
+            s.dragging = false
+            cmds.skip_draw()
+        },
+        .KeySet(bit, down) => {
+            if down {
+                s.keys = s.keys | bit
+            } else {
+                s.keys = s.keys & (bit ^ 0xFFFFFFFFu32)
+            }
+            cmds.skip_draw()
+        },
+    }
+}
+
+priv fn bind_shed_key(id: str, key: str, bit: u32, mut v: web.View<Msg>) {
+    let dn = "${id}-dn"
+    let up = "${id}-up"
+    v.on_shortcut(dn, key, web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move _ => .KeySet(bit, true) }
+    v.on_shortcut(up, key, web.ShortcutOptions { prevent: false, ignore_inputs: true, repeat: false, keyup: true }) { move _ => .KeySet(bit, false) }
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    // ~30 FPS smooth 3D loop (flickering fire + smooth damped orbit & WASD)
+    let tk_key = if (s.tick & 1u64) == 0u64 { "sh0" } else { "sh1" }
+    v.after(tk_key, std.time.millis(33i64), .Tick)
+
+    bind_shed_key("su", "ArrowUp", KEY_FWD, mut v)
+    bind_shed_key("sd", "ArrowDown", KEY_BACK, mut v)
+    bind_shed_key("sl", "ArrowLeft", KEY_LEFT, mut v)
+    bind_shed_key("sr", "ArrowRight", KEY_RIGHT, mut v)
+    bind_shed_key("sa", "a", KEY_LEFT, mut v)
+    bind_shed_key("sdd", "d", KEY_RIGHT, mut v)
+    bind_shed_key("sw", "w", KEY_UP, mut v)
+    bind_shed_key("ss", "s", KEY_DOWN, mut v)
+    v.on_shortcut("sz-in", "=", web.ShortcutOptions { prevent: true }) { move _ => .Zoom(-0.45f32) }
+    v.on_shortcut("sz-out", "-", web.ShortcutOptions { prevent: true }) { move _ => .Zoom(0.45f32) }
+
+    let shell_cls = if s.standalone { "shed-shell is-standalone" } else { "shed-shell" }
+    v.div(class: shell_cls) { v =>
+        v.div(class: "shed-vp") { v =>
+            v.on(web.POINTER_DOWN) { ev => .Some(.PtrDown(ev.x, ev.y)) }
+            v.on(web.POINTER_MOVE) { ev => .Some(.PtrMove(ev.x, ev.y)) }
+            v.on(web.POINTER_UP) { _ => .Some(.PtrUp) }
+            v.on(web.POINTER_CANCEL) { _ => .Some(.PtrUp) }
+            v.el("canvas", key: "shed-cv", id: "shed-cv", class: "shed-canvas") { v =>
+                v.attr("width", "${VIEW_W}")
+                v.attr("height", "${VIEW_H}")
+            }
+        }
+
+        v.div(class: "shed-panel") { v =>
+            v.div(class: "stage-ft__left") { v =>
+                v.div(class: "stage-ft__btns") { v =>
+                    let l0 = if s.layout == 0u8 { "act-btn is-active" } else { "act-btn" }
+                    let l1 = if s.layout == 1u8 { "act-btn is-active" } else { "act-btn" }
+                    v.button("cfg-0", "Office Studio", .SetLayout(0u8), class: l0)
+                    v.button("cfg-1", "Workshop", .SetLayout(1u8), class: l1)
+                }
+                v.span(class: "stage-ft__sep", decorative: true) { _ => }
+                v.span(class: "stage-ft__keys") { v => v.text("drag orbit · arrows/wasd move · ± zoom · pure Blood 3D") }
+            }
+
+            v.div(class: "stage-ft__btns") { v =>
+                let v0 = if s.view_id == 0u8 { "act-btn is-active" } else { "act-btn" }
+                let v1 = if s.view_id == 1u8 { "act-btn is-active" } else { "act-btn" }
+                let v2 = if s.view_id == 2u8 { "act-btn is-active" } else { "act-btn" }
+                let v3 = if s.view_id == 3u8 { "act-btn is-active" } else { "act-btn" }
+                let v4 = if s.view_id == 4u8 { "act-btn is-active" } else { "act-btn" }
+                v.button("vw-0", "Kitchen", .SetView(0u8), class: v0)
+                v.button("vw-1", if s.layout == 1u8 { "RC Bench" } else { "Desk alcove" }, .SetView(1u8), class: v1)
+                v.button("vw-2", if s.layout == 1u8 { "From alcove" } else { "Desk" }, .SetView(2u8), class: v2)
+                v.button("vw-3", if s.layout == 1u8 { "Workbench" } else { "Daybed" }, .SetView(3u8), class: v3)
+                v.button("vw-4", "Top", .SetView(4u8), class: v4)
+                v.span(class: "stage-ft__sep", decorative: true) { _ => }
+                v.button("zm-out", "−", .Zoom(0.45f32), class: "act-btn", label: "Zoom out")
+                v.button("zm-in", "+", .Zoom(-0.45f32), class: "act-btn", label: "Zoom in")
+                if s.standalone {
+                    v.link("/", class: "act-btn") { v => v.text("← exit") }
+                } else {
+                    v.link("/3d/shed/", class: "act-btn") { v =>
+                        v.attr("target", "_blank")
+                        v.attr("rel", "noreferrer")
+                        v.text("full ↗")
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn part() -> web.Part<State, Msg, Props> {
+    web.Part.from("sebday-shed", init, draw, on)
+}
+
+pub fn part_with(move props: Props) -> web.Part<State, Msg, Props> {
+    web.Part.with(part(), move props)
+}
+
+fn register_islands(mut b: web.Bundle) {
+    b.add(part())
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.abi.serve(register_islands, op, h, arg, input, mut out)
+}
+
+test "pure blood 3D shed builds and renders both configs" {
+    let atlas = build_textures()
+    let m0 = build_scene(0u8)
+    let m1 = build_scene(1u8)
+    assert m0.tris.len() > 200u64
+    assert m0.strips.len() == 7u64
+    assert m1.tris.len() > 200u64
+
+    let fb = Vec.filled<u8>(PIXEL_COUNT * 4u64, 0u8)
+    let zb = Vec.filled<f32>(PIXEL_COUNT, 0.0f32)
+    let cam = make_camera(v3(0.24f32, 1.48f32, -0.48f32), v3(1.95f32, 1.05f32, -2.35f32), VIEW_W.to_f32(), VIEW_H.to_f32(), 58.0f32)
+    render_scene(m0, atlas, cam, false, 0.5f32, mut fb, mut zb)
+    assert fb[3u64] == 255u8
+    let mid = (180u64 * VIEW_W + 320u64) * 4u64
+    assert fb[mid + 3u64] == 255u8
+}

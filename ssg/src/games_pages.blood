@@ -1,20 +1,73 @@
 namespace ssg
 
-priv fn render_game_doc(title: str, desc: str, canonical: str, css_url: str, script_url: str, body_html: str) -> str {
-    "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n  <link rel=\"canonical\" href=\"${escape_html(canonical)}\" />\n  <title>${escape_html(title)} — sebday.dev</title>\n  <meta name=\"description\" content=\"${escape_html(desc)}\" />\n  <meta name=\"theme-color\" content=\"#0b0b0d\" />\n  <link rel=\"stylesheet\" href=\"${escape_html(css_url)}\" />\n</head>\n<body class=\"is-game\">\n$body_html<script type=\"module\" src=\"${escape_html(script_url)}\"></script>\n</body>\n</html>\n"
+pub fn render_arcade_page(
+    game_id: u8,
+    standalone: bool,
+    css_url: str,
+    arcade_wasm_url: str,
+    gpu_js_url: str,
+    audio_js_url: str,
+    canonical: str,
+) -> str {
+    let name = sebday_arcade.game_title(game_id)
+    let title = "${name} — sebday.dev"
+    let desc = "Pure Blood WebAssembly remake of ${name}."
+    let more = font_head_tags(title, desc, canonical)
+    more.push(web.Tag.script(gpu_js_url, true))
+    more.push(web.Tag.script(audio_js_url, true))
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        preload: arcade_wasm_url,
+        noindex: !standalone,
+        more: move more,
+    }
+    let props = sebday_arcade.Props { game_id, standalone }
+    web.page(head) { v =>
+        v.island(
+            sebday_arcade.part_with(props.clone()),
+            src: arcade_wasm_url,
+            build_id: "1",
+            boot: .Eager,
+            class: "game-island",
+        )
+    }
 }
 
-pub fn render_skidmarks_page(css_url: str, canonical: str) -> str {
-    let body = "<main class=\"game-full\" data-skidmarks-root>\n  <div data-skid-stage class=\"game-stage-full\">\n    <canvas data-skid-canvas width=\"640\" height=\"400\" class=\"game-canvas-full\" aria-label=\"Skidmarks arcade racing game canvas\"></canvas>\n    <div data-skid-finish class=\"stage-overlay hidden\"><p data-skid-finish-title class=\"overlay-title\">FINISHED</p><p data-skid-finish-sub class=\"overlay-sub\"></p><div class=\"btn-row\"><button type=\"button\" data-skid-restart class=\"ui-btn is-accent\">race again [r]</button><button type=\"button\" data-skid-next class=\"ui-btn\">next track [n]</button></div></div>\n  </div>\n  <div class=\"hidden\" aria-hidden=\"true\">\n    <span data-skid-pos></span><strong data-skid-lap></strong><span data-skid-speed></span><span data-skid-status></span><span data-skid-track-label></span><span data-p2-hud></span><strong data-skid-time></strong><strong data-skid-best></strong><span data-p2-row></span>\n    <button type=\"button\" data-track=\"0\" data-active=\"true\"></button><button type=\"button\" data-track=\"1\"></button><button type=\"button\" data-track=\"2\"></button><button type=\"button\" data-track=\"3\"></button>\n    <button type=\"button\" data-mode=\"1p\" data-active=\"true\"></button><button type=\"button\" data-mode=\"2p\"></button>\n    <button type=\"button\" data-p1-veh=\"0\" data-active=\"true\"></button><button type=\"button\" data-p1-veh=\"1\"></button><button type=\"button\" data-p1-veh=\"2\"></button><button type=\"button\" data-p1-veh=\"3\"></button>\n    <button type=\"button\" data-p2-veh=\"0\"></button><button type=\"button\" data-p2-veh=\"1\" data-active=\"true\"></button><button type=\"button\" data-p2-veh=\"2\"></button><button type=\"button\" data-p2-veh=\"3\"></button>\n    <button type=\"button\" data-skid-mute></button><button type=\"button\" data-skid-cam></button><button type=\"button\" data-skid-fs></button>\n  </div>\n  <div class=\"touch-bar\" aria-label=\"Touch controls\"><div class=\"btn-row\"><button type=\"button\" data-touch-bit=\"4\" class=\"touch-btn\">◀</button><button type=\"button\" data-touch-bit=\"8\" class=\"touch-btn\">▶</button></div><div class=\"btn-row\"><button type=\"button\" data-touch-bit=\"16\" class=\"touch-btn\">drift</button><button type=\"button\" data-touch-bit=\"2\" class=\"touch-btn\">brk</button><button type=\"button\" data-touch-bit=\"1\" class=\"touch-btn is-accent\">gas</button></div></div>\n</main>\n"
-    render_game_doc("Skidmarks", "Amiga-inspired isometric arcade racer written in Blood and compiled to WebAssembly.", canonical, css_url, "/assets/skidmarks.js", body)
-}
-
-pub fn render_zeewolf_page(css_url: str, canonical: str) -> str {
-    let body = "<main class=\"game-full\" data-zeewolf-root>\n  <div data-zee-stage class=\"game-stage-full\">\n    <canvas data-zee-canvas width=\"480\" height=\"300\" class=\"game-canvas-full\" aria-label=\"Zeewolf 3D flat-shaded helicopter canvas\"></canvas>\n    <div data-zee-overlay class=\"stage-overlay hidden\"><p data-zee-overlay-title class=\"overlay-title\">MISSION COMPLETE</p><p data-zee-overlay-sub class=\"overlay-sub\"></p><div class=\"btn-row\"><button type=\"button\" data-zee-restart class=\"ui-btn is-accent\">fly again [r]</button><button type=\"button\" data-zee-next class=\"ui-btn\">next mission [n]</button></div></div>\n  </div>\n  <div class=\"hidden\" aria-hidden=\"true\">\n    <span data-zee-status></span><strong data-zee-targets></strong><strong data-zee-alt></strong><strong data-zee-armor></strong><span data-zee-mission-label></span><strong data-zee-fuel></strong><strong data-zee-missiles></strong><strong data-zee-score></strong>\n    <button type=\"button\" data-mission=\"0\" data-active=\"true\"></button><button type=\"button\" data-mission=\"1\"></button><button type=\"button\" data-mission=\"2\"></button>\n    <button type=\"button\" data-zee-mute></button><button type=\"button\" data-zee-fs></button>\n  </div>\n  <div class=\"touch-bar\" aria-label=\"Touch flight controls\"><div class=\"btn-row\"><button type=\"button\" data-touch-bit=\"4\" class=\"touch-btn\">◀</button><button type=\"button\" data-touch-bit=\"1\" class=\"touch-btn\">▲</button><button type=\"button\" data-touch-bit=\"8\" class=\"touch-btn\">▶</button></div><div class=\"btn-row\"><button type=\"button\" data-touch-bit=\"16\" class=\"touch-btn\">up</button><button type=\"button\" data-touch-bit=\"32\" class=\"touch-btn\">dn</button><button type=\"button\" data-touch-bit=\"128\" class=\"touch-btn\">msl</button><button type=\"button\" data-touch-bit=\"64\" class=\"touch-btn is-accent\">fire</button></div></div>\n</main>\n"
-    render_game_doc("Zeewolf", "Amiga Zeewolf-inspired 3D flat-shaded helicopter action game written in Blood and compiled to WebAssembly.", canonical, css_url, "/assets/zeewolf.js", body)
-}
-
-pub fn render_galaga_page(css_url: str, canonical: str) -> str {
-    let body = "<main class=\"game-full\" data-galaga-root>\n  <div data-gal-stage class=\"game-stage-full\">\n    <canvas data-gal-canvas width=\"384\" height=\"480\" class=\"game-canvas-full\" aria-label=\"Deluxe Galaga arcade shooter canvas\"></canvas>\n    <div data-gal-shop-banner class=\"shop-banner hidden\"><button type=\"button\" data-gal-next class=\"ui-btn is-accent\">launch next wave [enter]</button></div>\n    <div data-gal-gameover class=\"stage-overlay hidden\"><p class=\"overlay-title\">GAME OVER</p><p data-gal-gameover-sub class=\"overlay-sub\"></p><button type=\"button\" data-gal-restart class=\"ui-btn is-accent\">play again [r]</button></div>\n  </div>\n  <div class=\"hidden\" aria-hidden=\"true\">\n    <strong data-gal-score></strong><strong data-gal-wave></strong><strong data-gal-cash></strong><span data-gal-weapon></span><strong data-gal-firerate></strong><strong data-gal-speed></strong><strong data-gal-lives></strong><strong data-gal-shield></strong><strong data-gal-bombs></strong><strong data-gal-mult></strong><span data-gal-status></span><strong data-gal-hi></strong>\n    <button type=\"button\" data-gal-buy=\"1\" data-base-label=\"Twin\"><span data-shop-name></span></button><button type=\"button\" data-gal-buy=\"2\" data-base-label=\"Triple\"><span data-shop-name></span></button><button type=\"button\" data-gal-buy=\"3\" data-base-label=\"Rate+\"><span data-shop-name></span></button><button type=\"button\" data-gal-buy=\"4\" data-base-label=\"Shield\"><span data-shop-name></span></button><button type=\"button\" data-gal-buy=\"5\" data-base-label=\"Bomb\"><span data-shop-name></span></button><button type=\"button\" data-gal-buy=\"6\" data-base-label=\"+Life\"><span data-shop-name></span></button>\n    <button type=\"button\" data-gal-mute></button><button type=\"button\" data-gal-fs></button>\n  </div>\n  <div class=\"touch-bar\" aria-label=\"Touch controls\"><div class=\"btn-row\"><button type=\"button\" data-touch-bit=\"1\" class=\"touch-btn\">◀</button><button type=\"button\" data-touch-bit=\"2\" class=\"touch-btn\">▶</button></div><div class=\"btn-row\"><button type=\"button\" data-touch-bit=\"8\" class=\"touch-btn\">bomb</button><button type=\"button\" data-touch-bit=\"4\" class=\"touch-btn is-accent\">fire</button></div></div>\n</main>\n"
-    render_game_doc("Deluxe Galaga", "Amiga Deluxe Galaga arcade shooter written in Blood and compiled to WebAssembly.", canonical, css_url, "/assets/galaga.js", body)
+pub fn render_shed_page(
+    standalone: bool,
+    css_url: str,
+    shed_wasm_url: str,
+    gpu_js_url: str,
+    canonical: str,
+) -> str {
+    let title = "3D Office Studio — sebday.dev"
+    let desc = "Pure Blood 3D Office Studio & Workshop configurator (zero Three.js, zero user JS)."
+    let more = font_head_tags(title, desc, canonical)
+    more.push(web.Tag.script(gpu_js_url, true))
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        preload: shed_wasm_url,
+        noindex: !standalone,
+        more: move more,
+    }
+    let props = sebday_shed.Props { standalone }
+    web.page(head) { v =>
+        v.island(
+            sebday_shed.part_with(props.clone()),
+            src: shed_wasm_url,
+            build_id: "1",
+            boot: .Eager,
+            class: "shed-island",
+        )
+    }
 }

@@ -69,7 +69,7 @@ pub fn render_home(posts: [Post], css_url: str, app_wasm_url: str, canonical: st
         theme_color: "#0b0b0d",
         styles: css_url,
         preload: app_wasm_url,
-        more: font_head_tags(title, SITE_DESC, canonical, false),
+        more: font_head_tags(title, SITE_DESC, canonical),
     }
     web.page(head) { v =>
         v.island(
@@ -82,7 +82,7 @@ pub fn render_home(posts: [Post], css_url: str, app_wasm_url: str, canonical: st
     }
 }
 
-pub fn render_post_page(posts: [Post], idx: u64, css_url: str, canonical: str) -> str {
+pub fn render_post_page(posts: [Post], idx: u64, css_url: str, canonical: str, embed: bool) -> str {
     let p = posts[idx]
     let title = "${p.title} — sebday.dev"
     let desc = if p.description.len() > 0u64 { p.description.clone() } else { SITE_DESC }
@@ -93,11 +93,12 @@ pub fn render_post_page(posts: [Post], idx: u64, css_url: str, canonical: str) -
         icon: "/favicon.svg",
         theme_color: "#0b0b0d",
         styles: css_url,
-        more: font_head_tags(title, desc, canonical, true),
+        noindex: embed,
+        more: font_head_tags(title, desc, canonical),
     }
     web.page(head) { v =>
-        draw_static_topbar("posts", mut v)
-        v.main_el(class: "wrap") { v =>
+        if !embed { draw_static_topbar("posts", mut v) }
+        v.main_el(class: if embed { "wrap is-embed" } else { "wrap" }) { v =>
             v.p(class: "page-kicker") { v => v.text("note") }
             v.h1(class: "page-title") { v => v.text(p.title) }
             v.p(class: "page-meta") { v =>
@@ -136,7 +137,7 @@ pub fn render_posts_index(posts: [Post], css_url: str, canonical: str) -> str {
         icon: "/favicon.svg",
         theme_color: "#0b0b0d",
         styles: css_url,
-        more: font_head_tags(title, desc, canonical, true),
+        more: font_head_tags(title, desc, canonical),
     }
     web.page(head) { v =>
         draw_static_topbar("posts", mut v)
@@ -172,7 +173,7 @@ pub fn render_tags_index(tags: [str], css_url: str, canonical: str) -> str {
         icon: "/favicon.svg",
         theme_color: "#0b0b0d",
         styles: css_url,
-        more: font_head_tags(title, desc, canonical, true),
+        more: font_head_tags(title, desc, canonical),
     }
     web.page(head) { v =>
         draw_static_topbar("posts", mut v)
@@ -202,7 +203,7 @@ pub fn render_tag_page(tag: str, posts: [Post], css_url: str, canonical: str) ->
         icon: "/favicon.svg",
         theme_color: "#0b0b0d",
         styles: css_url,
-        more: font_head_tags(title, desc, canonical, true),
+        more: font_head_tags(title, desc, canonical),
     }
     web.page(head) { v =>
         draw_static_topbar("posts", mut v)
@@ -239,7 +240,7 @@ pub fn render_archives(posts: [Post], css_url: str, canonical: str) -> str {
         icon: "/favicon.svg",
         theme_color: "#0b0b0d",
         styles: css_url,
-        more: font_head_tags(title, desc, canonical, true),
+        more: font_head_tags(title, desc, canonical),
     }
     let years: Vec<str> = []
     for p in posts {
@@ -273,7 +274,7 @@ pub fn render_archives(posts: [Post], css_url: str, canonical: str) -> str {
     }
 }
 
-pub fn render_about(css_url: str, canonical: str) -> str {
+pub fn render_about(css_url: str, canonical: str, embed: bool) -> str {
     let title = "About — sebday.dev"
     let desc = "Amiga A600 at 8. Still building in Blood."
     let head = web.Head {
@@ -283,11 +284,12 @@ pub fn render_about(css_url: str, canonical: str) -> str {
         icon: "/favicon.svg",
         theme_color: "#0b0b0d",
         styles: css_url,
-        more: font_head_tags(title, desc, canonical, true),
+        noindex: embed,
+        more: font_head_tags(title, desc, canonical),
     }
     web.page(head) { v =>
-        draw_static_topbar("about", mut v)
-        v.main_el(class: "wrap") { v =>
+        if !embed { draw_static_topbar("about", mut v) }
+        v.main_el(class: if embed { "wrap is-embed" } else { "wrap" }) { v =>
             v.p(class: "page-kicker") { v => v.text("about") }
             v.h1(class: "page-title") { v => v.text("Sebastien Day") }
             v.html(web.Html.trusted(build_about_body()))
@@ -328,7 +330,7 @@ pub fn render_404(css_url: str) -> str {
         theme_color: "#0b0b0d",
         styles: css_url,
         noindex: true,
-        more: font_head_tags(title, desc, "", true),
+        more: font_head_tags(title, desc, ""),
     }
     web.page(head) { v =>
         draw_static_topbar("", mut v)

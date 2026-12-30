@@ -1,4 +1,3 @@
 Package {
     name: "zeewolf",
-    ffi: Ffi { symbols: ["zee_*"] },
 }

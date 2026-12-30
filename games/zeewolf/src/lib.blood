@@ -88,17 +88,14 @@ fn new_game_state(mission_id: u32) -> GameState {
     state
 }
 
-@export("zee_width")
 pub fn zee_width() -> u32 {
     VIEW_W.to_u32()
 }
 
-@export("zee_height")
 pub fn zee_height() -> u32 {
     VIEW_H.to_u32()
 }
 
-@export("zee_create")
 pub fn zee_create(mission_id: u32) -> u64 {
     let state = new_game_state(mission_id)
     match std.hot.try_box_new(move state) {
@@ -107,7 +104,6 @@ pub fn zee_create(mission_id: u32) -> u64 {
     }
 }
 
-@export("zee_configure")
 pub fn zee_configure(handle: u64, mission_id: u32) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     s.score = 0u32
@@ -116,7 +112,6 @@ pub fn zee_configure(handle: u64, mission_id: u32) -> i32 {
     1i32
 }
 
-@export("zee_restart")
 pub fn zee_restart(handle: u64) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     let mid = s.mission_id
@@ -126,7 +121,6 @@ pub fn zee_restart(handle: u64) -> i32 {
     1i32
 }
 
-@export("zee_step")
 pub fn zee_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     step_game(mut s, dt, input)
@@ -135,7 +129,6 @@ pub fn zee_step(handle: u64, dt: f32, input: u32, mut hud: HudOut) -> i32 {
     1i32
 }
 
-@export("zee_render")
 pub fn zee_render(handle: u64, mut fb: [u8]) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     render_frame(mut s, mut fb)
@@ -143,7 +136,6 @@ pub fn zee_render(handle: u64, mut fb: [u8]) -> i32 {
     1i32
 }
 
-@export("zee_destroy")
 pub fn zee_destroy(handle: u64) -> i32 {
     if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
 }

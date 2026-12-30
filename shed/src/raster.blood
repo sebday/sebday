@@ -1,0 +1,313 @@
+namespace sebday_shed
+
+pub const VIEW_W: u64 = 640u64
+pub const VIEW_H: u64 = 360u64
+pub const PIXEL_COUNT: u64 = 230400u64
+
+@derive(Copy)
+priv struct ClipVert {
+    pub cam: Vec3,
+    pub u: f32,
+    pub v: f32,
+    pub lr: f32,
+    pub lg: f32,
+    pub lb: f32,
+}
+
+fn lerp_cv(a: ClipVert, b: ClipVert, t: f32) -> ClipVert {
+    ClipVert {
+        cam: Vec3 {
+            x: a.cam.x + (b.cam.x - a.cam.x) * t,
+            y: a.cam.y + (b.cam.y - a.cam.y) * t,
+            z: a.cam.z + (b.cam.z - a.cam.z) * t,
+        },
+        u: a.u + (b.u - a.u) * t,
+        v: a.v + (b.v - a.v) * t,
+        lr: a.lr + (b.lr - a.lr) * t,
+        lg: a.lg + (b.lg - a.lg) * t,
+        lb: a.lb + (b.lb - a.lb) * t,
+    }
+}
+
+/// Evaluates rich studio lighting at world position `p` with surface normal `n`.
+fn eval_light(
+    p: Vec3, n: Vec3, flags: u8, layout: u8, time: f32, strips: [ShelfStrip],
+) -> (f32, f32, f32) {
+    if (flags & FLAG_EMISSIVE) != 0u8 {
+        if (flags & FLAG_FLAME) != 0u8 {
+            let flick = 0.88f32 + 0.16f32 * std.f32.sin(time * 9.3f32 + p.x * 12.0f32)
+            return (1.6f32 * flick, 1.4f32 * flick, 1.1f32 * flick)
+        }
+        return (1.25f32, 1.25f32, 1.25f32)
+    }
+
+    // Subtle moody Sooty Lashes ambient fill
+    let up_f = 0.5f32 + 0.5f32 * n.y
+    let lr: f32 = 0.14f32 + 0.08f32 * up_f
+    let lg: f32 = 0.15f32 + 0.08f32 * up_f
+    let lb: f32 = 0.18f32 + 0.10f32 * up_f
+
+    // 1. Warm overhead filament pendant (1.30, 1.65, -1.92)
+    {
+        let lp = v3(1.30f32, 1.65f32, -1.92f32)
+        let d = v3_sub(lp, p)
+        let d2 = v3_len2(d) + 0.20f32
+        let inv = 1.0f32 / std.f32.sqrt(d2)
+        let ndl = max_f32(0.10f32, v3_dot(n, v3_scale(d, inv)))
+        let att = 1.95f32 / (1.0f32 + d2 * 0.52f32)
+        let contrib = ndl * att
+        lr += contrib * 1.00f32
+        lg += contrib * 0.72f32
+        lb += contrib * 0.46f32
+    }
+
+    // 2. Three up/down wall sconces (warm architectural wall-wash scallops)
+    for si in 0u64..3u64 {
+        let lp = if si == 0u64 {
+            v3(2.49f32, 1.489f32, -2.037f32)
+        } else if si == 1u64 {
+            v3(0.11f32, 1.457f32, -0.998f32)
+        } else {
+            v3(2.49f32, 1.900f32, -2.041f32)
+        }
+        let d = v3_sub(lp, p)
+        let d2 = v3_len2(d) + 0.05f32
+        if d2 < 6.0f32 {
+            let inv = 1.0f32 / std.f32.sqrt(d2)
+            let dir = v3_scale(d, inv)
+            // Classic up/down cone emphasis
+            let cone = 0.22f32 + 0.90f32 * abs_f32(dir.y)
+            let ndl = max_f32(0.18f32, v3_dot(n, dir))
+            let att = (1.15f32 * cone) / (0.28f32 + d2 * 1.55f32)
+            let contrib = ndl * att
+            lr += contrib * 1.00f32
+            lg += contrib * 0.68f32
+            lb += contrib * 0.36f32
+        }
+    }
+
+    // 3. Office Studio practicals: flickering wood stove, under-daybed red Hue, monitor cyan glow
+    if layout == 0u8 {
+        // Wood stove firelight
+        let flick = 1.0f32 + 0.12f32 * std.f32.sin(time * 7.3f32) + 0.07f32 * std.f32.sin(time * 13.1f32)
+        let sp = v3(1.40f32, 0.48f32, -2.68f32)
+        let d = v3_sub(sp, p)
+        let d2 = v3_len2(d) + 0.10f32
+        let inv = 1.0f32 / std.f32.sqrt(d2)
+        let ndl = max_f32(0.12f32, v3_dot(n, v3_scale(d, inv)))
+        let att = (2.10f32 * flick) / (0.40f32 + d2 * 1.15f32)
+        let c = ndl * att
+        lr += c * 1.00f32
+        lg += c * 0.44f32
+        lb += c * 0.14f32
+
+        // Under-daybed red Hue lightstrip
+        let bp = v3(1.88f32, 0.14f32, -0.78f32)
+        let bd = v3_sub(bp, p)
+        let bd2 = v3_len2(bd) + 0.08f32
+        if bd2 < 3.5f32 {
+            let att_b = 0.36f32 / (0.35f32 + bd2 * 2.2f32)
+            lr += att_b * 1.00f32
+            lg += att_b * 0.12f32
+            lb += att_b * 0.20f32
+        }
+
+        // Quad-monitor cool cyan alcove glow
+        let mp = v3(2.62f32, 1.15f32, -3.65f32)
+        let md = v3_sub(mp, p)
+        let md2 = v3_len2(md) + 0.12f32
+        if md2 < 4.5f32 {
+            let att_m = 0.65f32 / (0.40f32 + md2 * 1.4f32)
+            lr += att_m * 0.35f32
+            lg += att_m * 0.72f32
+            lb += att_m * 1.00f32
+        }
+    } else {
+        // Workshop bright alcove bench light
+        let wp = v3(2.68f32, 1.50f32, -3.72f32)
+        let wd2 = v3_len2(v3_sub(wp, p)) + 0.12f32
+        let att_w = 0.85f32 / (0.40f32 + wd2 * 1.2f32)
+        lr += att_w * 0.95f32
+        lg += att_w * 0.92f32
+        lb += att_w * 0.86f32
+    }
+
+    // 4. Dim linear under-shelf LED wall-graze (true segment distance — zero point hotspots!)
+    for i in 0u64..strips.len() {
+        let st = strips[i]
+        if p.y <= st.y + 0.02f32 && p.y >= st.y - 0.34f32 {
+            let d2 = dist2_point_seg(p, st.a, st.b)
+            if d2 < 0.14f32 {
+                let fall = 1.0f32 - std.f32.sqrt(d2) / 0.37f32
+                let g_val = fall * fall * 0.42f32
+                lr += g_val * 1.00f32
+                lg += g_val * 0.70f32
+                lb += g_val * 0.36f32
+            }
+        }
+    }
+
+    (lr, lg, lb)
+}
+
+fn tonemap_u8(c: f32) -> u8 {
+    let x = if c < 0.0f32 { 0.0f32 } else { c }
+    // Moody studio filmic curve preserving deep Sooty Lashes charcoal & warm amber highlights
+    let mapped = (x * 1.15f32) / (1.0f32 + x * 0.42f32)
+    let v = (clamp_f32(mapped, 0.0f32, 1.0f32) * 255.0f32).to_i32()
+    if v < 0i32 { 0u8 } else if v > 255i32 { 255u8 } else { v.to_u8() }
+}
+
+fn draw_clipped_tri(
+    cam: Camera,
+    v0: ClipVert, v1: ClipVert, v2: ClipVert,
+    br: f32, bg: f32, bb: f32,
+    tex: u8,
+    atlas: TexAtlas,
+    mut fb: [u8],
+    mut zbuf: [f32],
+) {
+    let inv0 = 1.0f32 / v0.cam.z
+    let inv1 = 1.0f32 / v1.cam.z
+    let inv2 = 1.0f32 / v2.cam.z
+
+    let x0 = cam.half_w + v0.cam.x * cam.focal_x * inv0
+    let y0 = cam.half_h - v0.cam.y * cam.focal_y * inv0
+    let x1 = cam.half_w + v1.cam.x * cam.focal_x * inv1
+    let y1 = cam.half_h - v1.cam.y * cam.focal_y * inv1
+    let x2 = cam.half_w + v2.cam.x * cam.focal_x * inv2
+    let y2 = cam.half_h - v2.cam.y * cam.focal_y * inv2
+
+    let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+    if abs_f32(area) < 0.25f32 { return }
+    let inv_area = 1.0f32 / area
+
+    let min_x = max_f32(0.0f32, std.f32.floor(min_f32(x0, min_f32(x1, x2)))).to_i32()
+    let max_x = min_f32((VIEW_W - 1u64).to_f32(), std.f32.ceil(max_f32(x0, max_f32(x1, x2)))).to_i32()
+    let min_y = max_f32(0.0f32, std.f32.floor(min_f32(y0, min_f32(y1, y2)))).to_i32()
+    let max_y = min_f32((VIEW_H - 1u64).to_f32(), std.f32.ceil(max_f32(y0, max_f32(y1, y2)))).to_i32()
+    if min_x > max_x || min_y > max_y { return }
+
+    // Pre-divide attributes by z for perspective-correct interpolation
+    let u0z = v0.u * inv0
+    let v0z = v0.v * inv0
+    let u1z = v1.u * inv1
+    let v1z = v1.v * inv1
+    let u2z = v2.u * inv2
+    let v2z = v2.v * inv2
+
+    let r0 = v0.lr * br
+    let g0 = v0.lg * bg
+    let b0 = v0.lb * bb
+    let r1 = v1.lr * br
+    let g1 = v1.lg * bg
+    let b1 = v1.lb * bb
+    let r2 = v2.lr * br
+    let g2 = v2.lg * bg
+    let b2 = v2.lb * bb
+
+    let py = min_y
+    while py <= max_y {
+        let fy = py.to_f32() + 0.5f32
+        let row_off = py.to_u64() * VIEW_W
+        let px = min_x
+        while px <= max_x {
+            let fx = px.to_f32() + 0.5f32
+            let w0 = ((x1 - fx) * (y2 - fy) - (y1 - fy) * (x2 - fx)) * inv_area
+            let w1 = ((x2 - fx) * (y0 - fy) - (y2 - fy) * (x0 - fx)) * inv_area
+            let w2 = 1.0f32 - w0 - w1
+            if w0 >= -0.0005f32 && w1 >= -0.0005f32 && w2 >= -0.0005f32 {
+                let iz = w0 * inv0 + w1 * inv1 + w2 * inv2
+                let idx = row_off + px.to_u64()
+                if iz > zbuf[idx] {
+                    zbuf[idx] = iz
+                    let lr = w0 * r0 + w1 * r1 + w2 * r2
+                    let lg = w0 * g0 + w1 * g1 + w2 * g2
+                    let lb = w0 * b0 + w1 * b1 + w2 * b2
+                    let (tr, tg, tb) = if tex == TEX_NONE {
+                        (1.0f32, 1.0f32, 1.0f32)
+                    } else {
+                        let z = 1.0f32 / iz
+                        let uu = (w0 * u0z + w1 * u1z + w2 * u2z) * z
+                        let vv = (w0 * v0z + w1 * v1z + w2 * v2z) * z
+                        sample_tex(atlas, tex, uu, vv)
+                    }
+                    let o = idx * 4u64
+                    fb[o] = tonemap_u8(tr * lr)
+                    fb[o + 1u64] = tonemap_u8(tg * lg)
+                    fb[o + 2u64] = tonemap_u8(tb * lb)
+                    fb[o + 3u64] = 255u8
+                }
+            }
+            px += 1i32
+        }
+        py += 1i32
+    }
+}
+
+pub fn render_scene(
+    mesh: SceneMesh,
+    atlas: TexAtlas,
+    cam: Camera,
+    hide_ceiling: bool,
+    time: f32,
+    mut fb: [u8],
+    mut zbuf: [f32],
+) {
+    // Clear deep matte-black background (#06080d) & zbuf
+    for i in 0u64..PIXEL_COUNT {
+        zbuf[i] = 0.0f32
+        let o = i * 4u64
+        fb[o] = 6u8
+        fb[o + 1u64] = 8u8
+        fb[o + 2u64] = 13u8
+        fb[o + 3u64] = 255u8
+    }
+
+    let near = cam.near
+    for i in 0u64..mesh.tris.len() {
+        let tri = mesh.tris[i]
+        if hide_ceiling && (tri.flags & FLAG_CEIL) != 0u8 { continue }
+
+        // Backface cull in world space
+        if (tri.flags & FLAG_DBL) == 0u8 {
+            let to_cam = v3_sub(cam.pos, tri.p0)
+            if v3_dot(tri.n, to_cam) <= 0.0f32 { continue }
+        }
+
+        let c0 = cam_point(cam, tri.p0)
+        let c1 = cam_point(cam, tri.p1)
+        let c2 = cam_point(cam, tri.p2)
+        let in0 = c0.z >= near
+        let in1 = c1.z >= near
+        let in2 = c2.z >= near
+        if !in0 && !in1 && !in2 { continue }
+
+        let (r0, g0, b0) = eval_light(tri.p0, tri.n, tri.flags, mesh.layout, time, mesh.strips.view_of())
+        let (r1, g1, b1) = eval_light(tri.p1, tri.n, tri.flags, mesh.layout, time, mesh.strips.view_of())
+        let (r2, g2, b2) = eval_light(tri.p2, tri.n, tri.flags, mesh.layout, time, mesh.strips.view_of())
+
+        let cv0 = ClipVert { cam: c0, u: tri.u0, v: tri.v0, lr: r0, lg: g0, lb: b0 }
+        let cv1 = ClipVert { cam: c1, u: tri.u1, v: tri.v1, lr: r1, lg: g1, lb: b1 }
+        let cv2 = ClipVert { cam: c2, u: tri.u2, v: tri.v2, lr: r2, lg: g2, lb: b2 }
+
+        let n_in: u32 = (if in0 { 1u32 } else { 0u32 }) + (if in1 { 1u32 } else { 0u32 }) + (if in2 { 1u32 } else { 0u32 })
+        if n_in == 3u32 {
+            draw_clipped_tri(cam, cv0, cv1, cv2, tri.r, tri.g, tri.b, tri.tex, atlas, mut fb, mut zbuf)
+        } else if n_in == 1u32 {
+            let (a, b, c) = if in0 { (cv0, cv1, cv2) } else if in1 { (cv1, cv2, cv0) } else { (cv2, cv0, cv1) }
+            let tab = (near - a.cam.z) / (b.cam.z - a.cam.z)
+            let tac = (near - a.cam.z) / (c.cam.z - a.cam.z)
+            draw_clipped_tri(cam, a, lerp_cv(a, b, tab), lerp_cv(a, c, tac), tri.r, tri.g, tri.b, tri.tex, atlas, mut fb, mut zbuf)
+        } else {
+            // 2 vertices in front of near plane -> clip into 2 triangles
+            let (a, b, out_v) = if !in0 { (cv1, cv2, cv0) } else if !in1 { (cv2, cv0, cv1) } else { (cv0, cv1, cv2) }
+            let ta = (near - a.cam.z) / (out_v.cam.z - a.cam.z)
+            let tb = (near - b.cam.z) / (out_v.cam.z - b.cam.z)
+            let na = lerp_cv(a, out_v, ta)
+            let nb = lerp_cv(b, out_v, tb)
+            draw_clipped_tri(cam, a, b, nb, tri.r, tri.g, tri.b, tri.tex, atlas, mut fb, mut zbuf)
+            draw_clipped_tri(cam, a, nb, na, tri.r, tri.g, tri.b, tri.tex, atlas, mut fb, mut zbuf)
+        }
+    }
+}

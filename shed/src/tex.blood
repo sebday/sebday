@@ -1,0 +1,247 @@
+namespace sebday_shed
+
+pub const TEX_NONE: u8 = 0u8
+pub const TEX_BRICK: u8 = 1u8
+pub const TEX_FLOOR: u8 = 2u8
+pub const TEX_OAK: u8 = 3u8
+pub const TEX_RUG: u8 = 4u8
+pub const TEX_SCREEN: u8 = 5u8
+pub const TEX_TV: u8 = 6u8
+pub const TEX_ART1: u8 = 7u8
+pub const TEX_ART2: u8 = 8u8
+pub const TEX_ART3: u8 = 9u8
+pub const TEX_ART4: u8 = 10u8
+pub const TEX_COUNT: u64 = 11u64
+pub const TEX_SIZE: u64 = 64u64
+pub const TEX_PIXELS: u64 = 4096u64
+
+pub struct TexAtlas {
+    pub data: Vec<u8>, // TEX_COUNT * 64 * 64 * 3 (RGB)
+}
+
+@overflow(wrap)
+priv fn hash2(x: u32, y: u32, seed: u32) -> u32 {
+    let h = x * 374761393u32 + y * 668265263u32 + seed * 1442695041u32
+    let h2 = (h ^ (h >> 13u32)) * 1274126177u32
+    h2 ^ (h2 >> 16u32)
+}
+
+priv fn put_rgb(mut buf: Vec<u8>, tid: u8, x: u64, y: u64, r: u8, g: u8, b: u8) {
+    let idx = (tid.to_u64() * TEX_PIXELS + y * TEX_SIZE + x) * 3u64
+    buf[idx] = r
+    buf[idx + 1u64] = g
+    buf[idx + 2u64] = b
+}
+
+priv fn clamp_u8(v: i32) -> u8 {
+    if v < 0i32 { 0u8 } else if v > 255i32 { 255u8 } else { v.to_u8() }
+}
+
+pub fn build_textures() -> TexAtlas {
+    let buf = Vec.filled<u8>(TEX_COUNT * TEX_PIXELS * 3u64, 255u8)
+
+    for y in 0u64..TEX_SIZE {
+        for x in 0u64..TEX_SIZE {
+            let xu = x.to_u32()
+            let yu = y.to_u32()
+
+            // 1: Sooty Lashes painted brick (#252b32 + darker mortar #121519)
+            {
+                let row = y / 8u64
+                let in_row = y % 8u64
+                let shift = if (row & 1u64) == 1u64 { 16u64 } else { 0u64 }
+                let col_x = (x + shift) % 32u64
+                let col_id = ((x + shift) / 32u64).to_u32()
+                let is_mortar = in_row == 0u64 || col_x == 0u64
+                let n = (hash2(xu, yu, 11u32) & 15u32).to_i32() - 8i32
+                if is_mortar {
+                    put_rgb(mut buf, TEX_BRICK, x, y, clamp_u8(18i32 + n / 2i32), clamp_u8(21i32 + n / 2i32), clamp_u8(25i32 + n / 2i32))
+                } else {
+                    let bv = (hash2(col_id, row.to_u32(), 99u32) & 15u32).to_i32() - 7i32
+                    put_rgb(mut buf, TEX_BRICK, x, y, clamp_u8(42i32 + bv + n / 2i32), clamp_u8(48i32 + bv + n / 2i32), clamp_u8(56i32 + bv + n / 2i32))
+                }
+            }
+
+            // 2: Warm oak floor planks
+            {
+                let plank = y / 16u64
+                let seam_y = (y % 16u64) == 0u64
+                let end_shift = (plank * 23u64) % 64u64
+                let seam_x = ((x + end_shift) % 64u64) == 0u64
+                let grain = (std.f32.sin((x.to_f32() * 0.25f32 + plank.to_f32() * 1.9f32) + std.f32.sin(y.to_f32() * 0.5f32)) * 8.0f32).to_i32()
+                let pv = (hash2(plank.to_u32(), 3u32, 77u32) & 31u32).to_i32() - 16i32
+                if seam_y || seam_x {
+                    put_rgb(mut buf, TEX_FLOOR, x, y, 78u8, 56u8, 38u8)
+                } else {
+                    put_rgb(mut buf, TEX_FLOOR, x, y, clamp_u8(178i32 + pv + grain), clamp_u8(136i32 + pv * 3i32 / 4i32 + grain), clamp_u8(94i32 + pv / 2i32 + grain))
+                }
+            }
+
+            // 3: Honey oak wood grain (shelves, desk, oak door)
+            {
+                let g = (std.f32.sin(y.to_f32() * 0.85f32 + std.f32.sin(x.to_f32() * 0.14f32) * 2.2f32) * 12.0f32).to_i32()
+                let n = (hash2(xu, yu, 33u32) & 7u32).to_i32() - 4i32
+                put_rgb(mut buf, TEX_OAK, x, y, clamp_u8(176i32 + g + n), clamp_u8(122i32 + g * 3i32 / 4i32 + n), clamp_u8(74i32 + g / 2i32 + n))
+            }
+
+            // 4: Geometric dark charcoal rug
+            {
+                let border1 = x == 3u64 || x == 60u64 || y == 3u64 || y == 60u64
+                let border2 = (x == 6u64 || x == 57u64 || y == 6u64 || y == 57u64) && x >= 6u64 && x <= 57u64 && y >= 6u64 && y <= 57u64
+                let dx = ((x % 16u64).to_i32() - 8i32)
+                let dy = ((y % 16u64).to_i32() - 8i32)
+                let manh = (if dx < 0i32 { -dx } else { dx }) + (if dy < 0i32 { -dy } else { dy })
+                let diamond = manh == 5i32 && x > 8u64 && x < 55u64 && y > 8u64 && y < 55u64
+                let n = (hash2(xu, yu, 55u32) & 7u32).to_i32() - 4i32
+                if border1 {
+                    put_rgb(mut buf, TEX_RUG, x, y, 108u8, 118u8, 130u8)
+                } else if border2 {
+                    put_rgb(mut buf, TEX_RUG, x, y, 138u8, 148u8, 160u8)
+                } else if diamond {
+                    put_rgb(mut buf, TEX_RUG, x, y, 86u8, 94u8, 104u8)
+                } else {
+                    put_rgb(mut buf, TEX_RUG, x, y, clamp_u8(38i32 + n), clamp_u8(43i32 + n), clamp_u8(50i32 + n))
+                }
+            }
+
+            // 5: Code editor screen
+            {
+                if y < 6u64 {
+                    put_rgb(mut buf, TEX_SCREEN, x, y, 22u8, 30u8, 42u8)
+                } else if x < 10u64 {
+                    put_rgb(mut buf, TEX_SCREEN, x, y, 16u8, 22u8, 32u8)
+                } else if (y % 4u64) == 1u64 || (y % 4u64) == 2u64 {
+                    let row_h = hash2(y.to_u32() / 4u32, 7u32, 101u32)
+                    let indent = 13u64 + (row_h & 3u32).to_u64() * 3u64
+                    let line_end = indent + 12u64 + ((row_h >> 3u32) % 30u32).to_u64()
+                    if x >= indent && x <= line_end && ((x + (row_h & 7u32).to_u64()) % 9u64) != 0u64 {
+                        let col = (hash2((x / 9u64).to_u32(), (y / 4u64).to_u32(), 202u32) % 5u32)
+                        if col == 0u32 { put_rgb(mut buf, TEX_SCREEN, x, y, 122u8, 162u8, 247u8) }
+                        else if col == 1u32 { put_rgb(mut buf, TEX_SCREEN, x, y, 74u8, 230u8, 159u8) }
+                        else if col == 2u32 { put_rgb(mut buf, TEX_SCREEN, x, y, 187u8, 154u8, 247u8) }
+                        else if col == 3u32 { put_rgb(mut buf, TEX_SCREEN, x, y, 224u8, 175u8, 104u8) }
+                        else { put_rgb(mut buf, TEX_SCREEN, x, y, 247u8, 118u8, 142u8) }
+                    } else {
+                        put_rgb(mut buf, TEX_SCREEN, x, y, 11u8, 16u8, 23u8)
+                    }
+                } else {
+                    put_rgb(mut buf, TEX_SCREEN, x, y, 11u8, 16u8, 23u8)
+                }
+            }
+
+            // 6: OLED TV sunset mountains
+            {
+                let fx = x.to_f32() / 64.0f32
+                let fy = y.to_f32() / 64.0f32
+                let peak1 = 0.68f32 - abs_f32(fx - 0.28f32) * 0.65f32
+                let peak2 = 0.66f32 - abs_f32(fx - 0.72f32) * 0.72f32
+                let horizon = max_f32(peak1, peak2)
+                if fy < 0.08f32 || fy > 0.92f32 {
+                    put_rgb(mut buf, TEX_TV, x, y, 4u8, 5u8, 8u8)
+                } else if fy > horizon {
+                    put_rgb(mut buf, TEX_TV, x, y, 10u8, 12u8, 18u8)
+                } else {
+                    let dx = fx - 0.60f32
+                    let dy = fy - 0.50f32
+                    let d = std.f32.sqrt(dx * dx + dy * dy)
+                    let sun = clamp_f32(1.0f32 - d * 2.4f32, 0.0f32, 1.0f32)
+                    let rr = clamp_u8((24.0f32 + fy * 48.0f32 + sun * 225.0f32).to_i32())
+                    let gg = clamp_u8((28.0f32 + fy * 22.0f32 + sun * 128.0f32).to_i32())
+                    let bb = clamp_u8((52.0f32 + fy * 28.0f32 + sun * 72.0f32).to_i32())
+                    put_rgb(mut buf, TEX_TV, x, y, rr, gg, bb)
+                }
+            }
+
+            // 7: Art 1 — Infra-black crimson/gold orb on cream mat
+            {
+                if x < 6u64 || x > 57u64 || y < 6u64 || y > 57u64 {
+                    put_rgb(mut buf, TEX_ART1, x, y, 228u8, 222u8, 212u8)
+                } else {
+                    let dx = x.to_f32() - 34.0f32
+                    let dy = y.to_f32() - 35.0f32
+                    if dx * dx + dy * dy < 256.0f32 {
+                        let t = clamp_f32((46.0f32 - y.to_f32()) / 32.0f32, 0.0f32, 1.0f32)
+                        put_rgb(mut buf, TEX_ART1, x, y, clamp_u8((175.0f32 + t * 75.0f32).to_i32()), clamp_u8((36.0f32 + t * 145.0f32).to_i32()), clamp_u8((52.0f32 + t * 35.0f32).to_i32()))
+                    } else {
+                        put_rgb(mut buf, TEX_ART1, x, y, 14u8, 13u8, 20u8)
+                    }
+                }
+            }
+
+            // 8: Art 2 — Ochre block + crimson circle
+            {
+                if x < 6u64 || x > 57u64 || y < 6u64 || y > 57u64 {
+                    put_rgb(mut buf, TEX_ART2, x, y, 228u8, 222u8, 212u8)
+                } else if x >= 14u64 && x <= 49u64 && y >= 12u64 && y <= 34u64 {
+                    put_rgb(mut buf, TEX_ART2, x, y, 204u8, 162u8, 106u8)
+                } else {
+                    let dx = x.to_f32() - 32.0f32
+                    let dy = y.to_f32() - 45.0f32
+                    if dx * dx + dy * dy < 88.0f32 {
+                        put_rgb(mut buf, TEX_ART2, x, y, 152u8, 44u8, 44u8)
+                    } else {
+                        put_rgb(mut buf, TEX_ART2, x, y, 26u8, 32u8, 42u8)
+                    }
+                }
+            }
+
+            // 9: Art 3 — Dark studio arches & warm amber sun
+            {
+                if x < 6u64 || x > 57u64 || y < 6u64 || y > 57u64 {
+                    put_rgb(mut buf, TEX_ART3, x, y, 226u8, 220u8, 210u8)
+                } else {
+                    let dx = x.to_f32() - 32.0f32
+                    let dy = y.to_f32() - 28.0f32
+                    if y > 40u64 && (dx * dx) < ((y.to_f32() - 34.0f32) * 44.0f32) {
+                        put_rgb(mut buf, TEX_ART3, x, y, 18u8, 21u8, 28u8)
+                    } else if dx * dx + dy * dy < 110.0f32 {
+                        put_rgb(mut buf, TEX_ART3, x, y, 232u8, 184u8, 114u8)
+                    } else {
+                        let t = clamp_f32((y.to_f32() - 8.0f32) / 48.0f32, 0.0f32, 1.0f32)
+                        put_rgb(mut buf, TEX_ART3, x, y, clamp_u8((28.0f32 + t * 145.0f32).to_i32()), clamp_u8((35.0f32 + t * 76.0f32).to_i32()), clamp_u8((48.0f32 + t * 20.0f32).to_i32()))
+                    }
+                }
+            }
+
+            // 10: Art 4 — Mid-century terracotta sun & geometric bands
+            {
+                if x < 6u64 || x > 57u64 || y < 6u64 || y > 57u64 {
+                    put_rgb(mut buf, TEX_ART4, x, y, 226u8, 220u8, 210u8)
+                } else {
+                    let dx = x.to_f32() - 32.0f32
+                    let dy = y.to_f32() - 24.0f32
+                    if dx * dx + dy * dy < 120.0f32 {
+                        put_rgb(mut buf, TEX_ART4, x, y, 204u8, 88u8, 56u8)
+                    } else if x >= 12u64 && x <= 51u64 && y >= 37u64 && y <= 40u64 {
+                        put_rgb(mut buf, TEX_ART4, x, y, 228u8, 222u8, 210u8)
+                    } else if x >= 12u64 && x <= 51u64 && y >= 43u64 && y <= 47u64 {
+                        put_rgb(mut buf, TEX_ART4, x, y, 200u8, 162u8, 106u8)
+                    } else if x >= 12u64 && x <= 51u64 && y >= 49u64 && y <= 54u64 {
+                        put_rgb(mut buf, TEX_ART4, x, y, 44u8, 58u8, 74u8)
+                    } else {
+                        put_rgb(mut buf, TEX_ART4, x, y, 22u8, 25u8, 32u8)
+                    }
+                }
+            }
+        }
+    }
+
+    TexAtlas { data: move buf }
+}
+
+pub fn sample_tex(atlas: TexAtlas, tid: u8, u: f32, v: f32) -> (f32, f32, f32) {
+    if tid == TEX_NONE || tid.to_u64() >= TEX_COUNT {
+        return (1.0f32, 1.0f32, 1.0f32)
+    }
+    let uf = u - std.f32.floor(u)
+    let vf = v - std.f32.floor(v)
+    let xi = clamp_f32(uf * 63.99f32, 0.0f32, 63.0f32).to_u64()
+    let yi = clamp_f32(vf * 63.99f32, 0.0f32, 63.0f32).to_u64()
+    let idx = (tid.to_u64() * TEX_PIXELS + yi * TEX_SIZE + xi) * 3u64
+    let inv = 1.0f32 / 255.0f32
+    (
+        atlas.data[idx].to_f32() * inv,
+        atlas.data[idx + 1u64].to_f32() * inv,
+        atlas.data[idx + 2u64].to_f32() * inv,
+    )
+}

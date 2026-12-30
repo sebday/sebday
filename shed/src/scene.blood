@@ -1,0 +1,702 @@
+namespace sebday_shed
+
+pub const ROOM_H: f32 = 2.22f32
+pub const DOOR_H: f32 = 2.02f32
+
+pub const FLAG_EMISSIVE: u8 = 1u8
+pub const FLAG_CEIL: u8 = 2u8
+pub const FLAG_FLAME: u8 = 4u8
+pub const FLAG_DBL: u8 = 8u8
+
+@derive(Copy)
+pub struct Tri {
+    pub p0: Vec3,
+    pub p1: Vec3,
+    pub p2: Vec3,
+    pub n: Vec3,
+    pub u0: f32,
+    pub v0: f32,
+    pub u1: f32,
+    pub v1: f32,
+    pub u2: f32,
+    pub v2: f32,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub tex: u8,
+    pub flags: u8,
+}
+
+@derive(Copy)
+pub struct ShelfStrip {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub y: f32,
+}
+
+pub struct SceneMesh {
+    pub tris: Vec<Tri>,
+    pub strips: Vec<ShelfStrip>,
+    pub layout: u8,
+}
+
+// Room polygon (metres) — 7 vertices, 1.2m desk alcove
+fn poly_pt(i: u64) -> (f32, f32) {
+    match i % 7u64 {
+        0u64 => (0.0f32, 3.3f32),
+        1u64 => (1.817f32, 3.3f32),
+        2u64 => (2.346f32, 4.505f32),
+        3u64 => (3.445f32, 4.022f32),
+        4u64 => (2.6f32, 2.1f32),
+        5u64 => (2.6f32, 0.0f32),
+        _ => (0.0f32, 0.0f32),
+    }
+}
+
+fn point_in_room(px: f32, py: f32) -> bool {
+    let inside = false
+    let j: u64 = 6u64
+    for i in 0u64..7u64 {
+        let (xi, yi) = poly_pt(i)
+        let (xj, yj) = poly_pt(j)
+        if ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
+            inside = !inside
+        }
+        j = i
+    }
+    inside
+}
+
+fn push_quad(
+    mut tris: Vec<Tri>,
+    a: Vec3, b: Vec3, c: Vec3, d: Vec3,
+    n: Vec3,
+    u0: f32, v0: f32, u1: f32, v1: f32,
+    r: f32, g: f32, bl: f32,
+    tex: u8, flags: u8,
+) {
+    tris.push(Tri {
+        p0: a, p1: b, p2: c, n,
+        u0, v0, u1, v1: v0, u2: u1, v2: v1,
+        r, g, b: bl, tex, flags,
+    })
+    tris.push(Tri {
+        p0: a, p1: c, p2: d, n,
+        u0, v0, u1: u1, v1, u2: u0, v2: v1,
+        r, g, b: bl, tex, flags,
+    })
+}
+
+/// Subdivided quad for smooth studio lighting gradients on walls and floor.
+fn push_grid_quad(
+    mut tris: Vec<Tri>,
+    a: Vec3, b: Vec3, c: Vec3, d: Vec3,
+    n: Vec3,
+    u0: f32, v0: f32, u1: f32, v1: f32,
+    nx: u64, ny: u64,
+    r: f32, g: f32, bl: f32,
+    tex: u8, flags: u8,
+) {
+    let ab = v3_sub(b, a)
+    let ad = v3_sub(d, a)
+    let inv_x = 1.0f32 / nx.to_f32()
+    let inv_y = 1.0f32 / ny.to_f32()
+    for iy in 0u64..ny {
+        let ty0 = iy.to_f32() * inv_y
+        let ty1 = (iy + 1u64).to_f32() * inv_y
+        let qv0 = v0 + (v1 - v0) * ty0
+        let qv1 = v0 + (v1 - v0) * ty1
+        for ix in 0u64..nx {
+            let tx0 = ix.to_f32() * inv_x
+            let tx1 = (ix + 1u64).to_f32() * inv_x
+            let qu0 = u0 + (u1 - u0) * tx0
+            let qu1 = u0 + (u1 - u0) * tx1
+            let p00 = v3_add(v3_add(a, v3_scale(ab, tx0)), v3_scale(ad, ty0))
+            let p10 = v3_add(v3_add(a, v3_scale(ab, tx1)), v3_scale(ad, ty0))
+            let p11 = v3_add(v3_add(a, v3_scale(ab, tx1)), v3_scale(ad, ty1))
+            let p01 = v3_add(v3_add(a, v3_scale(ab, tx0)), v3_scale(ad, ty1))
+            push_quad(mut tris, p00, p10, p11, p01, n, qu0, qv0, qu1, qv1, r, g, bl, tex, flags)
+        }
+    }
+}
+
+/// Rotated 3D box centered at `(cx, cy, cz)` with size `(sx, sy, sz)` and Y rotation `ry`.
+fn add_box(
+    mut tris: Vec<Tri>,
+    cx: f32, cy: f32, cz: f32,
+    sx: f32, sy: f32, sz: f32,
+    ry: f32,
+    r: f32, g: f32, b: f32,
+    tex: u8, flags: u8,
+) {
+    let hx = sx * 0.5f32
+    let hy = sy * 0.5f32
+    let hz = sz * 0.5f32
+    let ctr = v3(cx, cy, cz)
+
+    let p000 = v3_add(ctr, rot_y(v3(-hx, -hy, -hz), ry))
+    let p100 = v3_add(ctr, rot_y(v3( hx, -hy, -hz), ry))
+    let p110 = v3_add(ctr, rot_y(v3( hx,  hy, -hz), ry))
+    let p010 = v3_add(ctr, rot_y(v3(-hx,  hy, -hz), ry))
+    let p001 = v3_add(ctr, rot_y(v3(-hx, -hy,  hz), ry))
+    let p101 = v3_add(ctr, rot_y(v3( hx, -hy,  hz), ry))
+    let p111 = v3_add(ctr, rot_y(v3( hx,  hy,  hz), ry))
+    let p011 = v3_add(ctr, rot_y(v3(-hx,  hy,  hz), ry))
+
+    let u_x = max_f32(1.0f32, sx * 1.4f32)
+    let u_z = max_f32(1.0f32, sz * 1.4f32)
+    let v_y = max_f32(1.0f32, sy * 1.4f32)
+
+    // +Z front (CCW looking from +Z)
+    push_quad(mut tris, p011, p111, p101, p001, rot_y(v3(0.0f32, 0.0f32, 1.0f32), ry), 0.0f32, 0.0f32, u_x, v_y, r, g, b, tex, flags)
+    // -Z back
+    push_quad(mut tris, p110, p010, p000, p100, rot_y(v3(0.0f32, 0.0f32, -1.0f32), ry), 0.0f32, 0.0f32, u_x, v_y, r, g, b, tex, flags)
+    // +X right
+    push_quad(mut tris, p111, p110, p100, p101, rot_y(v3(1.0f32, 0.0f32, 0.0f32), ry), 0.0f32, 0.0f32, u_z, v_y, r, g, b, tex, flags)
+    // -X left
+    push_quad(mut tris, p010, p011, p001, p000, rot_y(v3(-1.0f32, 0.0f32, 0.0f32), ry), 0.0f32, 0.0f32, u_z, v_y, r, g, b, tex, flags)
+    // +Y top
+    push_quad(mut tris, p010, p110, p111, p011, rot_y(v3(0.0f32, 1.0f32, 0.0f32), ry), 0.0f32, 0.0f32, u_x, u_z, r, g, b, tex, flags)
+    // -Y bottom
+    push_quad(mut tris, p001, p101, p100, p000, rot_y(v3(0.0f32, -1.0f32, 0.0f32), ry), 0.0f32, 0.0f32, u_x, u_z, r, g, b, tex, flags)
+}
+
+/// Front-facing textured plane (for art prints, TV screen, monitor screens, doors).
+fn add_face_plane(
+    mut tris: Vec<Tri>,
+    cx: f32, cy: f32, cz: f32,
+    w: f32, h: f32,
+    ry: f32,
+    r: f32, g: f32, b: f32,
+    tex: u8, flags: u8,
+) {
+    let hw = w * 0.5f32
+    let hh = h * 0.5f32
+    let ctr = v3(cx, cy, cz)
+    let p0 = v3_add(ctr, rot_y(v3(-hw,  hh, 0.0f32), ry))
+    let p1 = v3_add(ctr, rot_y(v3( hw,  hh, 0.0f32), ry))
+    let p2 = v3_add(ctr, rot_y(v3( hw, -hh, 0.0f32), ry))
+    let p3 = v3_add(ctr, rot_y(v3(-hw, -hh, 0.0f32), ry))
+    let n = rot_y(v3(0.0f32, 0.0f32, 1.0f32), ry)
+    push_quad(mut tris, p0, p1, p2, p3, n, 0.0f32, 0.0f32, 1.0f32, 1.0f32, r, g, b, tex, flags)
+}
+
+fn edge_pt(edge: u64, dist: f32) -> (f32, f32) {
+    let (ax, ay) = poly_pt(edge)
+    let (bx, by) = poly_pt(edge + 1u64)
+    let dx = bx - ax
+    let dy = by - ay
+    let l = std.f32.sqrt(dx * dx + dy * dy)
+    let t = dist / l
+    (ax + dx * t, ay + dy * t)
+}
+
+fn edge_len(edge: u64) -> f32 {
+    let (ax, ay) = poly_pt(edge)
+    let (bx, by) = poly_pt(edge + 1u64)
+    std.f32.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+}
+
+fn add_wall_seg(mut tris: Vec<Tri>, edge: u64, t0: f32, t1: f32, y0: f32, y1: f32) {
+    let seg_len = t1 - t0
+    let seg_h = y1 - y0
+    if seg_len < 0.005f32 || seg_h < 0.005f32 { return }
+    let (ax, ay) = edge_pt(edge, t0)
+    let (bx, by) = edge_pt(edge, t1)
+    let dx = bx - ax
+    let dy = by - ay
+    let l = std.f32.sqrt(dx * dx + dy * dy)
+    // Candidate inward normal in 2D plan
+    let mx = (ax + bx) * 0.5f32
+    let my = (ay + by) * 0.5f32
+    let nx2 = -dy / l
+    let ny2 = dx / l
+    let in_flag = point_in_room(mx + nx2 * 0.15f32, my + ny2 * 0.15f32)
+    let inx = if in_flag { nx2 } else { -nx2 }
+    let iny = if in_flag { ny2 } else { -ny2 }
+    let n = v3(inx, 0.0f32, -iny)
+
+    // Order vertices so (b-a) x (d-a) aligns with inward normal `n`
+    let p_a = v3(ax, y1, -ay)
+    let p_b = v3(bx, y1, -by)
+    let p_c = v3(bx, y0, -by)
+    let p_d = v3(ax, y0, -ay)
+    let cross_n = v3_dot(v3_cross(v3_sub(p_b, p_a), v3_sub(p_d, p_a)), n)
+    let nx_sub = max_f32(1.0f32, seg_len / 0.36f32).to_u64()
+    let ny_sub = max_f32(1.0f32, seg_h / 0.36f32).to_u64()
+    let u_rep = seg_len * 1.1f32
+    let v_rep = seg_h * 1.1f32
+
+    if cross_n >= 0.0f32 {
+        push_grid_quad(mut tris, p_a, p_b, p_c, p_d, n, 0.0f32, 0.0f32, u_rep, v_rep, nx_sub, ny_sub, 1.0f32, 1.0f32, 1.0f32, TEX_BRICK, 0u8)
+    } else {
+        push_grid_quad(mut tris, p_b, p_a, p_d, p_c, n, 0.0f32, 0.0f32, u_rep, v_rep, nx_sub, ny_sub, 1.0f32, 1.0f32, 1.0f32, TEX_BRICK, 0u8)
+    }
+}
+
+fn add_door_opening(mut tris: Vec<Tri>, edge: u64, a: f32, b: f32, style: u8) {
+    let (ax, ay) = edge_pt(edge, a)
+    let (bx, by) = edge_pt(edge, b)
+    let mx = (ax + bx) * 0.5f32
+    let my = (ay + by) * 0.5f32
+    let w = b - a
+    let ang = std.f32.atan2(by - ay, bx - ax)
+    // Door frame + leaf
+    let is_oak = style == 1u8
+    let fr = if is_oak { 0.85f32 } else { 0.90f32 }
+    let fg = if is_oak { 0.80f32 } else { 0.88f32 }
+    let fb = if is_oak { 0.72f32 } else { 0.85f32 }
+    let ftex = if is_oak { TEX_OAK } else { TEX_NONE }
+    // Head trim
+    add_box(mut tris, mx, DOOR_H + 0.025f32, -my, w + 0.10f32, 0.055f32, 0.09f32, ang, fr, fg, fb, ftex, 0u8)
+    // Jambs
+    let dx = (bx - ax) / w
+    let dy = (by - ay) / w
+    let jx0 = ax - dx * 0.025f32
+    let jy0 = ay - dy * 0.025f32
+    let jx1 = bx + dx * 0.025f32
+    let jy1 = by + dy * 0.025f32
+    add_box(mut tris, jx0, DOOR_H * 0.5f32, -jy0, 0.05f32, DOOR_H, 0.09f32, ang, fr, fg, fb, ftex, 0u8)
+    add_box(mut tris, jx1, DOOR_H * 0.5f32, -jy1, 0.05f32, DOOR_H, 0.09f32, ang, fr, fg, fb, ftex, 0u8)
+    // Door leaf
+    add_box(mut tris, mx, DOOR_H * 0.5f32, -my, w - 0.01f32, DOOR_H - 0.01f32, 0.042f32, ang, fr, fg, fb, ftex, 0u8)
+    // Frosted glass panel on garden door (style == 2)
+    if style == 2u8 {
+        add_box(mut tris, mx, 1.32f32, -my, w * 0.62f32, 0.92f32, 0.048f32, ang, 0.68f32, 0.72f32, 0.76f32, TEX_NONE, 0u8)
+    }
+    // Brushed metal handle
+    let hx = mx + dx * (w * 0.36f32)
+    let hy = my + dy * (w * 0.36f32)
+    add_box(mut tris, hx, 0.98f32, -hy, 0.09f32, 0.022f32, 0.11f32, ang, 0.18f32, 0.19f32, 0.21f32, TEX_NONE, 0u8)
+}
+
+fn add_window_opening(mut tris: Vec<Tri>, edge: u64, a: f32, b: f32, sill: f32, head: f32) {
+    let (ax, ay) = edge_pt(edge, a)
+    let (bx, by) = edge_pt(edge, b)
+    let mx = (ax + bx) * 0.5f32
+    let my = (ay + by) * 0.5f32
+    let w = b - a
+    let h = head - sill
+    let ang = std.f32.atan2(by - ay, bx - ax)
+    // Dark night glass pane
+    add_box(mut tris, mx, (sill + head) * 0.5f32, -my, w - 0.05f32, h - 0.05f32, 0.02f32, ang, 0.08f32, 0.11f32, 0.16f32, TEX_NONE, FLAG_EMISSIVE)
+    // White sill & head frame
+    add_box(mut tris, mx, sill + 0.018f32, -my, w + 0.05f32, 0.036f32, 0.12f32, ang, 0.88f32, 0.87f32, 0.85f32, TEX_NONE, 0u8)
+    add_box(mut tris, mx, head - 0.02f32, -my, w + 0.02f32, 0.04f32, 0.09f32, ang, 0.88f32, 0.87f32, 0.85f32, TEX_NONE, 0u8)
+}
+
+fn add_shelf_with_led(
+    mut tris: Vec<Tri>, mut strips: Vec<ShelfStrip>,
+    cx: f32, cy: f32, y0: f32, w: f32, d: f32, rot: f32,
+) {
+    let thick = if d >= 0.32f32 { 0.036f32 } else { 0.034f32 }
+    // Oak board
+    add_box(mut tris, cx, y0, -cy, w, thick, d, rot, 1.0f32, 1.0f32, 1.0f32, TEX_OAK, 0u8)
+    // Matte-black brackets
+    let bx_off = w * 0.36f32
+    let b0 = v3_add(v3(cx, y0 - 0.05f32, -cy), rot_y(v3(-bx_off, 0.0f32, -d * 0.42f32), rot))
+    let b1 = v3_add(v3(cx, y0 - 0.05f32, -cy), rot_y(v3( bx_off, 0.0f32, -d * 0.42f32), rot))
+    add_box(mut tris, b0.x, b0.y, b0.z, 0.02f32, 0.08f32, 0.025f32, rot, 0.12f32, 0.13f32, 0.15f32, TEX_NONE, 0u8)
+    add_box(mut tris, b1.x, b1.y, b1.z, 0.02f32, 0.08f32, 0.025f32, rot, 0.12f32, 0.13f32, 0.15f32, TEX_NONE, 0u8)
+    // Recessed dim warm LED diffuser strip underneath
+    let led_z = if d >= 0.32f32 { d * 0.38f32 } else { -d * 0.16f32 }
+    let led_ctr = v3_add(v3(cx, y0 - thick * 0.5f32 - 0.005f32, -cy), rot_y(v3(0.0f32, 0.0f32, led_z), rot))
+    add_box(mut tris, led_ctr.x, led_ctr.y, led_ctr.z, w - 0.06f32, 0.008f32, 0.012f32, rot, 0.92f32, 0.68f32, 0.38f32, TEX_NONE, FLAG_EMISSIVE)
+    // Record strip endpoints for smooth linear wall-graze lighting
+    let half_l = (w - 0.06f32) * 0.5f32
+    let sa = v3_add(v3(cx, y0 - 0.02f32, -cy), rot_y(v3(-half_l, 0.0f32, -d * 0.45f32), rot))
+    let sb = v3_add(v3(cx, y0 - 0.02f32, -cy), rot_y(v3( half_l, 0.0f32, -d * 0.45f32), rot))
+    strips.push(ShelfStrip { a: sa, b: sb, y: y0 })
+}
+
+fn add_shelf_local_box(
+    mut tris: Vec<Tri>,
+    scx: f32, scy: f32, sy0: f32, srot: f32,
+    lx: f32, ly: f32, lz: f32,
+    sx: f32, sy: f32, sz: f32,
+    r: f32, g: f32, b: f32, tex: u8, flags: u8,
+) {
+    let p = v3_add(v3(scx, sy0, -scy), rot_y(v3(lx, ly, lz), srot))
+    add_box(mut tris, p.x, p.y, p.z, sx, sy, sz, srot, r, g, b, tex, flags)
+}
+
+fn add_rack_unit(
+    mut tris: Vec<Tri>,
+    scx: f32, scy: f32, sy0: f32, srot: f32, sd: f32,
+    rx: f32, y_base: f32, u_h: f32, depth: f32, silver: bool,
+) {
+    let h = u_h * 0.0445f32
+    let lz = sd * 0.5f32 - depth * 0.5f32 - 0.02f32
+    let cr = if silver { 0.62f32 } else { 0.12f32 }
+    let cg = if silver { 0.66f32 } else { 0.14f32 }
+    let cb = if silver { 0.70f32 } else { 0.17f32 }
+    add_shelf_local_box(mut tris, scx, scy, sy0, srot, rx, y_base + h * 0.5f32, lz, 0.47f32, h - 0.003f32, depth, cr, cg, cb, TEX_NONE, 0u8)
+    // Cyan & green status LEDs on faceplate
+    add_shelf_local_box(mut tris, scx, scy, sy0, srot, rx - 0.16f32, y_base + h * 0.5f32, lz + depth * 0.5f32 + 0.004f32, 0.045f32, 0.014f32, 0.006f32, 0.22f32, 0.75f32, 0.98f32, TEX_NONE, FLAG_EMISSIVE)
+    add_shelf_local_box(mut tris, scx, scy, sy0, srot, rx + 0.02f32, y_base + h * 0.55f32, lz + depth * 0.5f32 + 0.004f32, 0.08f32, 0.008f32, 0.006f32, 0.30f32, 0.92f32, 0.62f32, TEX_NONE, FLAG_EMISSIVE)
+}
+
+fn add_framed_art(mut tris: Vec<Tri>, cx: f32, cy: f32, h: f32, w: f32, h_art: f32, rot: f32, tex: u8, oak_frame: bool) {
+    let fr = if oak_frame { 1.0f32 } else { 0.11f32 }
+    let fg = if oak_frame { 1.0f32 } else { 0.12f32 }
+    let fb = if oak_frame { 1.0f32 } else { 0.14f32 }
+    let ftex = if oak_frame { TEX_OAK } else { TEX_NONE }
+    add_box(mut tris, cx, h, -cy, w, h_art, 0.026f32, rot, fr, fg, fb, ftex, 0u8)
+    let front = v3_add(v3(cx, h, -cy), rot_y(v3(0.0f32, 0.0f32, 0.016f32), rot))
+    add_face_plane(mut tris, front.x, front.y, front.z, w - 0.042f32, h_art - 0.042f32, rot, 1.0f32, 1.0f32, 1.0f32, tex, 0u8)
+}
+
+fn add_tower_speaker(mut tris: Vec<Tri>, x: f32, y: f32, rot: f32, bottles: bool) {
+    add_box(mut tris, x, 0.016f32, -y, 0.28f32, 0.028f32, 0.30f32, rot, 0.14f32, 0.15f32, 0.17f32, TEX_NONE, 0u8)
+    add_box(mut tris, x, 0.50f32, -y, 0.25f32, 0.94f32, 0.28f32, rot, 0.10f32, 0.11f32, 0.13f32, TEX_NONE, 0u8)
+    // 3 metallic-ring drivers + tweeter on front (+Z)
+    for dy_i in 0u64..3u64 {
+        let dy = 0.28f32 + dy_i.to_f32() * 0.20f32
+        let dp = v3_add(v3(x, dy, -y), rot_y(v3(0.0f32, 0.0f32, 0.143f32), rot))
+        add_box(mut tris, dp.x, dp.y, dp.z, 0.135f32, 0.135f32, 0.010f32, rot, 0.65f32, 0.68f32, 0.72f32, TEX_NONE, 0u8)
+        let cp = v3_add(v3(x, dy, -y), rot_y(v3(0.0f32, 0.0f32, 0.148f32), rot))
+        add_box(mut tris, cp.x, cp.y, cp.z, 0.108f32, 0.108f32, 0.008f32, rot, 0.15f32, 0.16f32, 0.19f32, TEX_NONE, 0u8)
+    }
+    let tp = v3_add(v3(x, 0.86f32, -y), rot_y(v3(0.0f32, 0.0f32, 0.145f32), rot))
+    add_box(mut tris, tp.x, tp.y, tp.z, 0.056f32, 0.056f32, 0.010f32, rot, 0.68f32, 0.70f32, 0.74f32, TEX_NONE, 0u8)
+    if bottles {
+        let b1 = v3_add(v3(x, 1.07f32, -y), rot_y(v3(-0.05f32, 0.0f32, -0.02f32), rot))
+        let b2 = v3_add(v3(x, 1.04f32, -y), rot_y(v3( 0.03f32, 0.0f32,  0.03f32), rot))
+        add_box(mut tris, b1.x, b1.y, b1.z, 0.052f32, 0.21f32, 0.052f32, rot, 0.18f32, 0.48f32, 0.24f32, TEX_NONE, 0u8)
+        add_box(mut tris, b2.x, b2.y, b2.z, 0.044f32, 0.15f32, 0.044f32, rot, 0.16f32, 0.44f32, 0.22f32, TEX_NONE, 0u8)
+    }
+}
+
+fn add_sconce(mut tris: Vec<Tri>, x: f32, y: f32, z: f32, rot: f32) {
+    add_box(mut tris, x, y, z, 0.055f32, 0.14f32, 0.02f32, rot, 0.10f32, 0.11f32, 0.13f32, TEX_NONE, 0u8)
+    let cyl = v3_add(v3(x, y, z), rot_y(v3(0.0f32, 0.0f32, 0.045f32), rot))
+    add_box(mut tris, cyl.x, cyl.y, cyl.z, 0.058f32, 0.16f32, 0.058f32, rot, 0.12f32, 0.13f32, 0.15f32, TEX_NONE, 0u8)
+    add_box(mut tris, cyl.x, y + 0.082f32, cyl.z, 0.044f32, 0.01f32, 0.044f32, rot, 1.0f32, 0.84f32, 0.58f32, TEX_NONE, FLAG_EMISSIVE)
+    add_box(mut tris, cyl.x, y - 0.082f32, cyl.z, 0.044f32, 0.01f32, 0.044f32, rot, 1.0f32, 0.84f32, 0.58f32, TEX_NONE, FLAG_EMISSIVE)
+}
+
+fn add_radiator(mut tris: Vec<Tri>, x: f32, y: f32, h: f32, rot: f32) {
+    for i in 0u64..8u64 {
+        let lx = (i.to_f32() - 3.5f32) * 0.065f32
+        let p = v3_add(v3(x, h, -y), rot_y(v3(lx, 0.0f32, 0.0f32), rot))
+        add_box(mut tris, p.x, p.y, p.z, 0.036f32, 0.54f32, 0.042f32, rot, 0.90f32, 0.89f32, 0.87f32, TEX_NONE, 0u8)
+    }
+    add_box(mut tris, x, h + 0.23f32, -y, 0.52f32, 0.026f32, 0.03f32, rot, 0.88f32, 0.87f32, 0.85f32, TEX_NONE, 0u8)
+    add_box(mut tris, x, h - 0.23f32, -y, 0.52f32, 0.026f32, 0.03f32, rot, 0.88f32, 0.87f32, 0.85f32, TEX_NONE, 0u8)
+}
+
+fn bary_horiz(a: Vec3, b: Vec3, c: Vec3, bu: f32, bv: f32) -> Vec3 {
+    let bw = 1.0f32 - bu - bv
+    v3(a.x * bw + b.x * bu + c.x * bv, a.y, a.z * bw + b.z * bu + c.z * bv)
+}
+
+fn push_sub_tri_horiz(
+    mut tris: Vec<Tri>,
+    a: Vec3, b: Vec3, c: Vec3,
+    n: Vec3,
+    u_scale: f32,
+    r: f32, g: f32, bl: f32,
+    tex: u8, flags: u8,
+) {
+    // 4x4 barycentric subdivision of a horizontal polygon triangle for smooth lighting & zero gaps
+    let steps: u64 = 4u64
+    let inv = 1.0f32 / steps.to_f32()
+    for i in 0u64..steps {
+        for j in 0u64..(steps - i) {
+            let u0 = i.to_f32() * inv
+            let v0 = j.to_f32() * inv
+            let u1 = (i + 1u64).to_f32() * inv
+            let v1 = (j + 1u64).to_f32() * inv
+            let p00 = bary_horiz(a, b, c, u0, v0)
+            let p10 = bary_horiz(a, b, c, u1, v0)
+            let p01 = bary_horiz(a, b, c, u0, v1)
+            tris.push(Tri {
+                p0: p00, p1: p10, p2: p01, n,
+                u0: p00.x * u_scale, v0: -p00.z * u_scale,
+                u1: p10.x * u_scale, v1: -p10.z * u_scale,
+                u2: p01.x * u_scale, v2: -p01.z * u_scale,
+                r, g, b: bl, tex, flags,
+            })
+            if i + j + 1u64 < steps {
+                let p11 = bary_horiz(a, b, c, u1, v1)
+                tris.push(Tri {
+                    p0: p10, p1: p11, p2: p01, n,
+                    u0: p10.x * u_scale, v0: -p10.z * u_scale,
+                    u1: p11.x * u_scale, v1: -p11.z * u_scale,
+                    u2: p01.x * u_scale, v2: -p01.z * u_scale,
+                    r, g, b: bl, tex, flags,
+                })
+            }
+        }
+    }
+}
+
+pub fn build_scene(layout: u8) -> SceneMesh {
+    let tris: Vec<Tri> = Vec.with_capacity<Tri>(2600u64)
+    let strips: Vec<ShelfStrip> = []
+
+    // 1. Exact 7-vertex room polygon floor & dark ceiling (5 exact triangles, 4x4 subdivided -> ZERO gaps!)
+    let (x0, y0) = poly_pt(0u64)
+    let (x1, y1) = poly_pt(1u64)
+    let (x2, y2) = poly_pt(2u64)
+    let (x3, y3) = poly_pt(3u64)
+    let (x4, y4) = poly_pt(4u64)
+    let (x5, y5) = poly_pt(5u64)
+    let (x6, y6) = poly_pt(6u64)
+    // Exact triangulation of the concave L/alcove polygon:
+    // Main room: (0,1,4), (0,4,5), (0,5,6); Alcove: (1,2,3), (1,3,4)
+    let fp = [
+        (v3(x0, 0.0f32, -y0), v3(x4, 0.0f32, -y4), v3(x1, 0.0f32, -y1)),
+        (v3(x0, 0.0f32, -y0), v3(x5, 0.0f32, -y5), v3(x4, 0.0f32, -y4)),
+        (v3(x0, 0.0f32, -y0), v3(x6, 0.0f32, -y6), v3(x5, 0.0f32, -y5)),
+        (v3(x1, 0.0f32, -y1), v3(x3, 0.0f32, -y3), v3(x2, 0.0f32, -y2)),
+        (v3(x1, 0.0f32, -y1), v3(x4, 0.0f32, -y4), v3(x3, 0.0f32, -y3)),
+    ]
+    for ti in 0u64..5u64 {
+        let (a, b, c) = fp[ti]
+        // Floor (+Y)
+        push_sub_tri_horiz(mut tris, a, b, c, v3(0.0f32, 1.0f32, 0.0f32), 0.72f32, 1.0f32, 1.0f32, 1.0f32, TEX_FLOOR, 0u8)
+        // Ceiling (-Y, reversed winding, hidden in Top view)
+        let ca = v3(a.x, ROOM_H, a.z)
+        let cb = v3(c.x, ROOM_H, c.z)
+        let cc = v3(b.x, ROOM_H, b.z)
+        push_sub_tri_horiz(mut tris, ca, cb, cc, v3(0.0f32, -1.0f32, 0.0f32), 0.5f32, 0.14f32, 0.16f32, 0.19f32, TEX_NONE, FLAG_CEIL)
+    }
+
+    // Ceiling joists (hidden in Top view)
+    for ji in 0u64..5u64 {
+        let jy = 0.55f32 + ji.to_f32() * 0.62f32
+        add_box(mut tris, 1.30f32, ROOM_H - 0.055f32, -jy, 2.58f32, 0.11f32, 0.085f32, 0.0f32, 0.19f32, 0.21f32, 0.25f32, TEX_NONE, FLAG_CEIL)
+    }
+
+    // 2. Exact 7-wall polygon with door & window openings (ZERO outside rooms!)
+    // Edge 0: garden glass door [0.25..0.93]
+    let l0 = edge_len(0u64)
+    add_wall_seg(mut tris, 0u64, 0.0f32, 0.25f32, 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 0u64, 0.25f32, 0.93f32, DOOR_H, ROOM_H)
+    add_wall_seg(mut tris, 0u64, 0.93f32, l0, 0.0f32, ROOM_H)
+    add_door_opening(mut tris, 0u64, 0.25f32, 0.93f32, 2u8)
+
+    // Edge 1: alcove left wall with window [0.30..1.02], sill 0.92..1.88
+    let l1 = edge_len(1u64)
+    add_wall_seg(mut tris, 1u64, 0.0f32, 0.30f32, 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 1u64, 0.30f32, 1.02f32, 0.0f32, 0.92f32)
+    add_wall_seg(mut tris, 1u64, 0.30f32, 1.02f32, 1.88f32, ROOM_H)
+    add_wall_seg(mut tris, 1u64, 1.02f32, l1, 0.0f32, ROOM_H)
+    add_window_opening(mut tris, 1u64, 0.30f32, 1.02f32, 0.92f32, 1.88f32)
+
+    // Edge 2, 3, 4: solid painted brick walls
+    add_wall_seg(mut tris, 2u64, 0.0f32, edge_len(2u64), 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 3u64, 0.0f32, edge_len(3u64), 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 4u64, 0.0f32, edge_len(4u64), 0.0f32, ROOM_H)
+
+    // Edge 5 (south wall): clerestory window [0.14..1.32] (1.66..2.02) + oak front door [1.49..2.18]
+    let l5 = edge_len(5u64)
+    add_wall_seg(mut tris, 5u64, 0.0f32, 0.14f32, 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 5u64, 0.14f32, 1.32f32, 0.0f32, 1.66f32)
+    add_wall_seg(mut tris, 5u64, 0.14f32, 1.32f32, 2.02f32, ROOM_H)
+    add_wall_seg(mut tris, 5u64, 1.32f32, 1.49f32, 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 5u64, 1.49f32, 2.18f32, DOOR_H, ROOM_H)
+    add_wall_seg(mut tris, 5u64, 2.18f32, l5, 0.0f32, ROOM_H)
+    add_window_opening(mut tris, 5u64, 0.14f32, 1.32f32, 1.66f32, 2.02f32)
+    add_door_opening(mut tris, 5u64, 1.49f32, 2.18f32, 1u8)
+
+    // Edge 6 (left wall): white kitchen door [0.12..0.80]
+    let l6 = edge_len(6u64)
+    add_wall_seg(mut tris, 6u64, 0.0f32, 0.12f32, 0.0f32, ROOM_H)
+    add_wall_seg(mut tris, 6u64, 0.12f32, 0.80f32, DOOR_H, ROOM_H)
+    add_wall_seg(mut tris, 6u64, 0.80f32, l6, 0.0f32, ROOM_H)
+    add_door_opening(mut tris, 6u64, 0.12f32, 0.80f32, 0u8)
+
+    // 3. Architectural fixtures: overhead filament pendant + 3 wall sconces
+    add_box(mut tris, 1.30f32, ROOM_H - 0.24f32, -1.92f32, 0.01f32, 0.48f32, 0.01f32, 0.0f32, 0.10f32, 0.10f32, 0.12f32, TEX_NONE, FLAG_CEIL)
+    add_box(mut tris, 1.30f32, ROOM_H - 0.56f32, -1.92f32, 0.075f32, 0.095f32, 0.075f32, 0.0f32, 1.0f32, 0.82f32, 0.54f32, TEX_NONE, FLAG_EMISSIVE | FLAG_CEIL)
+    add_sconce(mut tris, 2.54f32, 1.489f32, -2.037f32, -HALF_PI)
+    add_sconce(mut tris, 0.06f32, 1.457f32, -0.998f32,  HALF_PI)
+    add_sconce(mut tris, 2.54f32, 1.900f32, -2.041f32, -HALF_PI)
+
+    // 4. Shared radiator on left wall
+    add_radiator(mut tris, 0.105f32, 1.989f32, 0.373f32, HALF_PI)
+
+    if layout == 0u8 {
+        // ======================= OFFICE STUDIO =======================
+        let arot: f32 = -0.414f32
+
+        // Alcove oak desk + legs + PC tower
+        add_box(mut tris, 2.765f32, 0.74f32, -3.966f32, 1.15f32, 0.042f32, 0.56f32, arot, 1.0f32, 1.0f32, 1.0f32, TEX_OAK, 0u8)
+        let dctr = v3(2.765f32, 0.37f32, -3.966f32)
+        let dl1 = v3_add(dctr, rot_y(v3(-0.52f32, 0.0f32, 0.0f32), arot))
+        let dl2 = v3_add(dctr, rot_y(v3( 0.52f32, 0.0f32, 0.0f32), arot))
+        add_box(mut tris, dl1.x, 0.36f32, dl1.z, 0.045f32, 0.72f32, 0.48f32, arot, 0.13f32, 0.14f32, 0.16f32, TEX_NONE, 0u8)
+        add_box(mut tris, dl2.x, 0.36f32, dl2.z, 0.045f32, 0.72f32, 0.48f32, arot, 0.13f32, 0.14f32, 0.16f32, TEX_NONE, 0u8)
+        add_box(mut tris, 3.12f32, 0.24f32, -3.70f32, 0.20f32, 0.46f32, 0.38f32, arot, 0.11f32, 0.12f32, 0.14f32, TEX_NONE, 0u8)
+
+        // Quad-monitor cockpit (center + top + left/right angled wings)
+        let m_base = v3(2.765f32, 0.76f32, -3.966f32)
+        let m_ctr = v3_add(m_base, rot_y(v3(0.0f32, 0.29f32, -0.16f32), arot))
+        add_box(mut tris, m_ctr.x, m_ctr.y, m_ctr.z, 0.58f32, 0.34f32, 0.025f32, arot, 0.09f32, 0.10f32, 0.12f32, TEX_NONE, 0u8)
+        let ms_ctr = v3_add(m_ctr, rot_y(v3(0.0f32, 0.0f32, 0.016f32), arot))
+        add_face_plane(mut tris, ms_ctr.x, ms_ctr.y, ms_ctr.z, 0.54f32, 0.30f32, arot, 1.0f32, 1.0f32, 1.0f32, TEX_SCREEN, FLAG_EMISSIVE)
+
+        let m_top = v3_add(m_base, rot_y(v3(0.0f32, 0.65f32, -0.17f32), arot))
+        add_box(mut tris, m_top.x, m_top.y, m_top.z, 0.58f32, 0.34f32, 0.025f32, arot, 0.09f32, 0.10f32, 0.12f32, TEX_NONE, 0u8)
+        let ms_top = v3_add(m_top, rot_y(v3(0.0f32, 0.0f32, 0.016f32), arot))
+        add_face_plane(mut tris, ms_top.x, ms_top.y, ms_top.z, 0.54f32, 0.30f32, arot, 1.0f32, 1.0f32, 1.0f32, TEX_SCREEN, FLAG_EMISSIVE)
+
+        let m_l = v3_add(m_base, rot_y(v3(-0.42f32, 0.29f32, 0.03f32), arot))
+        let lrot = arot + 0.95f32
+        add_box(mut tris, m_l.x, m_l.y, m_l.z, 0.46f32, 0.34f32, 0.024f32, lrot, 0.09f32, 0.10f32, 0.12f32, TEX_NONE, 0u8)
+        let ms_l = v3_add(m_l, rot_y(v3(0.0f32, 0.0f32, 0.015f32), lrot))
+        add_face_plane(mut tris, ms_l.x, ms_l.y, ms_l.z, 0.43f32, 0.30f32, lrot, 1.0f32, 1.0f32, 1.0f32, TEX_SCREEN, FLAG_EMISSIVE)
+
+        let m_r = v3_add(m_base, rot_y(v3(0.42f32, 0.29f32, 0.03f32), arot))
+        let rrot = arot - 0.95f32
+        add_box(mut tris, m_r.x, m_r.y, m_r.z, 0.46f32, 0.34f32, 0.024f32, rrot, 0.09f32, 0.10f32, 0.12f32, TEX_NONE, 0u8)
+        let ms_r = v3_add(m_r, rot_y(v3(0.0f32, 0.0f32, 0.015f32), rrot))
+        add_face_plane(mut tris, ms_r.x, ms_r.y, ms_r.z, 0.43f32, 0.30f32, rrot, 1.0f32, 1.0f32, 1.0f32, TEX_SCREEN, FLAG_EMISSIVE)
+
+        // Desk keyboard + ergonomic office chair
+        let kb = v3_add(m_base, rot_y(v3(0.0f32, 0.012f32, 0.12f32), arot))
+        add_box(mut tris, kb.x, kb.y, kb.z, 0.36f32, 0.018f32, 0.13f32, arot, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+        let chx = 2.415f32
+        let chy = 3.175f32
+        add_box(mut tris, chx, 0.46f32, -chy, 0.48f32, 0.07f32, 0.46f32, arot, 0.15f32, 0.16f32, 0.19f32, TEX_NONE, 0u8)
+        add_box(mut tris, chx, 0.24f32, -chy, 0.05f32, 0.42f32, 0.05f32, arot, 0.18f32, 0.19f32, 0.21f32, TEX_NONE, 0u8)
+        add_box(mut tris, chx, 0.04f32, -chy, 0.48f32, 0.04f32, 0.48f32, arot, 0.14f32, 0.15f32, 0.17f32, TEX_NONE, 0u8)
+        let cback = v3_add(v3(chx, 0.78f32, -chy), rot_y(v3(0.0f32, 0.0f32, 0.21f32), arot))
+        add_box(mut tris, cback.x, cback.y, cback.z, 0.44f32, 0.56f32, 0.06f32, arot, 0.15f32, 0.16f32, 0.19f32, TEX_NONE, 0u8)
+
+        // 2 deep 19" rackmount shelves above the desk
+        add_shelf_with_led(mut tris, mut strips, 2.799f32, 4.044f32, 1.74f32, 1.16f32, 0.45f32, arot)
+        add_rack_unit(mut tris, 2.799f32, 4.044f32, 1.74f32, arot, 0.45f32, -0.275f32, 0.018f32, 2.0f32, 0.36f32, false)
+        add_rack_unit(mut tris, 2.799f32, 4.044f32, 1.74f32, arot, 0.45f32, -0.275f32, 0.107f32, 1.0f32, 0.30f32, true)
+        add_shelf_local_box(mut tris, 2.799f32, 4.044f32, 1.74f32, arot, 0.18f32, 0.10f32, 0.06f32, 0.14f32, 0.17f32, 0.14f32, 0.54f32, 0.20f32, 0.20f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.799f32, 4.044f32, 1.74f32, arot, 0.42f32, 0.09f32, 0.06f32, 0.09f32, 0.14f32, 0.09f32, 0.22f32, 0.46f32, 0.24f32, TEX_NONE, 0u8)
+
+        add_shelf_with_led(mut tris, mut strips, 2.799f32, 4.044f32, 1.98f32, 1.16f32, 0.45f32, arot)
+        add_rack_unit(mut tris, 2.799f32, 4.044f32, 1.98f32, arot, 0.45f32, -0.275f32, 0.018f32, 2.0f32, 0.36f32, false)
+        add_rack_unit(mut tris, 2.799f32, 4.044f32, 1.98f32, arot, 0.45f32, -0.275f32, 0.107f32, 1.0f32, 0.32f32, true)
+        add_rack_unit(mut tris, 2.799f32, 4.044f32, 1.98f32, arot, 0.45f32,  0.275f32, 0.018f32, 4.0f32, 0.40f32, false)
+
+        // Right wall: 2 oak shelves + 3-piece framed art row underneath
+        add_shelf_with_led(mut tris, mut strips, 2.415f32, 1.197f32, 1.732f32, 1.22f32, 0.24f32, -HALF_PI)
+        add_shelf_local_box(mut tris, 2.415f32, 1.197f32, 1.732f32, -HALF_PI, -0.36f32, 0.06f32, 0.01f32, 0.26f32, 0.085f32, 0.16f32, 0.14f32, 0.16f32, 0.19f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.415f32, 1.197f32, 1.732f32, -HALF_PI, -0.04f32, 0.10f32, 0.01f32, 0.14f32, 0.17f32, 0.13f32, 0.56f32, 0.22f32, 0.22f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.415f32, 1.197f32, 1.732f32, -HALF_PI,  0.22f32, 0.09f32, 0.01f32, 0.22f32, 0.14f32, 0.17f32, 0.18f32, 0.20f32, 0.24f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.415f32, 1.197f32, 1.732f32, -HALF_PI,  0.46f32, 0.08f32, 0.01f32, 0.09f32, 0.14f32, 0.09f32, 0.24f32, 0.48f32, 0.26f32, TEX_NONE, 0u8)
+
+        add_shelf_with_led(mut tris, mut strips, 2.415f32, 1.213f32, 1.958f32, 1.22f32, 0.24f32, -HALF_PI)
+        add_shelf_local_box(mut tris, 2.415f32, 1.213f32, 1.958f32, -HALF_PI, -0.36f32, 0.11f32, 0.0f32, 0.28f32, 0.18f32, 0.20f32, 0.18f32, 0.20f32, 0.23f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.415f32, 1.213f32, 1.958f32, -HALF_PI,  0.02f32, 0.10f32, 0.0f32, 0.30f32, 0.16f32, 0.20f32, 0.16f32, 0.18f32, 0.22f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.415f32, 1.213f32, 1.958f32, -HALF_PI,  0.38f32, 0.11f32, 0.0f32, 0.28f32, 0.18f32, 0.20f32, 0.13f32, 0.14f32, 0.17f32, TEX_NONE, 0u8)
+
+        add_framed_art(mut tris, 2.54f32, 0.82f32, 1.39f32, 0.32f32, 0.38f32, -HALF_PI, TEX_ART2, false)
+        add_framed_art(mut tris, 2.54f32, 1.20f32, 1.39f32, 0.34f32, 0.40f32, -HALF_PI, TEX_ART1, true)
+        add_framed_art(mut tris, 2.54f32, 1.58f32, 1.39f32, 0.32f32, 0.38f32, -HALF_PI, TEX_ART4, false)
+
+        // Angled alcove wall: 2 oak shelves
+        add_shelf_with_led(mut tris, mut strips, 2.750f32, 2.834f32, 1.734f32, 1.24f32, 0.24f32, -1.985f32)
+        add_shelf_local_box(mut tris, 2.750f32, 2.834f32, 1.734f32, -1.985f32, -0.32f32, 0.10f32, 0.01f32, 0.22f32, 0.17f32, 0.14f32, 0.50f32, 0.22f32, 0.22f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.750f32, 2.834f32, 1.734f32, -1.985f32,  0.14f32, 0.09f32, 0.01f32, 0.07f32, 0.16f32, 0.07f32, 0.85f32, 0.82f32, 0.78f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.750f32, 2.834f32, 1.734f32, -1.985f32,  0.42f32, 0.08f32, 0.01f32, 0.10f32, 0.14f32, 0.10f32, 0.24f32, 0.48f32, 0.26f32, TEX_NONE, 0u8)
+        add_shelf_with_led(mut tris, mut strips, 2.740f32, 2.811f32, 1.962f32, 1.24f32, 0.24f32, -1.985f32)
+        add_shelf_local_box(mut tris, 2.740f32, 2.811f32, 1.962f32, -1.985f32, -0.28f32, 0.10f32, 0.0f32, 0.30f32, 0.17f32, 0.20f32, 0.17f32, 0.19f32, 0.23f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.740f32, 2.811f32, 1.962f32, -1.985f32,  0.22f32, 0.10f32, 0.0f32, 0.30f32, 0.17f32, 0.20f32, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+
+        // South wall shelf above compact daybed
+        add_shelf_with_led(mut tris, mut strips, 1.877f32, 0.175f32, 1.453f32, 1.22f32, 0.22f32, PI)
+        add_shelf_local_box(mut tris, 1.877f32, 0.175f32, 1.453f32, PI, -0.32f32, 0.06f32, 0.01f32, 0.24f32, 0.09f32, 0.15f32, 0.15f32, 0.17f32, 0.20f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 1.877f32, 0.175f32, 1.453f32, PI,  0.10f32, 0.09f32, 0.01f32, 0.18f32, 0.15f32, 0.14f32, 0.56f32, 0.22f32, 0.22f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 1.877f32, 0.175f32, 1.453f32, PI,  0.42f32, 0.08f32, 0.01f32, 0.09f32, 0.14f32, 0.09f32, 0.24f32, 0.48f32, 0.26f32, TEX_NONE, 0u8)
+
+        // Compact rotated daybed on south wall (frame + mattress + crimson throw + pillows + Blahaj)
+        add_box(mut tris, 1.88f32, 0.20f32, -0.37f32, 1.36f32, 0.12f32, 0.68f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32, TEX_OAK, 0u8)
+        add_box(mut tris, 1.88f32, 0.34f32, -0.37f32, 1.32f32, 0.16f32, 0.64f32, 0.0f32, 0.20f32, 0.25f32, 0.31f32, TEX_NONE, 0u8)
+        // Crimson knit throw draped over left/front
+        add_box(mut tris, 1.56f32, 0.43f32, -0.44f32, 0.56f32, 0.03f32, 0.58f32, 0.0f32, 0.62f32, 0.14f32, 0.17f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.56f32, 0.31f32, -0.71f32, 0.56f32, 0.26f32, 0.03f32, 0.0f32, 0.62f32, 0.14f32, 0.17f32, TEX_NONE, 0u8)
+        // Pillows & plush blue Blahaj shark
+        add_box(mut tris, 2.28f32, 0.52f32, -0.18f32, 0.34f32, 0.24f32, 0.16f32, 0.18f32, 0.64f32, 0.18f32, 0.18f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.96f32, 0.50f32, -0.16f32, 0.32f32, 0.22f32, 0.15f32, -0.12f32, 0.36f32, 0.42f32, 0.46f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.95f32, 0.46f32, -0.44f32, 0.52f32, 0.12f32, 0.17f32, 0.22f32, 0.26f32, 0.38f32, 0.48f32, TEX_NONE, 0u8)
+
+        // Left wall: 50" OLED TV + 3-piece framed art gallery
+        add_box(mut tris, 0.087f32, 1.520f32, -1.724f32, 1.08f32, 0.62f32, 0.022f32, HALF_PI, 0.08f32, 0.09f32, 0.11f32, TEX_NONE, 0u8)
+        add_face_plane(mut tris, 0.102f32, 1.520f32, -1.724f32, 1.04f32, 0.58f32, HALF_PI, 1.0f32, 1.0f32, 1.0f32, TEX_TV, FLAG_EMISSIVE)
+        add_framed_art(mut tris, 0.06f32, 2.62f32, 1.52f32, 0.42f32, 0.56f32, HALF_PI, TEX_ART1, false)
+        add_framed_art(mut tris, 0.06f32, 3.01f32, 1.67f32, 0.26f32, 0.26f32, HALF_PI, TEX_ART2, true)
+        add_framed_art(mut tris, 0.06f32, 3.01f32, 1.37f32, 0.26f32, 0.26f32, HALF_PI, TEX_ART3, false)
+
+        // Floorstanding tower speakers (finalized positions)
+        add_tower_speaker(mut tris, 0.407f32, 1.417f32, 2.365f32, false)
+        add_tower_speaker(mut tris, 2.363f32, 0.840f32, 3.057f32, true)
+
+        // Cast-iron wood-burning stove on slate hearth + firewood + flue + flickering fire!
+        add_box(mut tris, 1.40f32, 0.015f32, -2.97f32, 0.68f32, 0.03f32, 0.54f32, 0.0f32, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.40f32, 0.09f32, -2.99f32, 0.28f32, 0.10f32, 0.24f32, 0.0f32, 0.34f32, 0.21f32, 0.12f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.40f32, 0.42f32, -3.00f32, 0.42f32, 0.52f32, 0.34f32, 0.0f32, 0.16f32, 0.17f32, 0.20f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.40f32, 0.69f32, -3.00f32, 0.46f32, 0.03f32, 0.38f32, 0.0f32, 0.18f32, 0.19f32, 0.22f32, TEX_NONE, 0u8)
+        // Flue pipe up to ceiling
+        add_box(mut tris, 1.40f32, 1.46f32, -3.02f32, 0.11f32, 1.52f32, 0.11f32, 0.0f32, 0.15f32, 0.16f32, 0.19f32, TEX_NONE, 0u8)
+        // Glowing ember bed + animated flames inside stove window
+        add_box(mut tris, 1.40f32, 0.34f32, -2.825f32, 0.25f32, 0.06f32, 0.02f32, 0.0f32, 1.0f32, 0.34f32, 0.08f32, TEX_NONE, FLAG_EMISSIVE | FLAG_FLAME)
+        add_box(mut tris, 1.40f32, 0.45f32, -2.822f32, 0.16f32, 0.17f32, 0.02f32, 0.0f32, 1.0f32, 0.68f32, 0.22f32, TEX_NONE, FLAG_EMISSIVE | FLAG_FLAME)
+        add_box(mut tris, 1.34f32, 0.42f32, -2.820f32, 0.09f32, 0.12f32, 0.02f32, 0.0f32, 1.0f32, 0.48f32, 0.12f32, TEX_NONE, FLAG_EMISSIVE | FLAG_FLAME)
+        add_box(mut tris, 1.46f32, 0.43f32, -2.820f32, 0.09f32, 0.13f32, 0.02f32, 0.0f32, 1.0f32, 0.56f32, 0.16f32, TEX_NONE, FLAG_EMISSIVE | FLAG_FLAME)
+
+        // Geometric woven rug on oak floor
+        push_quad(
+            mut tris,
+            v3(0.48f32, 0.008f32, -2.56f32), v3(1.60f32, 0.008f32, -2.56f32),
+            v3(1.60f32, 0.008f32, -0.88f32), v3(0.48f32, 0.008f32, -0.88f32),
+            v3(0.0f32, 1.0f32, 0.0f32),
+            0.0f32, 0.0f32, 1.0f32, 1.0f32,
+            1.0f32, 1.0f32, 1.0f32, TEX_RUG, 0u8,
+        )
+    } else {
+        // ======================= PURE WORKSHOP =======================
+        let arot: f32 = -0.414f32
+
+        // Alcove RC & Wera precision bench + Ken Block RC car + shop stool
+        add_box(mut tris, 2.755f32, 0.88f32, -3.944f32, 1.15f32, 0.05f32, 0.66f32, arot, 1.0f32, 1.0f32, 1.0f32, TEX_OAK, 0u8)
+        add_box(mut tris, 2.755f32, 0.44f32, -3.944f32, 1.05f32, 0.84f32, 0.56f32, arot, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+        // Ken Block RC car on the bench (matte black chassis + gold rims + spoiler)
+        add_box(mut tris, 2.74f32, 0.96f32, -3.93f32, 0.36f32, 0.09f32, 0.18f32, arot + 0.15f32, 0.10f32, 0.11f32, 0.14f32, TEX_NONE, 0u8)
+        add_box(mut tris, 2.74f32, 1.02f32, -3.93f32, 0.18f32, 0.05f32, 0.15f32, arot + 0.15f32, 0.18f32, 0.20f32, 0.24f32, TEX_NONE, 0u8)
+        add_box(mut tris, 2.40f32, 0.62f32, -3.16f32, 0.34f32, 0.06f32, 0.34f32, 0.0f32, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+        add_box(mut tris, 2.40f32, 0.30f32, -3.16f32, 0.08f32, 0.58f32, 0.08f32, 0.0f32, 0.22f32, 0.24f32, 0.26f32, TEX_NONE, 0u8)
+
+        // Alcove Wera & RC shelves
+        add_shelf_with_led(mut tris, mut strips, 2.860f32, 4.185f32, 1.66f32, 1.10f32, 0.20f32, arot)
+        add_shelf_local_box(mut tris, 2.860f32, 4.185f32, 1.66f32, arot, -0.26f32, 0.11f32, 0.01f32, 0.26f32, 0.18f32, 0.08f32, 0.14f32, 0.72f32, 0.34f32, TEX_NONE, 0u8)
+        add_shelf_local_box(mut tris, 2.860f32, 4.185f32, 1.66f32, arot,  0.28f32, 0.08f32, 0.01f32, 0.22f32, 0.12f32, 0.14f32, 0.82f32, 0.12f32, 0.16f32, TEX_NONE, 0u8)
+        add_shelf_with_led(mut tris, mut strips, 2.860f32, 4.185f32, 1.94f32, 1.10f32, 0.20f32, arot)
+        add_shelf_local_box(mut tris, 2.860f32, 4.185f32, 1.94f32, arot,  0.18f32, 0.08f32, 0.01f32, 0.28f32, 0.12f32, 0.16f32, 0.82f32, 0.12f32, 0.16f32, TEX_NONE, 0u8)
+
+        // Main heavy oak workbench on right wall + red tool chest + vice
+        add_box(mut tris, 2.21f32, 0.88f32, -1.10f32, 0.67f32, 0.055f32, 1.88f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32, TEX_OAK, 0u8)
+        add_box(mut tris, 2.21f32, 0.44f32, -1.10f32, 0.60f32, 0.82f32, 1.78f32, 0.0f32, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+        add_box(mut tris, 2.26f32, 1.08f32, -1.62f32, 0.34f32, 0.34f32, 0.52f32, 0.0f32, 0.82f32, 0.13f32, 0.16f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.98f32, 0.98f32, -0.45f32, 0.18f32, 0.16f32, 0.22f32, 0.0f32, 0.22f32, 0.34f32, 0.54f32, TEX_NONE, 0u8)
+
+        // Parts organizer drawers wall on right wall
+        add_box(mut tris, 2.52f32, 1.48f32, -1.10f32, 0.14f32, 0.68f32, 1.32f32, 0.0f32, 0.14f32, 0.15f32, 0.18f32, TEX_NONE, 0u8)
+        add_box(mut tris, 2.45f32, 1.50f32, -1.10f32, 0.02f32, 0.58f32, 1.20f32, 0.0f32, 0.78f32, 0.14f32, 0.17f32, TEX_NONE, 0u8)
+
+        // Tall red Milwaukee Packout stacks (main room & alcove entry)
+        add_box(mut tris, 1.44f32, 0.42f32, -3.02f32, 0.54f32, 0.82f32, 0.40f32, 0.08f32, 0.82f32, 0.12f32, 0.16f32, TEX_NONE, 0u8)
+        add_box(mut tris, 1.44f32, 0.86f32, -3.02f32, 0.52f32, 0.08f32, 0.38f32, 0.08f32, 0.12f32, 0.13f32, 0.15f32, TEX_NONE, 0u8)
+        add_box(mut tris, 2.94f32, 0.32f32, -2.96f32, 0.48f32, 0.62f32, 0.38f32, -1.98f32, 0.82f32, 0.12f32, 0.16f32, TEX_NONE, 0u8)
+
+        // Left wall tool pegboard + pink skateboard
+        add_box(mut tris, 0.07f32, 1.44f32, -1.64f32, 1.28f32, 0.72f32, 0.03f32, HALF_PI, 0.16f32, 0.18f32, 0.21f32, TEX_NONE, 0u8)
+        add_box(mut tris, 0.09f32, 1.50f32, -1.42f32, 0.28f32, 0.24f32, 0.02f32, HALF_PI, 0.14f32, 0.72f32, 0.34f32, TEX_NONE, 0u8)
+        add_box(mut tris, 0.09f32, 1.46f32, -1.86f32, 0.24f32, 0.26f32, 0.02f32, HALF_PI, 0.82f32, 0.14f32, 0.16f32, TEX_NONE, 0u8)
+        add_box(mut tris, 0.07f32, 1.42f32, -2.52f32, 0.20f32, 0.78f32, 0.024f32, HALF_PI, 0.88f32, 0.24f32, 0.52f32, TEX_NONE, 0u8)
+
+        // Single right floorstanding speaker in Workshop
+        add_tower_speaker(mut tris, 1.44f32, 0.24f32, 2.86f32, false)
+    }
+
+    SceneMesh { tris: move tris, strips: move strips, layout }
+}

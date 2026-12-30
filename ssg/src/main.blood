@@ -111,20 +111,33 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
 
     let css_url = site.add_asset("minimal.css", std.path.join(root, "public/assets/minimal.css"))?
     let app_wasm_url = site.add_asset("sebday-app.wasm", std.path.join(root, ".build/sebday-app.wasm"))?
+    let arcade_wasm_url = site.add_asset("sebday-arcade.wasm", std.path.join(root, ".build/sebday-arcade.wasm"))?
+    let shed_wasm_url = site.add_asset("sebday-shed.wasm", std.path.join(root, ".build/sebday-shed.wasm"))?
+    let gpu_js_url = site.add_asset("blood-gpu.min.js", std.path.join(root, "vendor/blood-web/js/blood-gpu.min.js"))?
+    let audio_js_url = site.add_asset("blood-audio.min.js", std.path.join(root, "vendor/blood-web/js/blood-audio.min.js"))?
 
-    // 4. Register Tier 2 homepage (SSR-hydrated blood-web island) + Tier 0 static routes
+    // 4. Register Tier 2 Blood WASM pages (home, 3 games, 3D shed) + Tier 0 static routes (0 B JS)
     site.add_html("/", render_home(posts.view_of(), css_url, app_wasm_url, site.canonical("/")))
     site.add_html("/posts", render_posts_index(posts.view_of(), css_url, site.canonical("/posts/")))
-    site.add_html("/about", render_about(css_url, site.canonical("/about/")))
+    site.add_html("/about", render_about(css_url, site.canonical("/about/"), false))
+    site.add_html("/embed/about", render_about(css_url, site.canonical("/about/"), true), in_sitemap: false)
     site.add_html("/archives", render_archives(posts.view_of(), css_url, site.canonical("/archives/")))
-    site.add_html("/skidmarks", render_skidmarks_page(css_url, site.canonical("/skidmarks/")))
-    site.add_html("/zeewolf", render_zeewolf_page(css_url, site.canonical("/zeewolf/")))
-    site.add_html("/galaga", render_galaga_page(css_url, site.canonical("/galaga/")))
+
+    site.add_html("/skidmarks", render_arcade_page(0u8, true, css_url, arcade_wasm_url, gpu_js_url, audio_js_url, site.canonical("/skidmarks/")))
+    site.add_html("/galaga", render_arcade_page(1u8, true, css_url, arcade_wasm_url, gpu_js_url, audio_js_url, site.canonical("/galaga/")))
+    site.add_html("/zeewolf", render_arcade_page(2u8, true, css_url, arcade_wasm_url, gpu_js_url, audio_js_url, site.canonical("/zeewolf/")))
+    site.add_html("/embed/skidmarks", render_arcade_page(0u8, false, css_url, arcade_wasm_url, gpu_js_url, audio_js_url, site.canonical("/skidmarks/")), in_sitemap: false)
+    site.add_html("/embed/galaga", render_arcade_page(1u8, false, css_url, arcade_wasm_url, gpu_js_url, audio_js_url, site.canonical("/galaga/")), in_sitemap: false)
+    site.add_html("/embed/zeewolf", render_arcade_page(2u8, false, css_url, arcade_wasm_url, gpu_js_url, audio_js_url, site.canonical("/zeewolf/")), in_sitemap: false)
+
+    site.add_html("/3d/shed", render_shed_page(true, css_url, shed_wasm_url, gpu_js_url, site.canonical("/3d/shed/")))
+    site.add_html("/embed/shed", render_shed_page(false, css_url, shed_wasm_url, gpu_js_url, site.canonical("/3d/shed/")), in_sitemap: false)
     site.add_html("/404.html", render_404(css_url), in_sitemap: false)
 
     for i in 0u64..posts.len() {
         let up = posts[i].url_path
-        site.add_html(up, render_post_page(posts.view_of(), i, css_url, site.canonical(up)))
+        site.add_html(up, render_post_page(posts.view_of(), i, css_url, site.canonical(up), false))
+        site.add_html("/embed${up}", render_post_page(posts.view_of(), i, css_url, site.canonical(up), true), in_sitemap: false)
     }
 
     let seen_tags: Set<str> = Set.new<str>()

@@ -47,17 +47,14 @@ fn new_game_state(track_id: u32, p1_veh: u32, p2_veh: u32, two_player: bool) -> 
     state
 }
 
-@export("skid_width")
 pub fn skid_width() -> u32 {
     VIEW_W.to_u32()
 }
 
-@export("skid_height")
 pub fn skid_height() -> u32 {
     VIEW_H.to_u32()
 }
 
-@export("skid_create")
 pub fn skid_create(track_id: u32, p1_veh: u32, p2_veh: u32, two_player: u32) -> u64 {
     let state = new_game_state(track_id, p1_veh, p2_veh, two_player != 0u32)
     match std.hot.try_box_new(move state) {
@@ -66,7 +63,6 @@ pub fn skid_create(track_id: u32, p1_veh: u32, p2_veh: u32, two_player: u32) -> 
     }
 }
 
-@export("skid_configure")
 pub fn skid_configure(handle: u64, track_id: u32, p1_veh: u32, p2_veh: u32, two_player: u32) -> i32 {
     match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
         let new_tid = track_id % 4u32
@@ -82,7 +78,6 @@ pub fn skid_configure(handle: u64, track_id: u32, p1_veh: u32, p2_veh: u32, two_
     }
 }
 
-@export("skid_set_iso")
 pub fn skid_set_iso(handle: u64, iso: u32) -> i32 {
     match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
         s.iso_mode = iso != 0u32
@@ -93,7 +88,6 @@ pub fn skid_set_iso(handle: u64, iso: u32) -> i32 {
     }
 }
 
-@export("skid_restart")
 pub fn skid_restart(handle: u64) -> i32 {
     match std.hot.try_with_box_mut<GameState, i32>(handle, { (mut s: GameState) -> i32 =>
         build_track(mut s, s.track_id)
@@ -105,7 +99,6 @@ pub fn skid_restart(handle: u64) -> i32 {
     }
 }
 
-@export("skid_step")
 pub fn skid_step(handle: u64, dt: f32, p1_in: u32, p2_in: u32, mut hud: HudOut) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     step_game(mut s, dt, p1_in, p2_in)
@@ -114,7 +107,6 @@ pub fn skid_step(handle: u64, dt: f32, p1_in: u32, p2_in: u32, mut hud: HudOut) 
     1i32
 }
 
-@export("skid_render")
 pub fn skid_render(handle: u64, mut fb: [u8]) -> i32 {
     let .Some(s) = std.hot.try_box_take<GameState>(handle) else { return 0i32 }
     render_frame(s, mut fb)
@@ -122,7 +114,6 @@ pub fn skid_render(handle: u64, mut fb: [u8]) -> i32 {
     1i32
 }
 
-@export("skid_destroy")
 pub fn skid_destroy(handle: u64) -> i32 {
     if std.hot.try_box_drop<GameState>(handle) { 1i32 } else { 0i32 }
 }

@@ -1,0 +1,126 @@
+namespace sebday_shed
+
+pub const PI: f32 = 3.14159265f32
+pub const HALF_PI: f32 = 1.57079633f32
+pub const TWO_PI: f32 = 6.28318531f32
+
+@derive(Copy)
+pub struct Vec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+pub fn v3(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+pub fn v3_add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+pub fn v3_sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+pub fn v3_scale(a: Vec3, s: f32) -> Vec3 {
+    Vec3 { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+pub fn v3_dot(a: Vec3, b: Vec3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn v3_cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 {
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+    }
+}
+
+pub fn v3_len2(a: Vec3) -> f32 {
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+pub fn v3_len(a: Vec3) -> f32 {
+    std.f32.sqrt(v3_len2(a))
+}
+
+pub fn v3_norm(a: Vec3) -> Vec3 {
+    let l2 = v3_len2(a)
+    if l2 < 1e-10f32 { return Vec3 { x: 0.0f32, y: 1.0f32, z: 0.0f32 } }
+    let inv = 1.0f32 / std.f32.sqrt(l2)
+    Vec3 { x: a.x * inv, y: a.y * inv, z: a.z * inv }
+}
+
+pub fn clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+pub fn max_f32(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+pub fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+pub fn rot_y(v: Vec3, ang: f32) -> Vec3 {
+    let c = std.f32.cos(ang)
+    let s = std.f32.sin(ang)
+    Vec3 {
+        x: v.x * c + v.z * s,
+        y: v.y,
+        z: -v.x * s + v.z * c,
+    }
+}
+
+@derive(Copy)
+pub struct Camera {
+    pub pos: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub fwd: Vec3,
+    pub focal_x: f32,
+    pub focal_y: f32,
+    pub half_w: f32,
+    pub half_h: f32,
+    pub near: f32,
+}
+
+pub fn make_camera(pos: Vec3, target: Vec3, w: f32, h: f32, fov_deg: f32) -> Camera {
+    let fwd = v3_norm(v3_sub(target, pos))
+    let world_up = if abs_f32(fwd.y) > 0.985f32 { v3(0.0f32, 0.0f32, -1.0f32) } else { v3(0.0f32, 1.0f32, 0.0f32) }
+    let right = v3_norm(v3_cross(fwd, world_up))
+    let up = v3_cross(right, fwd)
+    let tan_half_y = std.f32.tan(fov_deg * 0.5f32 * PI / 180.0f32)
+    let half_w = w * 0.5f32
+    let half_h = h * 0.5f32
+    let focal_y = half_h / tan_half_y
+    let focal_x = focal_y
+    Camera { pos, right, up, fwd, focal_x, focal_y, half_w, half_h, near: 0.08f32 }
+}
+
+pub fn cam_point(cam: Camera, p: Vec3) -> Vec3 {
+    let d = v3_sub(p, cam.pos)
+    Vec3 {
+        x: v3_dot(d, cam.right),
+        y: v3_dot(d, cam.up),
+        z: v3_dot(d, cam.fwd),
+    }
+}
+
+/// Squared distance from point `p` to 3D line segment `a..b` (for linear LED strip wall-graze).
+pub fn dist2_point_seg(p: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let ab = v3_sub(b, a)
+    let ap = v3_sub(p, a)
+    let ab2 = v3_len2(ab)
+    let t = if ab2 < 1e-8f32 { 0.0f32 } else { clamp_f32(v3_dot(ap, ab) / ab2, 0.0f32, 1.0f32) }
+    let closest = v3_add(a, v3_scale(ab, t))
+    v3_len2(v3_sub(p, closest))
+}

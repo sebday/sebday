@@ -1,0 +1,454 @@
+namespace sebday_arcade
+
+const BLIT_FRAG: str = "#version 300 es\nprecision mediump float;\nin vec2 v_uv;\nuniform sampler2D u_tex;\nout vec4 o;\nvoid main(){ o = texture(u_tex, vec2(v_uv.x, 1.0 - v_uv.y)); }"
+
+// Shared bitmask for held keys
+const KEY_LEFT: u32 = 1u32
+const KEY_RIGHT: u32 = 2u32
+const KEY_UP: u32 = 4u32
+const KEY_DOWN: u32 = 8u32
+const KEY_FIRE: u32 = 16u32
+const KEY_ALT: u32 = 32u32
+const KEY_ALT_UP: u32 = 64u32
+const KEY_ALT_DN: u32 = 128u32
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Props {
+    pub game_id: u8 = 0u8
+    pub standalone: bool = true
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct State {
+    pub game_id: u8 = 0u8
+    pub standalone: bool = true
+    pub game_handle: u64 = 0u64
+    pub fb_handle: u64 = 0u64
+    pub gpu_inited: bool = false
+    pub aud_inited: bool = false
+    pub muted: bool = false
+    pub crt_on: bool = false
+    pub keys: u32 = 0u32
+    pub tick: u64 = 0u64
+    pub track_id: u32 = 0u32
+    pub phase: u32 = 0u32
+    pub score: u32 = 0u32
+    pub cash: u32 = 0u32
+    pub lives: u32 = 3u32
+    pub wave: u32 = 1u32
+    pub rank: u32 = 1u32
+}
+
+pub enum Msg {
+    Tick
+    KeySet(u32, bool)
+    Restart
+    NextLevel
+    ToggleMute
+    ToggleCrt
+    BuyItem(u32)
+    NextWave
+    UnlockAudio
+}
+
+pub fn game_dims(id: u8) -> (u32, u32) {
+    if id == 1u8 {
+        (galaga.gal_width(), galaga.gal_height())
+    } else if id == 2u8 {
+        (zeewolf.zee_width(), zeewolf.zee_height())
+    } else {
+        (skidmarks.skid_width(), skidmarks.skid_height())
+    }
+}
+
+pub fn game_title(id: u8) -> str {
+    if id == 1u8 { "DELUXE GALAGA" } else if id == 2u8 { "ZEEWOLF" } else { "SKIDMARKS" }
+}
+
+pub fn game_keys_hint(id: u8) -> str {
+    if id == 1u8 {
+        "←/→ move · space fire · b bomb · m mute · r restart"
+    } else if id == 2u8 {
+        "←/→ yaw · ↑/↓ pitch · q/a alt · space fire · z missile · n mission · m mute"
+    } else {
+        "←/→ steer · ↑ gas · space drift · n track · m mute · r restart"
+    }
+}
+
+priv fn ensure_handles(mut s: State) {
+    if s.game_handle == 0u64 {
+        s.game_handle = if s.game_id == 1u8 {
+            galaga.gal_create()
+        } else if s.game_id == 2u8 {
+            zeewolf.zee_create(s.track_id)
+        } else {
+            skidmarks.skid_create(s.track_id, 0u32, 1u32, 0u32)
+        }
+    }
+    if s.fb_handle == 0u64 {
+        let (w, h) = game_dims(s.game_id)
+        let fb = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 255u8)
+        s.fb_handle = match std.hot.try_box_new(move fb) {
+            .Ok(hh) => hh,
+            .Err(_) => 0u64,
+        }
+    }
+}
+
+priv fn map_skid_input(k: u32) -> u32 {
+    let m: u32 = 0u32
+    if (k & KEY_UP) != 0u32 { m = m | skidmarks.INPUT_UP }
+    if (k & KEY_DOWN) != 0u32 { m = m | skidmarks.INPUT_DOWN }
+    if (k & KEY_LEFT) != 0u32 { m = m | skidmarks.INPUT_LEFT }
+    if (k & KEY_RIGHT) != 0u32 { m = m | skidmarks.INPUT_RIGHT }
+    if (k & KEY_FIRE) != 0u32 { m = m | skidmarks.INPUT_DRIFT }
+    m
+}
+
+priv fn map_gal_input(k: u32) -> u32 {
+    let m: u32 = 0u32
+    if (k & KEY_LEFT) != 0u32 { m = m | galaga.INPUT_LEFT }
+    if (k & KEY_RIGHT) != 0u32 { m = m | galaga.INPUT_RIGHT }
+    if (k & KEY_FIRE) != 0u32 { m = m | galaga.INPUT_FIRE }
+    if (k & KEY_ALT) != 0u32 { m = m | galaga.INPUT_BOMB }
+    if (k & KEY_UP) != 0u32 { m = m | galaga.INPUT_UP }
+    if (k & KEY_DOWN) != 0u32 { m = m | galaga.INPUT_DOWN }
+    m
+}
+
+priv fn map_zee_input(k: u32) -> u32 {
+    let m: u32 = 0u32
+    if (k & KEY_UP) != 0u32 { m = m | zeewolf.INPUT_FWD }
+    if (k & KEY_DOWN) != 0u32 { m = m | zeewolf.INPUT_BACK }
+    if (k & KEY_LEFT) != 0u32 { m = m | zeewolf.INPUT_LEFT }
+    if (k & KEY_RIGHT) != 0u32 { m = m | zeewolf.INPUT_RIGHT }
+    if (k & KEY_ALT_UP) != 0u32 { m = m | zeewolf.INPUT_UP }
+    if (k & KEY_ALT_DN) != 0u32 { m = m | zeewolf.INPUT_DOWN }
+    if (k & KEY_FIRE) != 0u32 { m = m | zeewolf.INPUT_FIRE }
+    if (k & KEY_ALT) != 0u32 { m = m | zeewolf.INPUT_MISSILE }
+    m
+}
+
+priv fn step_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
+    ensure_handles(mut s)
+    let (w, h) = game_dims(s.game_id)
+    let dt: f32 = 1.0f32 / 60.0f32
+    let aud = web.AudioBuf.new()
+    if !s.aud_inited {
+        s.aud_inited = true
+        load_game_audio(s.game_id, s.muted, mut aud)
+    }
+
+    if s.game_id == 0u8 {
+        let hud = skidmarks.HudOut {
+            phase: 0u32, countdown_step: 0u32, track_id: 0u32, two_player: 0u32, total_laps: 3u32,
+            race_ms: 0u32, p1_lap: 1u32, p1_pos: 1u32, p1_speed: 0u32, p1_skid_pct: 0u32,
+            p1_air: 0u32, p1_surface: 0u32, p1_best_lap_ms: 0u32, p1_finish_ms: 0u32,
+            p2_lap: 0u32, p2_pos: 0u32, p2_speed: 0u32, p2_finish_ms: 0u32, sfx_flags: 0u32, winner_idx: 0u32,
+        }
+        let _ = skidmarks.skid_step(s.game_handle, dt, map_skid_input(s.keys), 0u32, mut hud)
+        s.phase = hud.phase
+        s.rank = hud.p1_pos
+        s.track_id = hud.track_id
+        if !s.muted {
+            trigger_skid_sfx(hud.sfx_flags, hud.p1_speed, hud.p1_air, s.tick, mut aud)
+        }
+    } else if s.game_id == 1u8 {
+        let hud = galaga.HudOut {
+            phase: 0u32, score: 0u32, high_score: 0u32, wave: 1u32, cash: 0u32, lives: 3u32,
+            bombs: 1u32, shield: 0u32, weapon_tier: 1u32, dual_fighter: 0u32, fire_rate_lv: 1u32,
+            speed_lv: 1u32, score_mult: 1u32, is_meteor_wave: 0u32, enemies_left: 0u32,
+            sfx_flags: 0u32, tractor_active: 0u32, wave_timer_ms: 0u32,
+        }
+        let _ = galaga.gal_step(s.game_handle, dt, map_gal_input(s.keys), mut hud)
+        s.phase = hud.phase
+        s.score = hud.score
+        s.cash = hud.cash
+        s.lives = hud.lives
+        s.wave = hud.wave
+        if !s.muted {
+            trigger_galaga_sfx(hud.sfx_flags, s.tick, mut aud)
+        }
+    } else {
+        let hud = zeewolf.HudOut {
+            phase: 0u32, mission_id: 0u32, targets_left: 0u32, targets_total: 0u32,
+            altitude: 0u32, speed: 0u32, armor_pct: 100u32, fuel_pct: 100u32,
+            missiles: 12u32, score: 0u32, mission_ms: 0u32, on_pad: 0u32,
+            throttle_pct: 35u32, sfx_flags: 0u32, heading_deg: 0u32, hit_flash: 0u32,
+        }
+        let _ = zeewolf.zee_step(s.game_handle, dt, map_zee_input(s.keys), mut hud)
+        s.phase = hud.phase
+        s.score = hud.score
+        s.track_id = hud.mission_id
+        if !s.muted {
+            trigger_zeewolf_sfx(hud.sfx_flags, hud.throttle_pct, s.tick, mut aud)
+        }
+    }
+
+    if !aud.is_empty() {
+        cmds.audio(aud.to_vec())
+    }
+
+    // Render into RGBA framebuffer & push WebGL2 blit batch
+    if s.fb_handle != 0u64 {
+        let .Some(fb) = std.hot.try_box_take<Vec<u8>>(s.fb_handle) else { return }
+        if s.game_id == 0u8 {
+            let _ = skidmarks.skid_render(s.game_handle, mut fb)
+        } else if s.game_id == 1u8 {
+            let _ = galaga.gal_render(s.game_handle, mut fb)
+        } else {
+            let _ = zeewolf.zee_render(s.game_handle, mut fb)
+        }
+        let g = web.GpuBuf.new()
+        if !s.gpu_inited {
+            s.gpu_inited = true
+            g.resize(w.to_f32(), h.to_f32(), 1.0f32)
+            g.create_frag_program(1u32, BLIT_FRAG)
+            g.create_texture_rgba(1u32, w, h, fb.view_of(), false, false)
+        } else {
+            g.update_texture_rgba(1u32, w, h, fb.view_of())
+        }
+        g.use_program(1u32)
+        g.bind_texture(0u32, 1u32, "u_tex")
+        g.draw_fullscreen()
+        cmds.gpu("#game-cv", g.to_vec())
+        let _ = std.hot.try_box_put<Vec<u8>>(s.fb_handle, move fb)
+    }
+}
+
+pub fn init(move p: Props) -> State {
+    State {
+        game_id: if p.game_id > 2u8 { 0u8 } else { p.game_id },
+        standalone: p.standalone,
+        game_handle: 0u64,
+        fb_handle: 0u64,
+        gpu_inited: false,
+        aud_inited: false,
+        muted: false,
+        crt_on: false,
+        keys: 0u32,
+        tick: 0u64,
+        track_id: 0u32,
+        phase: 0u32,
+        score: 0u32,
+        cash: 0u32,
+        lives: 3u32,
+        wave: 1u32,
+        rank: 1u32,
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    match move msg {
+        .Tick => {
+            s.tick += 1u64
+            step_and_present(mut s, mut cmds)
+        },
+        .KeySet(bit, down) => {
+            if down {
+                s.keys = s.keys | bit
+                let a = web.AudioBuf.new()
+                a.unlock()
+                cmds.audio(a.to_vec())
+            } else {
+                s.keys = s.keys & (bit ^ 0xFFFFFFFFu32)
+            }
+            cmds.skip_draw()
+        },
+        .UnlockAudio => {
+            let a = web.AudioBuf.new()
+            a.unlock()
+            cmds.audio(a.to_vec())
+            cmds.skip_draw()
+        },
+        .Restart => {
+            ensure_handles(mut s)
+            if s.game_id == 0u8 {
+                let _ = skidmarks.skid_restart(s.game_handle)
+            } else if s.game_id == 1u8 {
+                let _ = galaga.gal_restart(s.game_handle)
+            } else {
+                let _ = zeewolf.zee_restart(s.game_handle)
+            }
+            s.phase = 0u32
+        },
+        .NextLevel => {
+            ensure_handles(mut s)
+            if s.game_id == 0u8 {
+                s.track_id = (s.track_id + 1u32) % 4u32
+                let _ = skidmarks.skid_configure(s.game_handle, s.track_id, 0u32, 1u32, 0u32)
+            } else if s.game_id == 2u8 {
+                s.track_id = (s.track_id + 1u32) % 3u32
+                let _ = zeewolf.zee_configure(s.game_handle, s.track_id)
+            }
+            s.phase = 0u32
+        },
+        .ToggleMute => {
+            s.muted = !s.muted
+            let a = web.AudioBuf.new()
+            a.set_muted(s.muted)
+            cmds.audio(a.to_vec())
+        },
+        .ToggleCrt => {
+            s.crt_on = !s.crt_on
+        },
+        .BuyItem(item_id) => {
+            if s.game_id == 1u8 && s.game_handle != 0u64 {
+                let _ = galaga.gal_buy(s.game_handle, item_id)
+            }
+        },
+        .NextWave => {
+            if s.game_id == 1u8 && s.game_handle != 0u64 {
+                let _ = galaga.gal_next_wave(s.game_handle)
+            }
+        },
+    }
+}
+
+priv fn bind_key_pair(id: str, key: str, bit: u32, mut v: web.View<Msg>) {
+    let dn = "${id}-dn"
+    let up = "${id}-up"
+    v.on_shortcut(dn, key, web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move _ => .KeySet(bit, true) }
+    v.on_shortcut(up, key, web.ShortcutOptions { prevent: false, ignore_inputs: true, repeat: false, keyup: true }) { move _ => .KeySet(bit, false) }
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    let (w, h) = game_dims(s.game_id)
+    let tk_key = if (s.tick & 1u64) == 0u64 { "tk0" } else { "tk1" }
+    v.after(tk_key, std.time.millis(16i64), .Tick)
+
+    // Keyboard bindings (pure blood-web shortcuts, zero user JS)
+    bind_key_pair("kl", "ArrowLeft", KEY_LEFT, mut v)
+    bind_key_pair("kr", "ArrowRight", KEY_RIGHT, mut v)
+    bind_key_pair("ku", "ArrowUp", KEY_UP, mut v)
+    bind_key_pair("kd", "ArrowDown", KEY_DOWN, mut v)
+    bind_key_pair("kf", " ", KEY_FIRE, mut v)
+    bind_key_pair("kb", "b", KEY_ALT, mut v)
+    bind_key_pair("kz", "z", KEY_ALT, mut v)
+    bind_key_pair("kq", "q", KEY_ALT_UP, mut v)
+    bind_key_pair("ka", "a", KEY_ALT_DN, mut v)
+    v.on_shortcut("k-mute", "m", web.ShortcutOptions { prevent: true }) { move _ => .ToggleMute }
+    v.on_shortcut("k-rst", "r", web.ShortcutOptions { prevent: true }) { move _ => .Restart }
+    v.on_shortcut("k-crt", "c", web.ShortcutOptions { prevent: true }) { move _ => .ToggleCrt }
+    v.on_shortcut("k-nxt", "n", web.ShortcutOptions { prevent: true }) { move _ => .NextLevel }
+
+    if s.game_id == 1u8 && s.phase == galaga.PHASE_SHOP {
+        v.on_shortcut("s1", "1", web.ShortcutOptions { prevent: true }) { move _ => .BuyItem(1u32) }
+        v.on_shortcut("s2", "2", web.ShortcutOptions { prevent: true }) { move _ => .BuyItem(2u32) }
+        v.on_shortcut("s3", "3", web.ShortcutOptions { prevent: true }) { move _ => .BuyItem(3u32) }
+        v.on_shortcut("s4", "4", web.ShortcutOptions { prevent: true }) { move _ => .BuyItem(4u32) }
+        v.on_shortcut("s5", "5", web.ShortcutOptions { prevent: true }) { move _ => .BuyItem(5u32) }
+        v.on_shortcut("s6", "6", web.ShortcutOptions { prevent: true }) { move _ => .BuyItem(6u32) }
+        v.on_shortcut("s-go", "Enter", web.ShortcutOptions { prevent: true }) { move _ => .NextWave }
+    }
+
+    let is_overlay = (s.game_id == 0u8 && s.phase == skidmarks.PHASE_FINISHED)
+        || (s.game_id == 1u8 && (s.phase == galaga.PHASE_SHOP || s.phase == galaga.PHASE_GAME_OVER))
+        || (s.game_id == 2u8 && (s.phase == zeewolf.PHASE_COMPLETE || s.phase == zeewolf.PHASE_DESTROYED))
+
+    let root_cls = if s.standalone {
+        if is_overlay { "arcade-shell is-standalone" } else { "arcade-shell is-standalone is-playing" }
+    } else {
+        if is_overlay { "arcade-shell" } else { "arcade-shell is-playing" }
+    }
+
+    v.div(class: root_cls) { v =>
+        let stage_cls = if s.crt_on { "game-full is-crt" } else { "game-full" }
+        v.div(class: stage_cls) { v =>
+            v.on_click(.UnlockAudio)
+            v.el("canvas", key: "cv", id: "game-cv", class: "game-canvas-full") { v =>
+                v.attr("width", "${w}")
+                v.attr("height", "${h}")
+            }
+
+            // Skidmarks race finished overlay
+            if s.game_id == 0u8 && s.phase == skidmarks.PHASE_FINISHED {
+                v.div(key: "ov-skid", class: "stage-overlay") { v =>
+                    v.h2(class: "overlay-title") { v => v.text("RACE FINISHED · P${s.rank}") }
+                    v.div(class: "btn-row") { v =>
+                        v.button("sk-again", "Race Again", .Restart, class: "ui-btn is-accent")
+                        v.button("sk-next", "Next Track", .NextLevel, class: "ui-btn")
+                    }
+                }
+            }
+
+            // Galaga Shop overlay
+            if s.game_id == 1u8 && s.phase == galaga.PHASE_SHOP {
+                v.div(key: "ov-shop", class: "stage-overlay") { v =>
+                    v.h2(class: "overlay-title") { v => v.text("GALACTIC SHOP · $${s.cash}") }
+                    v.p(class: "overlay-sub") { v => v.text("Wave ${s.wave} cleared · Score ${s.score}") }
+                    v.div(class: "btn-row") { v =>
+                        v.button("b1", "[1] Twin $120", .BuyItem(1u32), class: "ui-btn")
+                        v.button("b2", "[2] Spread $260", .BuyItem(2u32), class: "ui-btn")
+                        v.button("b3", "[3] Rapid $100", .BuyItem(3u32), class: "ui-btn")
+                        v.button("b4", "[4] Shield $90", .BuyItem(4u32), class: "ui-btn")
+                        v.button("b5", "[5] Bomb $110", .BuyItem(5u32), class: "ui-btn")
+                        v.button("b6", "[6] +Ship $220", .BuyItem(6u32), class: "ui-btn")
+                    }
+                    v.button("b-go", "Launch Wave ${s.wave + 1u32} [Enter]", .NextWave, class: "ui-btn is-accent")
+                }
+            }
+
+            // Galaga Game Over overlay
+            if s.game_id == 1u8 && s.phase == galaga.PHASE_GAME_OVER {
+                v.div(key: "ov-gal", class: "stage-overlay") { v =>
+                    v.h2(class: "overlay-title") { v => v.text("GAME OVER · ${s.score}") }
+                    v.p(class: "overlay-sub") { v => v.text("Reached Wave ${s.wave}") }
+                    v.button("gal-again", "Play Again [R]", .Restart, class: "ui-btn is-accent")
+                }
+            }
+
+            // Zeewolf Mission Complete / Destroyed overlay
+            if s.game_id == 2u8 && (s.phase == zeewolf.PHASE_COMPLETE || s.phase == zeewolf.PHASE_DESTROYED) {
+                let heading = if s.phase == zeewolf.PHASE_COMPLETE {
+                    "MISSION COMPLETE · ${s.score}"
+                } else {
+                    "CHOPPER DESTROYED · ${s.score}"
+                }
+                v.div(key: "ov-zee", class: "stage-overlay") { v =>
+                    v.h2(class: "overlay-title") { v => v.text(heading) }
+                    v.div(class: "btn-row") { v =>
+                        v.button("zw-again", "Retry [R]", .Restart, class: "ui-btn is-accent")
+                        v.button("zw-next", "Next Mission [N]", .NextLevel, class: "ui-btn")
+                    }
+                }
+            }
+        }
+
+        if s.standalone {
+            v.div(class: "arcade-ft") { v =>
+                v.span(class: "stage-ft__keys") { v => v.text(game_keys_hint(s.game_id)) }
+                v.div(class: "stage-ft__btns") { v =>
+                    v.button("ft-rst", "[R] restart", .Restart, class: "act-btn")
+                    if s.game_id == 0u8 {
+                        v.button("ft-trk", "[N] track", .NextLevel, class: "act-btn")
+                    } else if s.game_id == 2u8 {
+                        v.button("ft-msn", "[N] mission", .NextLevel, class: "act-btn")
+                    }
+                    let m_cls = if s.muted { "act-btn is-active" } else { "act-btn" }
+                    v.button("ft-mute", if s.muted { "[M] muted" } else { "[M] sfx" }, .ToggleMute, class: m_cls)
+                    let c_cls = if s.crt_on { "act-btn is-active" } else { "act-btn" }
+                    v.button("ft-crt", if s.crt_on { "[C] crt on" } else { "[C] crt" }, .ToggleCrt, class: c_cls)
+                    v.link("/", class: "act-btn") { v => v.text("← exit") }
+                }
+            }
+        }
+    }
+}
+
+pub fn part() -> web.Part<State, Msg, Props> {
+    web.Part.from("sebday-arcade", init, draw, on)
+}
+
+pub fn part_with(move props: Props) -> web.Part<State, Msg, Props> {
+    web.Part.with(part(), move props)
+}
+
+fn register_islands(mut b: web.Bundle) {
+    b.add(part())
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.abi.serve(register_islands, op, h, arg, input, mut out)
+}
