@@ -498,9 +498,6 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
         push_box(mut raw, 6u8, 1.44f32, 0.42f32, -3.02f32, 0.54f32, 0.82f32, 0.40f32, 0.08f32, 0.76f32, 0.10f32, 0.13f32, 0.34f32, 0.20f32, MAT_CHEST, 0u8)
         push_box(mut raw, 6u8, 1.44f32, 0.86f32, -3.02f32, 0.52f32, 0.07f32, 0.38f32, 0.08f32, 0.10f32, 0.11f32, 0.13f32, 0.42f32, 0.15f32, MAT_SOLID, 0u8)
         push_box(mut raw, 6u8, 2.94f32, 0.32f32, -2.96f32, 0.48f32, 0.62f32, 0.38f32, -1.98f32, 0.76f32, 0.10f32, 0.13f32, 0.34f32, 0.20f32, MAT_CHEST, 0u8)
-
-        // --- CLUSTER 7: SINGLE RIGHT SPEAKER ---
-        add_tower_speaker(mut raw, 1.44f32, 0.24f32, 2.86f32, false)
     }
 
     // Sort primitives by cluster 0..7 and build exact cluster AABBs for fast GPU BVH culling!
