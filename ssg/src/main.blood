@@ -24,210 +24,10 @@ fn walk_markdown(dir: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fai
     }
 }
 
-fn copy_tree(src: str, dst: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists(src)? {
-        return
-    }
-    std.sys.Fs.make_dir_all(dst)?
-    let entries = std.sys.Fs.list(src)?
-    for e in entries {
-        let name = e.name
-        if name == "pagefind" {
-            continue
-        }
-        let s_path = std.path.join(src, name)
-        let d_path = std.path.join(dst, name)
-        match e.kind {
-            .Dir => copy_tree(s_path, d_path)?,
-            .File => {
-                let bytes = std.sys.Fs.read(s_path)?
-                std.sys.Fs.write(d_path, bytes)?
-            },
-            _ => {},
-        }
-    }
-}
-
-fn fnv1a_hex(data: [u8]) -> str {
-    let h: u64 = 14695981039346656037u64
-    for i in 0u64..data.len() {
-        h = (h ^ data[i].to_u64()).wrapping_mul(1099511628211u64)
-    }
-    let digits = std.bytes.of_str("0123456789abcdef")
-    let out = std.bytes.Bytes.with_capacity(8u64)
-    for k in 0u64..8u64 {
-        let shift = (7u64 - k) * 4u64
-        let nib = (h >> shift) & 15u64
-        out.push_byte(digits[nib])
-    }
-    try { out.to_str()? } catch { _ => "00000000" }
-}
-
-fn compute_asset_hash(pub_dir: str) -> str needs { std.sys.Fs } {
-    let assets_dir = std.path.join(pub_dir, "assets")
-    let files: Vec<str> = ["site.css", "desktop.js", "nav.js", "linux-boot.js", "weather.js", "search.js", "post.js"]
-    let buf = std.bytes.Bytes.with_capacity(65536u64)
-    for name in files {
-        let p = std.path.join(assets_dir, name)
-        let b = try { std.sys.Fs.read(p)? } catch { _ => [] }
-        for i in 0u64..b.len() {
-            buf.push_byte(b[i])
-        }
-    }
-    fnv1a_hex(buf.view_of())
-}
-
-fn stamp_assets(html: str, ver: str) -> str {
-    if ver.len() == 0u64 { return html.clone() }
-    let s = html.replace("\"/assets/site.css\"", "\"/assets/site.css?v=$ver\"")
-    s = s.replace("\"/assets/desktop.js\"", "\"/assets/desktop.js?v=$ver\"")
-    s = s.replace("\"/assets/nav.js\"", "\"/assets/nav.js?v=$ver\"")
-    s = s.replace("\"/assets/linux-boot.js\"", "\"/assets/linux-boot.js?v=$ver\"")
-    s = s.replace("\"/assets/weather.js\"", "\"/assets/weather.js?v=$ver\"")
-    s = s.replace("\"/assets/search.js\"", "\"/assets/search.js?v=$ver\"")
-    s = s.replace("\"/assets/post.js\"", "\"/assets/post.js?v=$ver\"")
-    s
-}
-
-fn write_page(dist: str, rel_path: str, html: str, asset_ver: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let full = std.path.join(dist, rel_path)
-    let parent_dir = try { std.path.parent(full)? } catch { _ => "" }
-    if parent_dir.len() > 0u64 {
-        std.sys.Fs.make_dir_all(parent_dir)?
-    }
-    let body = if rel_path.ends_with(".html") { stamp_assets(html, asset_ver) } else { html.clone() }
-    std.sys.write_text(full, body)?
-}
-
-fn read_fastfetch(path: str) -> FastfetchSnapshot needs { std.sys.Fs } {
-    let txt = try { std.sys.Fs.read_text(path)? } catch { _ => return FastfetchSnapshot {} }
-    try { std.json.decode<FastfetchSnapshot>(txt)? } catch { _ => FastfetchSnapshot {} }
-}
-
-fn read_books(path: str) -> PlayBooksSnapshot needs { std.sys.Fs } {
-    let txt = try { std.sys.Fs.read_text(path)? } catch { _ => return PlayBooksSnapshot {} }
-    try { std.json.decode<PlayBooksSnapshot>(txt)? } catch { _ => PlayBooksSnapshot {} }
-}
-
-fn read_wallpaper(path: str) -> WallpaperSnapshot needs { std.sys.Fs } {
-    let txt = try { std.sys.Fs.read_text(path)? } catch { _ => return WallpaperSnapshot {} }
-    try { std.json.decode<WallpaperSnapshot>(txt)? } catch { _ => WallpaperSnapshot {} }
-}
-
-fn build_search_json(posts: [Post]) -> str {
-    let out = std.bytes.Bytes.with_capacity(posts.len() * 256u64 + 64u64)
-    out.push_str("[")
-    for i in 0u64..posts.len() {
-        let p = posts[i]
-        if i > 0u64 { out.push_byte(44u8) }
-        let tags_joined = std.text.join(p.tags, " ")
-        let excerpt = plain_excerpt(p.body_md, 220u64)
-        out.push_str("{\"title\":\"")
-        out.push_str(escape_json(p.title))
-        out.push_str("\",\"url\":\"")
-        out.push_str(escape_json(p.url_path))
-        out.push_str("\",\"date\":\"")
-        out.push_str(escape_json(p.date))
-        out.push_str("\",\"tags\":\"")
-        out.push_str(escape_json(tags_joined))
-        out.push_str("\",\"excerpt\":\"")
-        out.push_str(escape_json(excerpt))
-        out.push_str("\"}")
-    }
-    out.push_str("]\n")
-    try { out.to_str()? } catch { _ => "[]\n" }
-}
-
-fn build_about_md() -> str {
-    let out = std.bytes.Bytes.with_capacity(4096u64)
-    out.push_str("# Sebastien Day\n\n")
-    out.push_str("Given an Amiga A600 at 8 by my Uncle Tim (https://www.bcu.ac.uk/conservatoire/about-us/news/meet-the-rbc-leadership-team-tim-english). Not stopped since.\n\n")
-    out.push_str("Born pre-internet, immersed as a teenager. Never had the best kit. I was jealous of the kid in the village with an A1200. Hand-me-downs like the Psion 3a, which I learnt BASIC on.\n\n")
-    out.push_str("## Work\n\n")
-    out.push_str("- 20 years building a £30m+ ARR business at SGS Engineering (https://www.sgs-engineering.com/)\n")
-    out.push_str("- 4 years working for myself at Day Marketing (https://day.marketing)\n\n")
-    out.push_str("## History (08 -> 42 · 34y)\n\n")
-    for h in about_history() {
-        out.push_str("- ${h.age}  ${h.text}")
-        if h.href.len() > 0u64 {
-            out.push_str(" (${h.href})")
-        }
-        out.push_str("\n")
-    }
-    out.push_str("\n## Enjoy\n\n")
-    out.push_str("- Pratchett and Iain M Banks\n")
-    out.push_str("- Drum & bass (https://soundcloud.com/seb-day/sets/drum-bass), dubstep (https://soundcloud.com/seb-day/sets/dubstep)\n")
-    out.push_str("- Motorsport\n- Sheds\n- Dogs\n- Linux\n- Big racks\n\n")
-    out.push_str("## Setup\n\n")
-    out.push_str(std.text.join(about_setup(), " · "))
-    out.push_str("\nhttps://github.com/sebday/hyprdots\n\n")
-    out.push_str("## Heroes\n\n")
-    out.push_str(std.text.join(about_heroes(), " · "))
-    out.push_str("\n")
-    try { out.to_str()? } catch { _ => "" }
-}
-
-fn build_fs_bundle(posts: [Post], ff: FastfetchSnapshot, books: PlayBooksSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(posts.len() * 2048u64 + 8192u64)
-    out.push_str("{\"about_md\":\"")
-    out.push_str(escape_json_multiline(build_about_md()))
-    out.push_str("\",\"fastfetch\":{")
-    out.push_str("\"capturedAt\":\"${escape_json(ff.capturedAt)}\",")
-    out.push_str("\"host\":\"${escape_json(ff.host)}\",")
-    out.push_str("\"cpu\":\"${escape_json(ff.cpu)}\",")
-    out.push_str("\"gpu\":\"${escape_json(ff.gpu)}\",")
-    out.push_str("\"displays\":\"${escape_json(ff.displays)}\",")
-    out.push_str("\"os\":\"${escape_json(ff.os)}\",")
-    out.push_str("\"kernel\":\"${escape_json(ff.kernel)}\",")
-    out.push_str("\"wm\":\"${escape_json(ff.wm)}\",")
-    out.push_str("\"packages\":\"${escape_json(ff.packages)}\",")
-    out.push_str("\"theme\":\"${escape_json(ff.theme)}\"")
-    out.push_str("},\"books\":[")
-    for i in 0u64..books.books.len() {
-        if i > 0u64 { out.push_byte(44u8) }
-        let b = books.books[i]
-        out.push_str("\"${escape_json(b.title)} — ${escape_json(b.author)}\"")
-    }
-    out.push_str("],\"posts\":[")
-    for i in 0u64..posts.len() {
-        if i > 0u64 { out.push_byte(44u8) }
-        let p = posts[i]
-        let slug = p.id.replace("/", "-")
-        let tags_joined = std.text.join(p.tags, " ")
-        out.push_str("{\"slug\":\"${escape_json(slug)}\",")
-        out.push_str("\"date\":\"${escape_json(p.date)}\",")
-        out.push_str("\"title\":\"${escape_json(p.title)}\",")
-        out.push_str("\"tags\":\"${escape_json(tags_joined)}\",")
-        out.push_str("\"url\":\"${escape_json(p.url_path)}\",")
-        out.push_str("\"md\":\"${escape_json_multiline(p.body_md)}\"}")
-    }
-    out.push_str("]}\n")
-    try { out.to_str()? } catch { _ => "{}\n" }
-}
-
-fn build_sitemap(posts: [Post]) -> str {
-    let out = std.bytes.Bytes.with_capacity(4096u64)
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
-    let static_paths: Vec<str> = ["/", "/posts/", "/tags/", "/archives/", "/about/", "/weather/", "/games/", "/skidmarks/", "/galaga/", "/zeewolf/", "/search/"]
-    for sp in static_paths {
-        out.push_str("  <url><loc>$SITE_URL$sp</loc></url>\n")
-    }
-    for p in posts {
-        out.push_str("  <url><loc>$SITE_URL${escape_html(p.url_path)}</loc></url>\n")
-    }
-    out.push_str("</urlset>\n")
-    try { out.to_str()? } catch { _ => "" }
-}
-
 pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let blog_dir = std.path.join(root, "content/blog")
-    let data_dir = std.path.join(root, "data")
-    let fallback_data_dir = std.path.join(root, "src/data")
-    let eff_data = if std.sys.Fs.exists(data_dir)? { data_dir } else { fallback_data_dir }
     let pub_dir = std.path.join(root, "public")
     let dist_dir = std.path.join(root, "dist")
-
-    std.sys.Fs.make_dir_all(dist_dir)?
 
     // 1. Discover markdown posts & build Obsidian permalink lookup map
     let rel_files: Vec<str> = []
@@ -249,13 +49,9 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
         let full = std.path.join(blog_dir, rel)
         let raw = std.sys.Fs.read_text(full)?
         let fm = parse_frontmatter(raw)
-        if fm.draft {
-            continue
-        }
+        if fm.draft { continue }
         let id = rel[0u64..rel.len() - 3u64].clone()
-        if id == "about" {
-            continue
-        }
+        if id == "about" { continue }
         let url_p = short_slug(id)
         let (mkind, msrc) = extract_first_media(fm.body)
         let html = render_markdown(fm.body, permalinks)
@@ -302,42 +98,35 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
         }
     }
 
-    // 3. Load JSON data snapshots
-    let ff = read_fastfetch(std.path.join(eff_data, "fastfetch.json"))
-    let books = read_books(std.path.join(eff_data, "play-books.json"))
-    let wall = read_wallpaper(std.path.join(eff_data, "wallpaper.json"))
+    // 3. Configure blood-web Site builder (content-hashed CSS + WASM, Tier 0/2 runtimes, sitemap, _headers)
+    let site = web_build.Site.new(dist_dir)
+    site.origin = SITE_URL
+    site.public_dir = pub_dir
+    site.tap_file = std.path.join(root, "vendor/blood-web/js/blood-tap.min.js")
+    site.runtime_file = std.path.join(root, "vendor/blood-web/js/blood-boot.min.js")
+    site.emit_cf_headers = true
+    site.emit_sitemap = true
+    site.emit_robots = true
+    site.emit_manifest = true
 
-    // 4. Copy static public/ tree (assets, images, /3d/shed, /games/*.wasm, _headers, favicon)
-    copy_tree(pub_dir, dist_dir)?
-    let ver = compute_asset_hash(pub_dir)
+    let css_url = site.add_asset("minimal.css", std.path.join(root, "public/assets/minimal.css"))?
+    let app_wasm_url = site.add_asset("sebday-app.wasm", std.path.join(root, ".build/sebday-app.wasm"))?
 
-    // 5. Render core pages
-    write_page(dist_dir, "index.html", render_home(posts.view_of(), ff, books, wall), ver)?
-    write_page(dist_dir, "site/index.html", render_site_home(posts.view_of(), ff, books, wall), ver)?
-    write_page(dist_dir, "about/index.html", render_about(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "weather/index.html", render_weather(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "games/index.html", render_games_hub(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "skidmarks/index.html", render_skidmarks_page(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "zeewolf/index.html", render_zeewolf_page(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "galaga/index.html", render_galaga_page(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "search/index.html", render_search(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "archives/index.html", render_archives(posts.view_of(), wall), ver)?
-    write_page(dist_dir, "404.html", render_404(posts.view_of(), wall), ver)?
+    // 4. Register Tier 2 homepage (SSR-hydrated blood-web island) + Tier 0 static routes
+    site.add_html("/", render_home(posts.view_of(), css_url, app_wasm_url, site.canonical("/")))
+    site.add_html("/posts", render_posts_index(posts.view_of(), css_url, site.canonical("/posts/")))
+    site.add_html("/about", render_about(css_url, site.canonical("/about/")))
+    site.add_html("/archives", render_archives(posts.view_of(), css_url, site.canonical("/archives/")))
+    site.add_html("/skidmarks", render_skidmarks_page(css_url, site.canonical("/skidmarks/")))
+    site.add_html("/zeewolf", render_zeewolf_page(css_url, site.canonical("/zeewolf/")))
+    site.add_html("/galaga", render_galaga_page(css_url, site.canonical("/galaga/")))
+    site.add_html("/404.html", render_404(css_url), in_sitemap: false)
 
-    // 6. Render individual blog posts
     for i in 0u64..posts.len() {
-        let trimmed = posts[i].url_path[1u64..posts[i].url_path.len()]
-        write_page(dist_dir, "${trimmed}index.html", render_post_page(posts.view_of(), i, wall), ver)?
+        let up = posts[i].url_path
+        site.add_html(up, render_post_page(posts.view_of(), i, css_url, site.canonical(up)))
     }
 
-    // 7. Render paginated /posts/
-    let total_pages = if posts.len() == 0u64 { 1u64 } else { (posts.len() + POSTS_PER_PAGE - 1u64) / POSTS_PER_PAGE }
-    for pg in 1u64..=total_pages {
-        let rel = if pg == 1u64 { "posts/index.html" } else { "posts/$pg/index.html" }
-        write_page(dist_dir, rel, render_posts_page(posts.view_of(), pg, total_pages, wall), ver)?
-    }
-
-    // 8. Collect unique tags and render /tags/ + /tags/<slug>/
     let seen_tags: Set<str> = Set.new<str>()
     let unique_tags: Vec<str> = []
     for p in posts {
@@ -349,27 +138,31 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
             }
         }
     }
-    write_page(dist_dir, "tags/index.html", render_tags_index(unique_tags.view_of(), posts.view_of(), wall), ver)?
+    site.add_html("/tags", render_tags_index(unique_tags.view_of(), css_url, site.canonical("/tags/")))
     for t in unique_tags {
         let ts = slugify(t)
-        write_page(dist_dir, "tags/$ts/index.html", render_tag_page(t, posts.view_of(), wall), ver)?
+        let tp = "/tags/$ts/"
+        site.add_html(tp, render_tag_page(t, posts.view_of(), css_url, site.canonical(tp)))
     }
 
-    // 9. Search index, Linux VM filesystem bundle, robots.txt, sitemap.xml
-    write_page(dist_dir, "search-index.json", build_search_json(posts.view_of()), "")?
-    write_page(dist_dir, "fs-bundle.json", build_fs_bundle(posts.view_of(), ff, books), "")?
-    write_page(dist_dir, "robots.txt", "User-agent: *\nAllow: /\nSitemap: $SITE_URL/sitemap.xml\n", "")?
-    write_page(dist_dir, "sitemap.xml", build_sitemap(posts.view_of()), "")?
-
-    let msg = "built sebday.dev in Blood: ${posts.len()} posts, ${unique_tags.len()} tags -> $dist_dir\n"
-    std.sys.Stdio.write_out(std.bytes.of_str(msg).view_of())?
+    let rep = site.build()?
+    std.sys.Stdio.write_out(rep.format_table())?
 }
 
-pub fn main() fails { std.sys.IoError, std.Malformed } {
+pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let a = std.os.args()
-        let root = if a.len() > 0u64 { a[0u64].clone() } else { "." }
-        build_site(root)?
+        let ok = try {
+            let a = std.os.args()
+            let root = if a.len() > 0u64 { a[0u64].clone() } else { "." }
+            build_site(root)?
+            true
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("sebday build failed")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
     }
 }
 

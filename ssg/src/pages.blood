@@ -1,416 +1,293 @@
 namespace ssg
 
-pub fn render_home(
-    posts: [Post],
-    ff: FastfetchSnapshot,
-    books: PlayBooksSnapshot,
-    wall: WallpaperSnapshot,
-) -> str {
-    let out = std.bytes.Bytes.with_capacity(12288u64)
-    out.push_str(render_head_extra("", SITE_DESC, "$SITE_URL/", "  <link rel=\"stylesheet\" href=\"/vm/xterm.min.css\" />\n"))
-
-    // Full-Screen Real-Terminal BIOS -> Arch Linux 6.8 -> Hyprland Boot Splash
-    out.push_str("<div id=\"bios-splash\" class=\"bios-splash\" role=\"status\" aria-label=\"Booting sebday.dev Hyprland desktop\">\n")
-    out.push_str("  <pre id=\"bios-log\" class=\"bios-log\"></pre>\n")
-    out.push_str("  <div class=\"bios-foot\"><span id=\"bios-status\" class=\"bios-status\">tty1 · UEFI POST</span><span class=\"bios-skip\">press any key or click to skip</span></div>\n")
-    out.push_str("</div>\n")
-
-    // EvoShell + Hyprland Tiling Desktop
-    out.push_str("<div id=\"evoshell-desktop\" class=\"evo-desktop is-booting\" data-bar-pos=\"top\" data-linux-boot data-now-url=\"$NOW_URL\" data-lat=\"$HOME_LAT\" data-lon=\"$HOME_LON\" data-github-user=\"$GITHUB_USER\" data-post-count=\"${posts.len()}\" data-book-count=\"${books.books.len()}\">\n")
-
-    // EvoBar (34px opaque bar, 2px inactive Hyprland border on window-facing edge)
-    out.push_str("  <header id=\"evobar\" class=\"evobar\" aria-label=\"EvoShell status bar\">\n")
-    out.push_str("    <div class=\"evobar-left\">\n")
-    out.push_str("      <div class=\"evobar-pill\" id=\"bar-btc\" title=\"Bitcoin (USD)\"><span class=\"bar-sym\">BTC</span><span class=\"bar-px\" data-bar-btc-px>…</span><span class=\"bar-dlt\" data-bar-btc-dlt></span></div>\n")
-    out.push_str("      <div class=\"evobar-pill\" id=\"bar-spcx\" title=\"SpaceX secondary reference\"><span class=\"bar-sym\">SPCX</span><span class=\"bar-px\">$155.2</span><span class=\"bar-dlt is-up\">+0.0%</span></div>\n")
-    out.push_str("    </div>\n")
-
-    out.push_str("    <div class=\"evobar-center\" role=\"toolbar\" aria-label=\"EvoShell tray\">\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-tray-focus=\"browser\" data-active=\"true\" title=\"Focus Browser tile (sebday.dev blog)\" aria-label=\"Focus Browser tile\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 0 0 0 18M12.5 3a17 17 0 0 1 0 18\"/></svg></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-tray-focus=\"terminal\" title=\"Focus Ghostty terminal (fastfetch + Linux 6.8)\" aria-label=\"Focus Ghostty terminal\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M7 10l3 2.5L7 15M12.5 15h4.5\"/></svg></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-tray-focus=\"game\" title=\"Toggle / focus Blood WASM Arcade game tile\" aria-label=\"Focus Arcade game tile\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2.5\" y=\"7\" width=\"19\" height=\"11\" rx=\"4\"/><path d=\"M7.5 10.5v4M5.5 12.5h4M15.5 11.5h.01M17.5 13.5h.01\"/></svg></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-panel-toggle=\"github\" title=\"GitHub activity &amp; contributions panel\" aria-label=\"GitHub panel\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 19c-4.3 1.4 -4.3 -2.5 -6 -3m12 5v-3.5c0 -1 .1 -1.4 -.5 -2c2.8 -.3 5.5 -1.4 5.5 -6a4.6 4.6 0 0 0 -1.3 -3.2a4.2 4.2 0 0 0 -.1 -3.2s-1.1 -.3 -3.5 1.3a12.3 12.3 0 0 0 -6.2 0c-2.4 -1.6 -3.5 -1.3 -3.5 -1.3a4.2 4.2 0 0 0 -.1 3.2a4.6 4.6 0 0 0 -1.3 3.2c0 4.6 2.7 5.7 5.5 6c-.6 .6 -.6 1.2 -.5 2v3.5\"/></svg></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-tray-action=\"swap\" title=\"Swap Hyprland columns\" aria-label=\"Swap tiles\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4\"/></svg></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-theme-trigger title=\"EvoShell Theme Switcher (evotheme)\" aria-label=\"Switch EvoShell theme\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a2 2 0 0 1 0-4h4.5A3.5 3.5 0 0 0 21 8.5C21 5.46 16.97 3 12 3z\"/><circle cx=\"7.5\" cy=\"10.5\" r=\".8\" fill=\"currentColor\"/><circle cx=\"10.5\" cy=\"7.5\" r=\".8\" fill=\"currentColor\"/><circle cx=\"14.5\" cy=\"7.5\" r=\".8\" fill=\"currentColor\"/></svg></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-tray-btn\" data-tray-action=\"barpos\" title=\"Toggle EvoBar top / bottom\" aria-label=\"Toggle bar position\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18\"/></svg></button>\n")
-    out.push_str("    </div>\n")
-
-    out.push_str("    <div class=\"evobar-right\">\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-pill evobar-now hidden\" id=\"bar-now\" title=\"EvoPlayer Now Playing\"><span class=\"bar-now-tri\">▸</span><span class=\"bar-now-text truncate\" data-bar-now></span></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-pill\" id=\"bar-weather\" data-panel-toggle=\"weather\" title=\"Open Weather panel\"><span data-bar-wx>--°C</span></button>\n")
-    out.push_str("      <button type=\"button\" class=\"evobar-pill\" id=\"bar-clock\" data-panel-toggle=\"calendar\" title=\"Open Clock &amp; Calendar panel\"><span class=\"tabular\" data-bar-clock>--:--</span></button>\n")
-    out.push_str("    </div>\n")
-    out.push_str("  </header>\n")
-
-    // Hyprland Dwindle Tiling Stage: Left Master (Browser) + Right Stack (Ghostty fastfetch + Blood WASM Game)
-    out.push_str("  <main id=\"hypr-stage\" class=\"hypr-stage\">\n")
-
-    // Tile 1 (Left Master): Brave Browser Tile showing sebday.dev blog (single clean tab!)
-    out.push_str("    <section id=\"tile-browser\" class=\"hypr-tile hypr-browser\" data-hypr-tile=\"browser\" data-focused=\"true\" aria-label=\"Brave Browser — sebday.dev\">\n")
-    out.push_str("      <div class=\"brave-tabs\" role=\"tablist\">\n")
-    out.push_str("        <button type=\"button\" class=\"brave-tab is-active\" data-browser-nav=\"/site/\" role=\"tab\" aria-selected=\"true\"><span class=\"brave-tab-dot\" aria-hidden=\"true\"></span><span id=\"brave-tab-title\" class=\"truncate\">sebday.dev</span></button>\n")
-    out.push_str("        <div class=\"brave-tab-actions\">\n")
-    out.push_str("          <button type=\"button\" class=\"tile-win-btn\" data-tile-max=\"browser\" title=\"Maximize / restore browser tile\" aria-label=\"Maximize browser tile\">⤢</button>\n")
-    out.push_str("        </div>\n")
-    out.push_str("      </div>\n")
-    out.push_str("      <form id=\"brave-bar\" class=\"brave-toolbar\" autocomplete=\"off\">\n")
-    out.push_str("        <button type=\"button\" class=\"brave-nav-btn\" id=\"brave-back\" title=\"Back\" aria-label=\"Back\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M15 18l-6-6 6-6\"/></svg></button>\n")
-    out.push_str("        <button type=\"button\" class=\"brave-nav-btn\" id=\"brave-fwd\" title=\"Forward\" aria-label=\"Forward\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 18l6-6-6-6\"/></svg></button>\n")
-    out.push_str("        <button type=\"button\" class=\"brave-nav-btn\" id=\"brave-reload\" title=\"Reload\" aria-label=\"Reload\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4\"/><path d=\"M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4\"/></svg></button>\n")
-    out.push_str("        <button type=\"button\" class=\"brave-nav-btn\" id=\"brave-home\" title=\"Home (sebday.dev)\" aria-label=\"Home\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12l-2 0l9 -9l9 9l-2 0\"/><path d=\"M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7\"/></svg></button>\n")
-    out.push_str("        <div class=\"brave-omnibox\">\n")
-    out.push_str("          <span class=\"brave-lock\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"11\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 0 1 8 0v4\"/></svg></span>\n")
-    out.push_str("          <input id=\"brave-url\" type=\"text\" value=\"https://sebday.dev/\" spellcheck=\"false\" aria-label=\"Address bar\" />\n")
-    out.push_str("        </div>\n")
-    out.push_str("        <a id=\"brave-ext\" href=\"/site/\" target=\"_blank\" rel=\"noreferrer\" class=\"brave-nav-btn\" title=\"Open page in full tab\" aria-label=\"Open in new tab\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6\"/><path d=\"M11 13l9-9\"/><path d=\"M15 4h5v5\"/></svg></a>\n")
-    out.push_str("      </form>\n")
-    out.push_str("      <div class=\"brave-viewport\">\n")
-    out.push_str("        <iframe id=\"browser-frame\" name=\"evobrowser\" src=\"/site/\" class=\"brave-frame\" title=\"sebday.dev\"></iframe>\n")
-    out.push_str("      </div>\n")
-    out.push_str("    </section>\n")
-
-    // Draggable Vertical Hyprland Split Gutter (Left Master <-> Right Stack)
-    out.push_str("    <div id=\"hypr-split\" class=\"hypr-split\" role=\"separator\" aria-orientation=\"vertical\" aria-label=\"Resize columns\" tabindex=\"0\"></div>\n")
-
-    // Right Dwindle Column: Ghostty Terminal (fastfetch + Linux 6.8) stacked over Blood WASM Game Tile
-    out.push_str("    <div id=\"hypr-right-stack\" class=\"hypr-right-stack\">\n")
-
-    // Tile 2 (Top-Right): Ghostty Terminal (auto-runs fastfetch on boot!)
-    out.push_str("      <section id=\"tile-terminal\" class=\"hypr-tile hypr-terminal\" data-hypr-tile=\"terminal\" data-focused=\"false\" aria-label=\"Ghostty Terminal — fastfetch &amp; Linux 6.8.12\">\n")
-    out.push_str("        <button type=\"button\" class=\"tile-win-btn tile-float-btn\" data-tile-max=\"terminal\" title=\"Maximize / restore Ghostty tile\" aria-label=\"Maximize terminal tile\">⤢</button>\n")
-    out.push_str("        <div id=\"boot-term\" class=\"boot-term\" aria-label=\"Ghostty Linux 6.8.12 Terminal\"></div>\n")
-    out.push_str("      </section>\n")
-
-    // Draggable Horizontal Hyprland Split Gutter (Top-Right <-> Bottom-Right)
-    out.push_str("      <div id=\"hypr-split-v\" class=\"hypr-split-v\" role=\"separator\" aria-orientation=\"horizontal\" aria-label=\"Resize right stack\" tabindex=\"0\"></div>\n")
-
-    // Tile 3 (Bottom-Right): Blood WASM Arcade Game Tile (Skidmarks / Galaga / Zeewolf)
-    out.push_str("      <section id=\"tile-game\" class=\"hypr-tile hypr-game\" data-hypr-tile=\"game\" data-focused=\"false\" aria-label=\"Blood WASM Arcade Game\">\n")
-    out.push_str("        <div class=\"game-tile-bar\">\n")
-    out.push_str("          <span class=\"game-tile-cmd\"><span class=\"accent\">seb@shed</span><span class=\"muted\">:~/games$</span> <span id=\"game-tile-bin\">./skidmarks</span></span>\n")
-    out.push_str("          <div class=\"game-tile-switcher\" role=\"tablist\" aria-label=\"Select Blood WASM game\">\n")
-    out.push_str("            <button type=\"button\" class=\"game-pick-btn\" data-game-pick=\"/skidmarks/\" data-game-bin=\"./skidmarks\" data-active=\"true\">skidmarks</button>\n")
-    out.push_str("            <button type=\"button\" class=\"game-pick-btn\" data-game-pick=\"/galaga/\" data-game-bin=\"./galaga\">galaga</button>\n")
-    out.push_str("            <button type=\"button\" class=\"game-pick-btn\" data-game-pick=\"/zeewolf/\" data-game-bin=\"./zeewolf\">zeewolf</button>\n")
-    out.push_str("          </div>\n")
-    out.push_str("          <div class=\"game-tile-actions\">\n")
-    out.push_str("            <button type=\"button\" class=\"tile-win-btn\" data-tile-max=\"game\" title=\"Maximize / restore game tile\" aria-label=\"Maximize game tile\">⤢</button>\n")
-    out.push_str("            <button type=\"button\" class=\"tile-win-btn\" data-tile-close=\"game\" title=\"Close game tile\" aria-label=\"Close game tile\">×</button>\n")
-    out.push_str("          </div>\n")
-    out.push_str("        </div>\n")
-    out.push_str("        <div class=\"game-viewport\">\n")
-    out.push_str("          <iframe id=\"game-frame\" name=\"evogame\" src=\"about:blank\" data-src=\"/skidmarks/\" class=\"game-frame\" title=\"Skidmarks — Blood WASM Arcade\"></iframe>\n")
-    out.push_str("        </div>\n")
-    out.push_str("      </section>\n")
-
-    out.push_str("    </div>\n")
-    out.push_str("  </main>\n")
-
-    // EvoPanel Floating Ghostty TUI Popouts (Weather, Clock/Calendar, GitHub)
-    out.push_str("  <aside id=\"evopanel\" class=\"evopanel hidden\" data-panel=\"\" role=\"dialog\" aria-label=\"EvoShell panel\">\n")
-    out.push_str("    <div class=\"evopanel-head\">\n")
-    out.push_str("      <span class=\"evopanel-cmd\" id=\"evopanel-cmd\">evopanel</span>\n")
-    out.push_str("      <div class=\"evopanel-actions\">\n")
-    out.push_str("        <button type=\"button\" class=\"tile-win-btn\" id=\"evopanel-pin\" title=\"Pin panel open\" aria-label=\"Pin panel\"><svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5 -1.5l1.5 -4l4 -4\"/><path d=\"M9 15l-4.5 4.5\"/><path d=\"M14.5 4l5.5 5.5\"/></svg></button>\n")
-    out.push_str("        <button type=\"button\" class=\"tile-win-btn\" id=\"evopanel-close\" title=\"Close panel (Esc)\" aria-label=\"Close panel\">×</button>\n")
-    out.push_str("      </div>\n")
-    out.push_str("    </div>\n")
-    out.push_str("    <div id=\"evopanel-body\" class=\"evopanel-body\"></div>\n")
-    out.push_str("  </aside>\n")
-
-    out.push_str("  <noscript><div class=\"tty-doc\"><h1>sebday.dev</h1><p>Visit <a href=\"/site/\">/site/</a>, <a href=\"/posts/\">/posts/</a>, <a href=\"/about/\">/about/</a>, <a href=\"/games/\">/games/</a>, or <a href=\"/weather/\">/weather/</a>.</p></div></noscript>\n")
-    out.push_str("  <div id=\"app-overlay\" class=\"app-overlay hidden\" role=\"dialog\" aria-modal=\"true\">\n")
-    out.push_str("    <iframe id=\"app-frame\" class=\"app-frame\" title=\"Application view\"></iframe>\n")
-    out.push_str("  </div>\n")
-    out.push_str("</div>\n")
-    out.push_str("<script src=\"/vm/xterm.min.js\" defer></script>\n")
-    out.push_str("<script src=\"/vm/addon-fit.min.js\" defer></script>\n")
-    out.push_str("<script src=\"/vm/libv86.js\" defer></script>\n")
-    out.push_str("<script src=\"/assets/desktop.js\" defer></script>\n")
-    out.push_str(render_desktop_close("/assets/linux-boot.js"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_post_page(posts: [Post], idx: u64, wall: WallpaperSnapshot) -> str {
-    let p = posts[idx]
-    let out = std.bytes.Bytes.with_capacity(p.body_html.len() + 4096u64)
-    out.push_str(render_head(p.title, p.description, "$SITE_URL${p.url_path}", wall.src))
-    out.push_str(render_term_open("~", "bat posts/${p.id}.md", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc\">\n")
-    out.push_str("<div class=\"bat-box\">\n")
-    out.push_str("  <div class=\"bat-rule\"><span class=\"bat-gutter\">───────</span><span class=\"bat-sep\">┬</span><span class=\"bat-bar\"></span></div>\n")
-    out.push_str("  <div class=\"bat-head\"><span class=\"bat-gutter\"></span><span class=\"bat-sep\">│</span><span class=\"bat-file\">File: <strong>posts/${escape_html(p.id)}.md</strong> <span class=\"muted\">· ${escape_html(p.title)} · ${escape_html(p.date)}</span></span></div>\n")
-    out.push_str("  <div class=\"bat-rule\"><span class=\"bat-gutter\">───────</span><span class=\"bat-sep\">┼</span><span class=\"bat-bar\"></span></div>\n")
-    out.push_str("  <div class=\"bat-body-wrap\"><article id=\"article\" class=\"app-prose bat-prose\">\n")
-    out.push_str(p.body_html)
-    out.push_str("  </article></div>\n")
-    out.push_str("  <div class=\"bat-rule\"><span class=\"bat-gutter\">───────</span><span class=\"bat-sep\">┴</span><span class=\"bat-bar\"></span></div>\n")
-    out.push_str("</div>\n")
-    out.push_str("<ul class=\"tag-row mt-3\">")
-    for t in p.tags {
-        let ts = slugify(t)
-        out.push_str("<li><a href=\"/tags/$ts/\" class=\"tag-pill\">#${escape_html(t)}</a></li>")
-    }
-    out.push_str("</ul>\n")
-
-    out.push_str("<div class=\"prev-next\">\n")
-    if idx > 0u64 {
-        let prev = posts[idx - 1u64]
-        out.push_str(tile_open("prev", "", prev.url_path))
-        out.push_str("<span class=\"muted-xs\">← newer</span><div class=\"accent\">${escape_html(prev.title)}</div>")
-        out.push_str(tile_close(prev.url_path))
-    } else {
-        out.push_str("<div></div>")
-    }
-    if idx + 1u64 < posts.len() {
-        let next = posts[idx + 1u64]
-        out.push_str(tile_open("next", "text-right", next.url_path))
-        out.push_str("<span class=\"muted-xs\">older →</span><div class=\"accent\">${escape_html(next.title)}</div>")
-        out.push_str(tile_close(next.url_path))
-    }
-    out.push_str("</div>\n</main>\n")
-    out.push_str(render_subpage_close("/assets/post.js", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_posts_page(posts: [Post], page_num: u64, total_pages: u64, wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(8192u64)
-    let canon = if page_num == 1u64 { "$SITE_URL/posts/" } else { "$SITE_URL/posts/$page_num/" }
-    out.push_str(render_head("Posts", "All the articles I've posted.", canon, wall.src))
-    out.push_str(render_term_open("~/posts", "ls -lt ~/posts", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> ls -lt ~/posts · <a href=\"/tags/\" class=\"dash-link\">tags</a> · <a href=\"/archives/\" class=\"dash-link\">archives</a></p>\n")
-    out.push_str(tile_open_notch("posts", "", "${posts.len()} entries · page $page_num/$total_pages", "", ""))
-    out.push_str("<ul class=\"tty-ls\">\n")
-
-    let start = (page_num - 1u64) * POSTS_PER_PAGE
-    let end = start + POSTS_PER_PAGE
-    let lim = if end > posts.len() { posts.len() } else { end }
-    for i in start..lim {
-        let p = posts[i]
-        out.push_str("<li><a href=\"${escape_html(p.url_path)}\"><span class=\"ls-perms\">-rw-r--r--</span><span class=\"ls-date\">${escape_html(p.date)}</span><span class=\"ls-name\">${escape_html(p.title)}</span></a></li>\n")
-    }
-    out.push_str("</ul>\n")
-    out.push_str(tile_close(""))
-
-    if total_pages > 1u64 {
-        out.push_str("<nav class=\"pagination\" aria-label=\"Pagination\">")
-        if page_num > 1u64 {
-            let prev_href = if page_num == 2u64 { "/posts/" } else { "/posts/${page_num - 1u64}/" }
-            out.push_str("<a href=\"$prev_href\" class=\"dash-link\">← prev</a>")
-        } else {
-            out.push_str("<span class=\"muted-xs\">← prev</span>")
-        }
-        out.push_str("<span class=\"muted-xs\">$page_num / $total_pages</span>")
-        if page_num < total_pages {
-            out.push_str("<a href=\"/posts/${page_num + 1u64}/\" class=\"dash-link\">next →</a>")
-        } else {
-            out.push_str("<span class=\"muted-xs\">next →</span>")
-        }
-        out.push_str("</nav>\n")
-    }
-
-    out.push_str("</main>\n")
-    out.push_str(render_subpage_close("", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_tags_index(tags: [str], _posts: [Post], wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(4096u64)
-    out.push_str(render_head("Tags", "All blog tags.", "$SITE_URL/tags/", wall.src))
-    out.push_str(render_term_open("~/tags", "ls ~/tags", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> ls ~/tags</p>\n")
-    out.push_str(tile_open("tags", "", ""))
-    out.push_str("<ul class=\"tag-row\">")
-    for t in tags {
-        let ts = slugify(t)
-        out.push_str("<li><a href=\"/tags/$ts/\" class=\"tag-pill\">#${escape_html(t)}</a></li>")
-    }
-    out.push_str("</ul>")
-    out.push_str(tile_close(""))
-    out.push_str("</main>\n")
-    out.push_str(render_subpage_close("", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_tag_page(tag: str, posts: [Post], wall: WallpaperSnapshot) -> str {
-    let ts = slugify(tag)
-    let out = std.bytes.Bytes.with_capacity(8192u64)
-    out.push_str(render_head("Tag: $tag", "Posts tagged $tag.", "$SITE_URL/tags/$ts/", wall.src))
-    out.push_str(render_term_open("~/tags/$ts", "grep -l '#$tag' ~/posts", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> grep -l '#${escape_html(tag)}' ~/posts</p>\n")
-    out.push_str(tile_open("#$tag", "", ""))
-    out.push_str("<ul class=\"tty-ls\">\n")
+pub fn render_home(posts: [Post], css_url: str, app_wasm_url: str, canonical: str) -> str {
+    let title = "sebday.dev — Blood Arcade & Notes"
+    let items: Vec<sebday_app.PostItem> = []
     for p in posts {
-        let matched = false
-        for pt in p.tags {
-            if slugify(pt) == ts { matched = true; break }
-        }
-        if matched {
-            out.push_str("<li><a href=\"${escape_html(p.url_path)}\"><span class=\"ls-perms\">-rw-r--r--</span><span class=\"ls-date\">${escape_html(p.date)}</span><span class=\"ls-name\">${escape_html(p.title)}</span></a></li>\n")
-        }
+        items.push(sebday_app.PostItem {
+            title: p.title.clone(),
+            url: p.url_path.clone(),
+            date: p.date.clone(),
+            short_date: format_date_short(p.date),
+            tags: std.text.join(p.tags, " "),
+        })
     }
-    out.push_str("</ul>\n")
-    out.push_str(tile_close(""))
-    out.push_str("</main>\n")
-    out.push_str(render_subpage_close("", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
+    let props = sebday_app.Props { posts: move items }
+    let head = web.Head {
+        title,
+        description: SITE_DESC,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        preload: app_wasm_url,
+        more: font_head_tags(title, SITE_DESC, canonical, false),
+    }
+    web.page(head) { v =>
+        v.island(
+            sebday_app.part_with(props.clone()),
+            src: app_wasm_url,
+            build_id: "1",
+            boot: .Eager,
+            class: "app-island",
+        )
+    }
 }
 
-pub fn render_archives(posts: [Post], wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(8192u64)
-    out.push_str(render_head("Archives", "All posts by year.", "$SITE_URL/archives/", wall.src))
-    out.push_str(render_term_open("~/archives", "tree ~/posts", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> tree ~/posts</p>\n")
-    let cur_year = ""
-    let open = false
+pub fn render_post_page(posts: [Post], idx: u64, css_url: str, canonical: str) -> str {
+    let p = posts[idx]
+    let title = "${p.title} — sebday.dev"
+    let desc = if p.description.len() > 0u64 { p.description.clone() } else { SITE_DESC }
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        more: font_head_tags(title, desc, canonical, true),
+    }
+    web.page(head) { v =>
+        draw_static_topbar("posts", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("note") }
+            v.h1(class: "page-title") { v => v.text(p.title) }
+            v.p(class: "page-meta") { v =>
+                v.span { v => v.text(format_date_human(p.date)) }
+                for t in p.tags {
+                    let ts = slugify(t)
+                    v.link("/tags/$ts/", class: "tag-pill") { v => v.text("#$t") }
+                }
+            }
+            v.el("article", class: "prose") { v =>
+                v.html(web.Html.trusted(p.body_html))
+            }
+            v.nav(class: "prev-next", label: "Post navigation") { v =>
+                if idx > 0u64 {
+                    let prev = posts[idx - 1u64]
+                    v.link(prev.url_path) { v => v.text("← ${prev.title}") }
+                } else {
+                    v.span { _ => }
+                }
+                if idx + 1u64 < posts.len() {
+                    let next = posts[idx + 1u64]
+                    v.link(next.url_path) { v => v.text("${next.title} →") }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_posts_index(posts: [Post], css_url: str, canonical: str) -> str {
+    let title = "Writing — sebday.dev"
+    let desc = "All notes and posts by Sebastien Day."
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        more: font_head_tags(title, desc, canonical, true),
+    }
+    web.page(head) { v =>
+        draw_static_topbar("posts", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("${posts.len()} notes") }
+            v.h1(class: "page-title") { v => v.text("Writing") }
+            v.p(class: "page-meta") { v =>
+                v.link("/tags/") { v => v.text("tags") }
+                v.span { v => v.text("·") }
+                v.link("/archives/") { v => v.text("archives") }
+            }
+            v.ul(class: "post-list") { v =>
+                for p in posts {
+                    v.li { v =>
+                        v.link(p.url_path) { v =>
+                            v.span { v => v.text(p.title) }
+                            v.span(class: "date") { v => v.text(format_date_human(p.date)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_tags_index(tags: [str], css_url: str, canonical: str) -> str {
+    let title = "Tags — sebday.dev"
+    let desc = "All tags on sebday.dev."
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        more: font_head_tags(title, desc, canonical, true),
+    }
+    web.page(head) { v =>
+        draw_static_topbar("posts", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("index") }
+            v.h1(class: "page-title") { v => v.text("Tags") }
+            v.ul(class: "tag-list") { v =>
+                for t in tags {
+                    let ts = slugify(t)
+                    v.li { v =>
+                        v.link("/tags/$ts/", class: "tag-pill") { v => v.text("#$t") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_tag_page(tag: str, posts: [Post], css_url: str, canonical: str) -> str {
+    let ts = slugify(tag)
+    let title = "#$tag — sebday.dev"
+    let desc = "Posts tagged $tag."
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        more: font_head_tags(title, desc, canonical, true),
+    }
+    web.page(head) { v =>
+        draw_static_topbar("posts", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("tag") }
+            v.h1(class: "page-title") { v => v.text("#$tag") }
+            v.ul(class: "post-list") { v =>
+                for p in posts {
+                    let matched = false
+                    for pt in p.tags {
+                        if slugify(pt) == ts { matched = true; break }
+                    }
+                    if matched {
+                        v.li { v =>
+                            v.link(p.url_path) { v =>
+                                v.span { v => v.text(p.title) }
+                                v.span(class: "date") { v => v.text(format_date_human(p.date)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_archives(posts: [Post], css_url: str, canonical: str) -> str {
+    let title = "Archives — sebday.dev"
+    let desc = "All posts by year."
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        more: font_head_tags(title, desc, canonical, true),
+    }
+    let years: Vec<str> = []
     for p in posts {
         let yr = if p.date.len() >= 4u64 { p.date[0u64..4u64].clone() } else { "Other" }
-        if yr != cur_year {
-            if open {
-                out.push_str("</ul>")
-                out.push_str(tile_close(""))
+        let seen = false
+        for y in years { if y == yr { seen = true; break } }
+        if !seen { years.push(move yr) }
+    }
+    web.page(head) { v =>
+        draw_static_topbar("posts", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("archives") }
+            v.h1(class: "page-title") { v => v.text("By Year") }
+            for yr in years {
+                v.h2(class: "page-title") { v => v.text(yr) }
+                v.ul(class: "post-list") { v =>
+                    for p in posts {
+                        let py = if p.date.len() >= 4u64 { p.date[0u64..4u64] } else { "Other" }
+                        if py == yr {
+                            v.li { v =>
+                                v.link(p.url_path) { v =>
+                                    v.span { v => v.text(p.title) }
+                                    v.span(class: "date") { v => v.text(p.date) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            cur_year = move yr
-            out.push_str(tile_open(cur_year, "mb-3", ""))
-            out.push_str("<ul class=\"tty-ls\">")
-            open = true
         }
-        out.push_str("<li><a href=\"${escape_html(p.url_path)}\"><span class=\"ls-date\">${escape_html(p.date)}</span><span class=\"ls-name\">${escape_html(p.title)}</span></a></li>")
     }
-    if open {
-        out.push_str("</ul>")
-        out.push_str(tile_close(""))
-    }
-    out.push_str("</main>\n")
-    out.push_str(render_subpage_close("", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
 }
 
-pub fn render_about(_posts: [Post], wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(12288u64)
-    out.push_str(render_head("About", "Amiga A600 at 8. Still ricing desktops.", "$SITE_URL/about/", wall.src))
-    out.push_str(render_term_open("~/about.md", "cat ~/about.md", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-wide\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> cat ~/about.md</p>\n")
-    out.push_str("<section class=\"bento-grid\" aria-label=\"About\">\n")
-
-    out.push_str(tile_open("seb", "overflow-hidden", ""))
-    out.push_str("<div class=\"flush-media\"><img src=\"/images/blog/2022/06/2022-06-about-1.jpg\" alt=\"Seb and his dog\" class=\"cover-img\" /></div>")
-    out.push_str(tile_close(""))
-
-    out.push_str(tile_open("about", "span-2", ""))
-    out.push_str("<h1 class=\"hero-title\">Seb<span class=\"cursor-blink\" aria-hidden=\"true\"></span></h1>\n")
-    out.push_str("<p class=\"intro-copy\">Given an Amiga A600 at 8 by my <a href=\"https://www.bcu.ac.uk/conservatoire/about-us/news/meet-the-rbc-leadership-team-tim-english\" class=\"dash-link\" rel=\"noreferrer\">Uncle Tim</a>. Not stopped since.</p>\n")
-    out.push_str("<p class=\"intro-copy muted-body\">Born pre-internet, immersed as a teenager. Never had the best kit. I was jealous of the kid in the village with an A1200. Hand-me-downs like the <a href=\"https://en.wikipedia.org/wiki/Psion_Series_3\" class=\"dash-link\" rel=\"noreferrer\">Psion 3a</a>, which I learnt BASIC on.</p>\n")
-    out.push_str(tile_close(""))
-
-    out.push_str(tile_open("work", "", ""))
-    out.push_str("<p class=\"intro-copy\">20 years building a £30m+ ARR business at <a href=\"https://www.sgs-engineering.com/\" class=\"dash-link\" rel=\"noreferrer\">SGS Engineering</a>.</p>\n")
-    out.push_str("<p class=\"intro-copy mt-3\">4 years working for myself at <a href=\"https://day.marketing\" class=\"dash-link\" rel=\"noreferrer\">Day Marketing</a>.</p>\n")
-    out.push_str(tile_close(""))
-
-    out.push_str(tile_open_notch("history", "", "08 → 42 · 34y", "span-4", ""))
-    out.push_str("<div class=\"about-log\"><ol class=\"about-log-list\">")
-    let hist = about_history()
-    for h in hist {
-        let cls = if h.mark == "origin" {
-            "about-log-item is-origin"
-        } else if h.mark == "now" {
-            "about-log-item is-now"
-        } else {
-            "about-log-item"
+pub fn render_about(css_url: str, canonical: str) -> str {
+    let title = "About — sebday.dev"
+    let desc = "Amiga A600 at 8. Still building in Blood."
+    let head = web.Head {
+        title,
+        description: desc,
+        canonical,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        more: font_head_tags(title, desc, canonical, true),
+    }
+    web.page(head) { v =>
+        draw_static_topbar("about", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("about") }
+            v.h1(class: "page-title") { v => v.text("Sebastien Day") }
+            v.html(web.Html.trusted(build_about_body()))
         }
-        out.push_str("<li class=\"$cls\"><span class=\"about-log-age\">${h.age}</span><span class=\"about-log-rail\" aria-hidden=\"true\"><span class=\"about-log-tick\"></span></span>")
+    }
+}
+
+priv fn build_about_body() -> str {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    out.push_str("<div class=\"about-grid\">\n  <img src=\"/images/blog/2022/06/2022-06-about-1.jpg\" alt=\"Seb and his dog\" class=\"about-photo\" />\n  <div class=\"prose\">\n")
+    out.push_str("    <p>Given an Amiga A600 at 8 by my <a href=\"https://www.bcu.ac.uk/conservatoire/about-us/news/meet-the-rbc-leadership-team-tim-english\" target=\"_blank\" rel=\"noreferrer\">Uncle Tim</a>. Not stopped since.</p>\n")
+    out.push_str("    <p>20 years building a £30m+ ARR business at <a href=\"https://www.sgs-engineering.com/\" target=\"_blank\" rel=\"noreferrer\">SGS Engineering</a>. 4 years working for myself at <a href=\"https://day.marketing\" target=\"_blank\" rel=\"noreferrer\">Day Marketing</a>.</p>\n")
+    out.push_str("    <p style=\"color:var(--muted)\">${escape_html(std.text.join(about_setup(), " · "))}</p>\n  </div>\n</div>\n")
+    out.push_str("<h2 style=\"color:var(--hi);font-size:15px;margin:28px 0 8px;\">History (08 → 42)</h2>\n<ol class=\"timeline\">\n")
+    for h in about_history() {
+        out.push_str("  <li><span class=\"age\">${h.age}</span><span>")
         if h.href.len() > 0u64 {
-            out.push_str("<a href=\"${escape_html(h.href)}\" class=\"about-log-text dash-link\" rel=\"noreferrer\" target=\"_blank\">${escape_html(h.text)}</a>")
+            out.push_str("<a href=\"${escape_html(h.href)}\" target=\"_blank\" rel=\"noreferrer\">${escape_html(h.text)}</a>")
         } else {
-            let cur = if h.mark == "now" { "<span class=\"cursor-blink\" aria-hidden=\"true\"></span>" } else { "" }
-            out.push_str("<p class=\"about-log-text\">${escape_html(h.text)}$cur</p>")
+            out.push_str(escape_html(h.text))
         }
-        out.push_str("</li>")
+        out.push_str("</span></li>\n")
     }
-    out.push_str("</ol></div>")
-    out.push_str(tile_close(""))
+    out.push_str("</ol>\n<div class=\"prose\">\n  <h2>Enjoy</h2>\n")
+    out.push_str("  <p>Pratchett and Iain M Banks · <a href=\"https://soundcloud.com/seb-day/sets/drum-bass\" target=\"_blank\" rel=\"noreferrer\">Drum &amp; bass</a>, <a href=\"https://soundcloud.com/seb-day/sets/dubstep\" target=\"_blank\" rel=\"noreferrer\">dubstep</a> · Motorsport · <a href=\"/2026/03/08-sheds/\">Sheds</a> · Dogs · Linux · Big racks</p>\n")
+    out.push_str("  <h2>Heroes</h2>\n  <p>${escape_html(std.text.join(about_heroes(), " · "))}</p>\n")
+    out.push_str("  <img src=\"/images/blog/2022/06/2022-06-about-2.jpg\" alt=\"Three server racks\" loading=\"lazy\" />\n</div>\n")
+    try { out.to_str()? } catch { _ => "" }
+}
 
-    out.push_str(tile_open("enjoy", "", ""))
-    out.push_str("<ul class=\"plain-list\"><li>Pratchett and Iain M Banks</li><li><a href=\"https://soundcloud.com/seb-day/sets/drum-bass\" class=\"dash-link\" rel=\"noreferrer\">Drum &amp; bass</a>, <a href=\"https://soundcloud.com/seb-day/sets/dubstep\" class=\"dash-link\" rel=\"noreferrer\">dubstep</a></li><li>Motorsport</li><li><a href=\"/2026/03/08-sheds/\" class=\"dash-link\">Sheds</a></li><li>Dogs</li><li>Linux</li><li>Big racks</li></ul>")
-    out.push_str(tile_close(""))
-
-    out.push_str(tile_open("setup", "", ""))
-    let setup = about_setup()
-    out.push_str("<p class=\"accent\">${escape_html(std.text.join(setup, " · "))}</p>")
-    out.push_str("<a href=\"https://github.com/sebday/hyprdots\" class=\"tile-foot-link\" rel=\"noreferrer\">github.com/sebday/hyprdots</a>")
-    out.push_str("<p class=\"muted-xs mt-2\">Native Blood desktop shell, theme switcher, Shopify sales, music daemon &amp; retro WASM games.</p>")
-    out.push_str(tile_close(""))
-
-    out.push_str(tile_open("heroes", "span-2", ""))
-    out.push_str("<ul class=\"hero-list\">")
-    for name in about_heroes() {
-        out.push_str("<li>${escape_html(name)}</li>")
+pub fn render_404(css_url: str) -> str {
+    let title = "404 — sebday.dev"
+    let desc = "Page not found."
+    let head = web.Head {
+        title,
+        description: desc,
+        icon: "/favicon.svg",
+        theme_color: "#0b0b0d",
+        styles: css_url,
+        noindex: true,
+        more: font_head_tags(title, desc, "", true),
     }
-    out.push_str("</ul>")
-    out.push_str(tile_close(""))
-
-    out.push_str(tile_open("racks", "span-4 overflow-hidden", ""))
-    out.push_str("<div class=\"flush-media racks-media\"><img src=\"/images/blog/2022/06/2022-06-about-2.jpg\" alt=\"Three server racks\" class=\"cover-img\" loading=\"lazy\" /></div>")
-    out.push_str(tile_close(""))
-
-    out.push_str("</section>\n</main>\n")
-    out.push_str(render_subpage_close("", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_weather(_posts: [Post], wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(6144u64)
-    out.push_str(render_head("Weather", "Pixel rain radar over Derby.", "$SITE_URL/weather/", wall.src))
-    out.push_str(render_term_open("~/tools/weather", "./weather --radar derby", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-wide\" data-weather-page data-lat=\"$HOME_LAT\" data-lon=\"$HOME_LON\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> ./weather --radar derby</p>\n")
-    out.push_str("<section class=\"bento-grid\" aria-label=\"Derby weather\">\n")
-    out.push_str(tile_open_notch("radar", "", "Derby · 100km", "span-3 row-span-3 overflow-hidden", ""))
-    out.push_str("<div class=\"radar-wrap\" data-weather-radar data-lat=\"$HOME_LAT\" data-lon=\"$HOME_LON\"><canvas data-radar-canvas class=\"radar-canvas\" tabindex=\"0\" aria-label=\"Pixel rain radar centred on Derby\"></canvas><div class=\"hud-bar\"><p data-radar-status>LOADING</p><div class=\"hud-actions\"><button type=\"button\" data-radar-play class=\"text-btn\">play</button><span class=\"muted-xs\">space [ ]</span></div></div></div>")
-    out.push_str(tile_close(""))
-    out.push_str(tile_open("now", "min-h-40", ""))
-    out.push_str("<p class=\"big-stat\" data-wx-temp>…</p><p class=\"muted-sm\" data-wx-desc></p><p class=\"tile-foot-meta\" data-wx-feels>$HOME_CITY</p>")
-    out.push_str(tile_close(""))
-    out.push_str(tile_open("wind", "min-h-40", ""))
-    out.push_str("<p class=\"big-stat\" data-wx-wind>…</p><p class=\"tile-foot-meta\">10m wind</p>")
-    out.push_str(tile_close(""))
-    out.push_str(tile_open("rain", "min-h-40", ""))
-    out.push_str("<p class=\"big-stat\" data-wx-precip>…</p><p class=\"muted-sm\" data-wx-humidity></p><p class=\"tile-foot-meta\">last hour / humidity</p>")
-    out.push_str(tile_close(""))
-    out.push_str(tile_open("hours", "span-4", ""))
-    out.push_str("<ul data-wx-hours class=\"hours-strip\"><li class=\"muted-sm\">Loading</li></ul>")
-    out.push_str(tile_close(""))
-    out.push_str("</section>\n<p class=\"footnote\">RainViewer composite, Open-Meteo. Pixel treatment after <a href=\"https://github.com/wesleygrimes/omastorm\" class=\"dash-link\">omastorm</a>.</p>\n</main>\n")
-    out.push_str(render_subpage_close("/assets/weather.js", "space: play · esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_search(_posts: [Post], wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(3072u64)
-    out.push_str(render_head("Search", "Search posts on sebday.dev.", "$SITE_URL/search/", wall.src))
-    out.push_str(render_term_open("~/search", "grep -i", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc\">\n")
-    out.push_str("<p class=\"cmd-echo\"><span class=\"accent\">$</span> grep -i ~/posts</p>\n")
-    out.push_str(tile_open("search", "", ""))
-    out.push_str("<input id=\"search-input\" type=\"search\" placeholder=\"type query…\" autocomplete=\"off\" autofocus class=\"search-box\" />")
-    out.push_str("<ul id=\"search-results\" class=\"post-cards mt-4\"></ul>")
-    out.push_str(tile_close(""))
-    out.push_str("</main>\n")
-    out.push_str(render_subpage_close("/assets/search.js", "esc: cd ~ · t: theme"))
-    try { out.to_str()? } catch { _ => "" }
-}
-
-pub fn render_404(_posts: [Post], wall: WallpaperSnapshot) -> str {
-    let out = std.bytes.Bytes.with_capacity(2048u64)
-    out.push_str(render_head("404 Not Found", "Page not found.", "$SITE_URL/404.html", wall.src))
-    out.push_str(render_term_open("~", "ENOENT", false))
-    out.push_str("<main id=\"main-content\" class=\"tty-doc not-found\"><h1 class=\"nf-code\">404</h1><p>ENOENT: no such file or directory</p><p class=\"nf-sub\">¯\\_(ツ)_/¯</p><a href=\"/\" class=\"dash-link\">cd ~</a></main>\n")
-    out.push_str(render_subpage_close("", "esc: cd ~"))
-    try { out.to_str()? } catch { _ => "" }
+    web.page(head) { v =>
+        draw_static_topbar("", mut v)
+        v.main_el(class: "wrap") { v =>
+            v.p(class: "page-kicker") { v => v.text("404") }
+            v.h1(class: "page-title") { v => v.text("Not found") }
+            v.p { v => v.link("/") { v => v.text("← back to sebday.dev") } }
+        }
+    }
 }

@@ -1,4 +1,11 @@
 Package {
-    name: "ssg",
-    entry: "ssg.main",
+    name: "ssg"
+    entry: "ssg.main"
+    caps: [.Fs, .Stdio, .Env]
+    test_caps: []
+    deps: [
+        Dep { name: "web" }
+        Dep { name: "web_build", caps: [.Fs, .Stdio] }
+        Dep { name: "sebday_app" }
+    ]
 }

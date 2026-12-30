@@ -352,10 +352,45 @@ async function bootGalaga() {
     "ArrowRight",
     "Space"
   ]);
+  let wasFullscreen = false;
+  let fsExitByKeyF = false;
+  function quitGame() {
+    document.body.classList.remove("is-playing");
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch?.(() => {});
+    }
+    if (window.parent && window.parent !== window && window.name === "sebstage") {
+      try {
+        if (window.parent.document.fullscreenElement) {
+          window.parent.document.exitFullscreen?.().catch?.(() => {});
+        }
+        window.parent.document.getElementById("btn-stop")?.click();
+      } catch {}
+    } else {
+      window.location.href = "/";
+    }
+  }
+  document.addEventListener(
+    "fullscreenchange",
+    () => {
+      const isFs = !!document.fullscreenElement;
+      if (wasFullscreen && !isFs && !fsExitByKeyF) {
+        quitGame();
+      }
+      wasFullscreen = isFs;
+      fsExitByKeyF = false;
+    },
+    { signal }
+  );
   window.addEventListener(
     "keydown",
     (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === "Escape" && !e.repeat) {
+        e.preventDefault();
+        quitGame();
         return;
       }
       if (preventKeys.has(e.code)) {
@@ -373,7 +408,10 @@ async function bootGalaga() {
         else if (e.code === "Enter" || e.code === "KeyN") nextWave();
         else if (e.code === "KeyR") restartGame();
         else if (e.code === "KeyM" && muteBtn) muteBtn.click();
-        else if (e.code === "KeyF" && fsBtn) fsBtn.click();
+        else if (e.code === "KeyF" && fsBtn) {
+          if (document.fullscreenElement) fsExitByKeyF = true;
+          fsBtn.click();
+        }
       }
     },
     { signal }
@@ -406,6 +444,8 @@ async function bootGalaga() {
     return bits;
   }
   let lastTs = performance.now();
+  document.body.classList.add("is-playing");
+  window.focus();
   let gameOverShown = false;
   function syncShopUi(cash, weaponTier, dualFighter, fireRateLv, shield, bombs, lives, phase) {
     shopButtons.forEach((btn) => {
@@ -513,9 +553,11 @@ async function bootGalaga() {
           "[data-gal-gameover-sub]",
           `Final Score ${score.toLocaleString()} \xB7 Reached Wave ${wave} \xB7 Hi-Score ${highScore.toLocaleString()}`
         );
+        document.body.classList.remove("is-playing");
         gameOverOverlay.classList.remove("hidden");
       }
     } else if (phase !== PHASE_GAME_OVER) {
+      if (gameOverShown) document.body.classList.add("is-playing");
       gameOverShown = false;
     }
     rafId = requestAnimationFrame(frame);
@@ -541,5 +583,13 @@ window.addEventListener("pagehide", () => {
     activeSession.destroy();
     activeSession = void 0;
   }
+});
+window.addEventListener("message", (ev) => {
+  if (ev.origin !== window.location.origin) return;
+  const d = ev.data;
+  if (!d || d.type !== "sebday-game") return;
+  if (d.action === "restart") document.querySelector("[data-gal-restart]")?.click();
+  else if (d.action === "mute") document.querySelector("[data-gal-mute]")?.click();
+  else if (d.action === "crt") document.body.classList.toggle("crt-on", !!d.value);
 });
 void bootGalaga();

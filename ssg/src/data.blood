@@ -2,51 +2,8 @@ namespace ssg
 
 pub const SITE_URL: str = "https://sebday.dev"
 pub const SITE_TITLE: str = "Sebastien Day"
-pub const SITE_DESC: str = "A blog about techie stuff"
+pub const SITE_DESC: str = "Blood WASM arcade games and notes on code, Linux, hardware, and sheds."
 pub const SITE_AUTHOR: str = "Sebastien Day"
-pub const NOW_URL: str = "https://now.sebday.dev"
-pub const GITHUB_USER: str = "sebday"
-pub const HOME_CITY: str = "Derby"
-pub const HOME_LAT: str = "52.9225"
-pub const HOME_LON: str = "-1.4746"
-pub const POSTS_PER_PAGE: u64 = 8u64
-
-@derive(std.Json)
-pub struct FastfetchSnapshot {
-    pub capturedAt: str = "",
-    pub host: str = "",
-    pub cpu: str = "",
-    pub gpu: str = "",
-    pub displays: str = "",
-    pub os: str = "",
-    pub kernel: str = "",
-    pub wm: str = "",
-    pub packages: str = "",
-    pub theme: str = "",
-}
-
-@derive(std.Json)
-pub struct PlayBook {
-    pub id: str = "",
-    pub title: str = "",
-    pub author: str = "",
-    pub kind: str = "",
-    pub href: str = "",
-    pub cover: str = "",
-}
-
-@derive(std.Json)
-pub struct PlayBooksSnapshot {
-    pub capturedAt: str = "",
-    pub books: Vec<PlayBook> = [],
-}
-
-@derive(std.Json)
-pub struct WallpaperSnapshot {
-    pub src: str = "",
-    pub name: str = "",
-    pub capturedAt: str = "",
-}
 
 pub struct Post {
     pub id: str,
@@ -61,14 +18,6 @@ pub struct Post {
     pub body_html: str,
     pub first_media_kind: str,
     pub first_media_src: str,
-}
-
-pub struct SearchEntry {
-    pub title: str,
-    pub url: str,
-    pub date: str,
-    pub tags: str,
-    pub excerpt: str,
 }
 
 pub struct HistoryItem {
@@ -99,7 +48,7 @@ pub fn about_history() -> Vec<HistoryItem> {
         HistoryItem { age: "38", mark: "beat", text: "Assisted in the acquisition of SGS by Storskogen.", href: "" },
         HistoryItem { age: "39", mark: "beat", text: "Left SGS to start my own business.", href: "" },
         HistoryItem { age: "40", mark: "beat", text: "Ran a toy business for my wife.", href: "" },
-        HistoryItem { age: "42", mark: "now", text: "Full ricer. Hyprland, Arch, quad-monitor battle station. What I wanted at 8.", href: "" },
+        HistoryItem { age: "42", mark: "now", text: "Full ricer. Hyprland, Arch, Blood, quad-monitor battle station. What I wanted at 8.", href: "" },
     ]
 }
 
@@ -117,7 +66,7 @@ pub fn about_heroes() -> Vec<str> {
 }
 
 pub fn about_setup() -> Vec<str> {
-    ["Arch Linux", "Hyprland", "Ghostty", "Blood", "Walker", "Obsidian"]
+    ["Arch Linux", "Hyprland", "Ghostty", "Blood", "EvoShell", "Obsidian"]
 }
 
 pub fn escape_html(text: str) -> str {
@@ -162,28 +111,6 @@ pub fn escape_json(text: str) -> str {
     try { out.to_str()? } catch { _ => "" }
 }
 
-pub fn escape_json_multiline(text: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(text.len() + 32u64)
-    let raw = std.bytes.of_str(text)
-    for i in 0u64..raw.len() {
-        let b = raw[i]
-        if b == 34u8 {
-            out.push_str("\\\"")
-        } else if b == 92u8 {
-            out.push_str("\\\\")
-        } else if b == 10u8 {
-            out.push_str("\\n")
-        } else if b == 13u8 {
-            // skip CR
-        } else if b == 9u8 {
-            out.push_str("\\t")
-        } else if b >= 32u8 {
-            out.push_byte(b)
-        }
-    }
-    try { out.to_str()? } catch { _ => "" }
-}
-
 pub fn slugify(text: str) -> str {
     let out = std.bytes.Bytes.with_capacity(text.len())
     let raw = std.bytes.of_str(text)
@@ -210,7 +137,6 @@ pub fn slugify(text: str) -> str {
 }
 
 pub fn format_date_human(iso: str) -> str {
-    // Converts "2026-12-28" -> "28 Dec, 2026"
     if iso.len() < 10u64 {
         return iso.clone()
     }
@@ -233,43 +159,31 @@ pub fn format_date_human(iso: str) -> str {
         "12" => "Dec",
         _ => month,
     }
-    "$d_clean $m_name, $year"
+    "$d_clean $m_name $year"
 }
 
-pub fn top_authors(books: [PlayBook]) -> Vec<str> {
-    let counts: Map<str, u64> = Map.new<str, u64>()
-    let order: Vec<str> = []
-    for b in books {
-        if b.author.len() > 0u64 {
-            let cur = counts.get_view(b.author)
-            if cur is .Some(n) {
-                counts.insert(b.author.clone(), n + 1u64)
-            } else {
-                counts.insert(b.author.clone(), 1u64)
-                order.push(b.author.clone())
-            }
-        }
+pub fn format_date_short(iso: str) -> str {
+    if iso.len() < 10u64 {
+        return iso.clone()
     }
-    // Bubble top 4 authors by count
-    let n = order.len()
-    for i in 0u64..n {
-        let j = i + 1u64
-        while j < n {
-            let ci = counts.get_view(order[i]) ?? 0u64
-            let cj = counts.get_view(order[j]) ?? 0u64
-            if cj > ci {
-                let a = order[i].clone()
-                let b = order[j].clone()
-                order[i] = move b
-                order[j] = move a
-            }
-            j = j + 1u64
-        }
+    let year = iso[2u64..4u64]
+    let month = iso[5u64..7u64]
+    let day = iso[8u64..10u64]
+    let d_clean = if day.starts_with("0") { day[1u64..2u64] } else { day }
+    let m_name = match month {
+        "01" => "Jan",
+        "02" => "Feb",
+        "03" => "Mar",
+        "04" => "Apr",
+        "05" => "May",
+        "06" => "Jun",
+        "07" => "Jul",
+        "08" => "Aug",
+        "09" => "Sep",
+        "10" => "Oct",
+        "11" => "Nov",
+        "12" => "Dec",
+        _ => month,
     }
-    let out: Vec<str> = []
-    let lim = if order.len() > 4u64 { 4u64 } else { order.len() }
-    for i in 0u64..lim {
-        out.push(order[i].clone())
-    }
-    out
+    "$d_clean $m_name '$year"
 }

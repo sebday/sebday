@@ -1,8 +1,12 @@
 Workspace {
+    toolchain: "0.0.26"
     members: [
+        "vendor/blood-web/pkg/web",
+        "vendor/blood-web/pkg/web_build",
+        "app",
         "ssg",
         "games/skidmarks",
         "games/galaga",
         "games/zeewolf",
-    ],
+    ]
 }

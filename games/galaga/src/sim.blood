@@ -150,8 +150,8 @@ pub fn reset_game(mut s: GameState) {
     s.high_score = hi
     s.cash = 80u32
     s.lives = 3u32
-    s.bombs = 2u32
-    s.shield = 1u32
+    s.bombs = 1u32
+    s.shield = 0u32
     s.weapon_tier = 1u32
     s.dual_fighter = false
     s.fire_rate_lv = 1u32
@@ -357,25 +357,23 @@ fn maybe_drop_loot(mut s: GameState, kind: u8, x: f32, y: f32) {
     let is_boss = kind == ENEMY_BOSS
     let is_meteor = kind == ENEMY_METEOR
     if is_boss {
-        // Bosses always drop either a power-up pill or a cluster of coins
-        if roll < 68u32 {
+        // Bosses drop coins most of the time, with a 25% chance of a rare power-up pill
+        if roll < 25u32 {
             let p = next_rng(mut s) % 100u32
-            let dk = if p < 20u32 {
+            let dk = if p < 15u32 {
                 DROP_WEAPON
-            } else if p < 36u32 {
+            } else if p < 35u32 {
                 DROP_RAPID
-            } else if p < 50u32 {
+            } else if p < 53u32 {
                 DROP_SHIELD
-            } else if p < 64u32 {
+            } else if p < 68u32 {
                 DROP_BOMB
-            } else if p < 76u32 {
+            } else if p < 83u32 {
                 DROP_DOUBLE_SCORE
-            } else if p < 86u32 {
+            } else if p < 95u32 {
                 DROP_SPEED
-            } else if p < 94u32 {
-                DROP_DUAL
             } else {
-                DROP_LIFE
+                DROP_DUAL
             }
             spawn_drop(mut s, dk, x, y)
         } else {
@@ -385,43 +383,37 @@ fn maybe_drop_loot(mut s: GameState, kind: u8, x: f32, y: f32) {
         return
     }
     if is_meteor {
-        if roll < 52u32 {
+        if roll < 35u32 {
             spawn_drop(mut s, DROP_COIN, x, y)
-        } else if roll < 68u32 {
-            let p = next_rng(mut s) % 6u32
+        } else if roll < 40u32 {
+            let p = next_rng(mut s) % 4u32
             let dk = match p {
                 0u32 => DROP_RAPID,
-                1u32 => DROP_WEAPON,
-                2u32 => DROP_SHIELD,
-                3u32 => DROP_BOMB,
-                4u32 => DROP_DOUBLE_SCORE,
+                1u32 => DROP_SHIELD,
+                2u32 => DROP_DOUBLE_SCORE,
                 _ => DROP_SPEED,
             }
             spawn_drop(mut s, dk, x, y)
         }
         return
     }
-    // Regular Bee / Butterfly
-    if roll < 38u32 {
+    // Regular Bee / Butterfly — mostly coins for the shop; very rare pills (3%), almost never weapon tier
+    if roll < 24u32 {
         spawn_drop(mut s, DROP_COIN, x, y)
-    } else if roll < 54u32 {
+    } else if roll < 27u32 {
         let p = next_rng(mut s) % 100u32
-        let dk = if p < 22u32 {
-            DROP_RAPID
-        } else if p < 40u32 {
-            DROP_WEAPON
-        } else if p < 56u32 {
-            DROP_SPEED
-        } else if p < 70u32 {
-            DROP_SHIELD
-        } else if p < 82u32 {
+        let dk = if p < 30u32 {
             DROP_DOUBLE_SCORE
-        } else if p < 91u32 {
+        } else if p < 55u32 {
+            DROP_SPEED
+        } else if p < 75u32 {
+            DROP_RAPID
+        } else if p < 87u32 {
+            DROP_SHIELD
+        } else if p < 95u32 {
             DROP_BOMB
-        } else if p < 96u32 {
-            DROP_DUAL
         } else {
-            DROP_LIFE
+            DROP_WEAPON
         }
         spawn_drop(mut s, dk, x, y)
     }

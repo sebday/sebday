@@ -431,10 +431,45 @@ async function bootSkidmarks() {
     "ShiftLeft",
     "ShiftRight"
   ]);
+  let wasFullscreen = false;
+  let fsExitByKeyF = false;
+  function quitGame() {
+    document.body.classList.remove("is-playing");
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch?.(() => {});
+    }
+    if (window.parent && window.parent !== window && window.name === "sebstage") {
+      try {
+        if (window.parent.document.fullscreenElement) {
+          window.parent.document.exitFullscreen?.().catch?.(() => {});
+        }
+        window.parent.document.getElementById("btn-stop")?.click();
+      } catch {}
+    } else {
+      window.location.href = "/";
+    }
+  }
+  document.addEventListener(
+    "fullscreenchange",
+    () => {
+      const isFs = !!document.fullscreenElement;
+      if (wasFullscreen && !isFs && !fsExitByKeyF) {
+        quitGame();
+      }
+      wasFullscreen = isFs;
+      fsExitByKeyF = false;
+    },
+    { signal }
+  );
   window.addEventListener(
     "keydown",
     (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === "Escape" && !e.repeat) {
+        e.preventDefault();
+        quitGame();
         return;
       }
       if (gameKeys.has(e.code)) {
@@ -456,6 +491,7 @@ async function bootSkidmarks() {
       } else if (e.code === "KeyV" && !e.repeat && camBtn) {
         camBtn.click();
       } else if (e.code === "KeyF" && !e.repeat && fsBtn) {
+        if (document.fullscreenElement) fsExitByKeyF = true;
         fsBtn.click();
       }
     },
@@ -492,6 +528,8 @@ async function bootSkidmarks() {
   syncButtons();
   setText(root, "[data-skid-status]", "READY");
   let lastTs = performance.now();
+  document.body.classList.add("is-playing");
+  window.focus();
   let finishShown = false;
   function frame(ts) {
     if (destroyed) return;
@@ -547,6 +585,7 @@ async function bootSkidmarks() {
     if (phase === PHASE_FINISHED && !finishShown) {
       finishShown = true;
       if (finishOverlay instanceof HTMLElement) {
+        document.body.classList.remove("is-playing");
         const winnerLabel = winnerIdx === 0 ? `P1 (${VEHICLE_NAMES[p1Veh]}) WINS!` : winnerIdx === 1 && twoPlayer ? `P2 (${VEHICLE_NAMES[p2Veh]}) WINS!` : `CPU ${winnerIdx} WINS`;
         setText(root, "[data-skid-finish-title]", winnerLabel);
         const summary = twoPlayer ? `P1 ${ordinal(p1Pos)} (${formatMs(p1Finish)}) \xB7 P2 ${ordinal(p2Pos)} (${formatMs(p2Finish)})` : `Finished ${ordinal(p1Pos)} in ${formatMs(p1Finish)} \xB7 Best lap ${formatMs(p1BestLap)}`;
@@ -554,6 +593,7 @@ async function bootSkidmarks() {
         finishOverlay.classList.remove("hidden");
       }
     } else if (phase !== PHASE_FINISHED) {
+      if (finishShown) document.body.classList.add("is-playing");
       finishShown = false;
     }
     rafId = requestAnimationFrame(frame);
@@ -579,5 +619,13 @@ window.addEventListener("pagehide", () => {
     activeSession.destroy();
     activeSession = void 0;
   }
+});
+window.addEventListener("message", (ev) => {
+  if (ev.origin !== window.location.origin) return;
+  const d = ev.data;
+  if (!d || d.type !== "sebday-game") return;
+  if (d.action === "restart") document.querySelector("[data-skid-restart]")?.click();
+  else if (d.action === "mute") document.querySelector("[data-skid-mute]")?.click();
+  else if (d.action === "crt") document.body.classList.toggle("crt-on", !!d.value);
 });
 void bootSkidmarks();

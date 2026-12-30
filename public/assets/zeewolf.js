@@ -402,10 +402,45 @@ async function bootZeewolf() {
     "ControlRight",
     "Enter"
   ]);
+  let wasFullscreen = false;
+  let fsExitByKeyF = false;
+  function quitGame() {
+    document.body.classList.remove("is-playing");
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch?.(() => {});
+    }
+    if (window.parent && window.parent !== window && window.name === "sebstage") {
+      try {
+        if (window.parent.document.fullscreenElement) {
+          window.parent.document.exitFullscreen?.().catch?.(() => {});
+        }
+        window.parent.document.getElementById("btn-stop")?.click();
+      } catch {}
+    } else {
+      window.location.href = "/";
+    }
+  }
+  document.addEventListener(
+    "fullscreenchange",
+    () => {
+      const isFs = !!document.fullscreenElement;
+      if (wasFullscreen && !isFs && !fsExitByKeyF) {
+        quitGame();
+      }
+      wasFullscreen = isFs;
+      fsExitByKeyF = false;
+    },
+    { signal }
+  );
   window.addEventListener(
     "keydown",
     (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      if (e.code === "Escape" && !e.repeat) {
+        e.preventDefault();
+        quitGame();
         return;
       }
       if (gameKeys.has(e.code)) {
@@ -424,6 +459,7 @@ async function bootZeewolf() {
         audio.setMuted(!audio.isMuted());
         muteBtn.textContent = audio.isMuted() ? "sound: off" : "sound: on";
       } else if (e.code === "KeyF" && !e.repeat && fsBtn) {
+        if (document.fullscreenElement) fsExitByKeyF = true;
         fsBtn.click();
       }
     },
@@ -465,6 +501,8 @@ async function bootZeewolf() {
   syncButtons();
   setText(root, "[data-zee-status]", "AIRBORNE");
   let lastTs = performance.now();
+  document.body.classList.add("is-playing");
+  window.focus();
   let overlayShown = false;
   function frame(ts) {
     if (destroyed) return;
@@ -513,9 +551,11 @@ async function bootZeewolf() {
           "[data-zee-overlay-sub]",
           won ? `${MISSION_NAMES[missionId]} cleared in ${formatMs(missionMs)} \xB7 Score ${score}` : `${targetsLeft} targets remaining \xB7 Score ${score}`
         );
+        document.body.classList.remove("is-playing");
         overlay.classList.remove("hidden");
       }
     } else if (phase === PHASE_PLAYING) {
+      if (overlayShown) document.body.classList.add("is-playing");
       overlayShown = false;
     }
     rafId = requestAnimationFrame(frame);
@@ -541,5 +581,13 @@ window.addEventListener("pagehide", () => {
     activeSession.destroy();
     activeSession = void 0;
   }
+});
+window.addEventListener("message", (ev) => {
+  if (ev.origin !== window.location.origin) return;
+  const d = ev.data;
+  if (!d || d.type !== "sebday-game") return;
+  if (d.action === "restart") document.querySelector("[data-zee-restart]")?.click();
+  else if (d.action === "mute") document.querySelector("[data-zee-mute]")?.click();
+  else if (d.action === "crt") document.body.classList.toggle("crt-on", !!d.value);
 });
 void bootZeewolf();

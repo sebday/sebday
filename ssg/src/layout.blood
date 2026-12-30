@@ -1,82 +1,50 @@
 namespace ssg
 
-pub fn render_head(title: str, desc: str, canonical: str, _wallpaper_src: str) -> str {
-    render_head_extra(title, desc, canonical, "")
-}
-
-pub fn render_head_extra(title: str, desc: str, canonical: str, extra_head: str) -> str {
-    let full_title = if title.len() > 0u64 {
-        "${escape_html(title)} — seb@shed"
-    } else {
-        "seb@shed:~$"
+pub fn font_head_tags(title: str, desc: str, canonical: str, stage_detect: bool) -> Vec<web.Tag> {
+    let more: Vec<web.Tag> = []
+    more.push(web.Tag.meta("color-scheme", "dark"))
+    more.push(web.Tag.meta("author", SITE_AUTHOR))
+    more.push(web.Tag.meta("og:site_name", "sebday.dev"))
+    more.push(web.Tag.meta("og:title", title))
+    more.push(web.Tag.meta("og:description", desc))
+    if canonical.len() > 0u64 {
+        more.push(web.Tag.meta("og:url", canonical))
     }
-    let meta_desc = if desc.len() > 0u64 { escape_html(desc) } else { escape_html(SITE_DESC) }
-    "<!doctype html>\n<html lang=\"en\" data-theme=\"blood\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n  <link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\" />\n  <link rel=\"canonical\" href=\"${escape_html(canonical)}\" />\n  <title>$full_title</title>\n  <meta name=\"description\" content=\"$meta_desc\" />\n  <meta name=\"author\" content=\"$SITE_AUTHOR\" />\n  <meta name=\"theme-color\" content=\"#0b0708\" />\n  <meta property=\"og:title\" content=\"$full_title\" />\n  <meta property=\"og:description\" content=\"$meta_desc\" />\n  <meta property=\"og:url\" content=\"${escape_html(canonical)}\" />\n  <script>(function(){try{var d=document.documentElement;var t=localStorage.getItem('evoshell-theme');if(t)d.dataset.theme=t;if(window.parent!==window&&window.name==='evobrowser')d.classList.add('in-browser');}catch(e){}})();</script>\n  <link rel=\"preconnect\" href=\"https://fonts.googleapis.com\" />\n  <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin />\n  <link href=\"https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap\" rel=\"stylesheet\" />\n  <link rel=\"stylesheet\" href=\"/assets/site.css\" />\n$extra_head</head>\n<body>\n"
-}
-
-pub fn render_term_open(cwd: str, cmd_shown: str, is_home: bool) -> str {
-    if is_home {
-        return "<div class=\"ghostty-root\">\n"
+    more.push(web.Tag.link("preconnect", "https://fonts.googleapis.com"))
+    let gs = web.Tag.link("preconnect", "https://fonts.gstatic.com")
+    more.push(web.Tag.attr(move gs, "crossorigin", ""))
+    more.push(web.Tag.link("stylesheet", "https://fonts.googleapis.com/css2?family=Google+Sans+Code:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"))
+    if stage_detect {
+        more.push(web.Tag {
+            kind: "script",
+            attrs: [],
+            body: "(function(){try{if(window.parent!==window&&window.name==='sebstage')document.documentElement.classList.add('in-stage');}catch(e){}})();",
+        })
     }
-    let cmd_html = if cmd_shown.len() > 0u64 {
-        " <span class=\"muted\">${escape_html(cmd_shown)}</span>"
-    } else {
-        ""
+    more
+}
+
+pub fn draw_static_topbar(active: str, mut v: web.View<web.Empty>) {
+    v.header(class: "top-bar") { v =>
+        v.link("/", class: "brand") { v =>
+            v.span(class: "brand-dot", decorative: true) { _ => }
+            v.text("SEBDAY.DEV")
+        }
+        v.nav(class: "top-nav", label: "Primary") { v =>
+            v.link("/", class: if active == "games" { "is-active" } else { "" }) { v => v.text("games") }
+            v.link("/posts/", class: if active == "posts" { "is-active" } else { "" }) { v => v.text("writing") }
+            v.link("/3d/shed/") { v => v.text("3d shed") }
+            v.link("/about/", class: if active == "about" { "is-active" } else { "" }) { v => v.text("about") }
+            v.link("https://github.com/sebday") { v =>
+                v.attr("target", "_blank")
+                v.attr("rel", "noreferrer")
+                v.text("gh")
+            }
+            v.link("https://x.com/sebday_") { v =>
+                v.attr("target", "_blank")
+                v.attr("rel", "noreferrer")
+                v.text("x")
+            }
+        }
     }
-    "<div class=\"ghostty-root is-subpage\">\n<div class=\"sub-prompt-line\">\n  <div class=\"sub-prompt-left\"><a href=\"/\" class=\"sub-ps1\" title=\"Back to Ghostty prompt (Esc)\"><span class=\"accent\">seb@shed</span><span class=\"muted\">:</span><span>${escape_html(cwd)}</span><span class=\"accent\">$</span></a>$cmd_html</div>\n  <div class=\"sub-prompt-right\"><a href=\"/\" class=\"ghost-cmd\">cd ~</a><button type=\"button\" class=\"ghost-cmd\" data-theme-trigger title=\"Switch EvoShell theme (t)\"><span class=\"theme-dot\" aria-hidden=\"true\"></span><span data-theme-label>blood</span></button></div>\n</div>\n<div class=\"ghostty-sub-body\">\n"
-}
-
-pub fn render_term_close(extra_script: str, _status_left: str, _status_right: str) -> str {
-    let sc = if extra_script.len() > 0u64 {
-        "<script type=\"module\" src=\"$extra_script\"></script>\n"
-    } else {
-        ""
-    }
-    let modal = "<div id=\"theme-modal-backdrop\" class=\"theme-modal-backdrop hidden\" role=\"dialog\" aria-modal=\"true\" aria-label=\"EvoShell themes\">\n  <div class=\"theme-modal\">\n    <p class=\"tile-chrome\"><span class=\"tile-legend\"><span class=\"tile-sup\">▸</span>evoshell themes</span><span class=\"tile-notch-right\">↑↓ · ↵ · esc</span></p>\n    <ul id=\"theme-modal-list\" class=\"theme-modal-list\"></ul>\n  </div>\n</div>\n"
-    "</div>\n$modal<script src=\"/assets/nav.js\" defer></script>\n$sc</body>\n</html>\n"
-}
-
-pub fn render_desktop_close(extra_script: str) -> str {
-    let sc = if extra_script.len() > 0u64 {
-        "<script type=\"module\" src=\"$extra_script\"></script>\n"
-    } else {
-        ""
-    }
-    let modal = "<div id=\"theme-modal-backdrop\" class=\"theme-modal-backdrop hidden\" role=\"dialog\" aria-modal=\"true\" aria-label=\"EvoShell themes\">\n  <div class=\"theme-modal\">\n    <p class=\"tile-chrome\"><span class=\"tile-legend\"><span class=\"tile-sup\">▸</span>evoshell themes</span><span class=\"tile-notch-right\">↑↓ · ↵ · esc</span></p>\n    <ul id=\"theme-modal-list\" class=\"theme-modal-list\"></ul>\n  </div>\n</div>\n"
-    "$modal<script src=\"/assets/nav.js\" defer></script>\n$sc</body>\n</html>\n"
-}
-
-pub fn render_subpage_close(extra_script: str, hint: str) -> str {
-    let sc = if extra_script.len() > 0u64 {
-        "<script type=\"module\" src=\"$extra_script\"></script>\n"
-    } else {
-        ""
-    }
-    let modal = "<div id=\"theme-modal-backdrop\" class=\"theme-modal-backdrop hidden\" role=\"dialog\" aria-modal=\"true\" aria-label=\"EvoShell themes\">\n  <div class=\"theme-modal\">\n    <p class=\"tile-chrome\"><span class=\"tile-legend\"><span class=\"tile-sup\">▸</span>evoshell themes</span><span class=\"tile-notch-right\">↑↓ · ↵ · esc</span></p>\n    <ul id=\"theme-modal-list\" class=\"theme-modal-list\"></ul>\n  </div>\n</div>\n"
-    "</div>\n<div class=\"sub-foot-prompt\"><a href=\"/\" class=\"sub-ps1\"><span class=\"accent\">seb@shed</span><span class=\"muted\">:</span><span>~</span><span class=\"accent\">$</span> <span class=\"muted\">cd ~</span><span class=\"tty-cursor inline-cur\" aria-hidden=\"true\"></span></a><span class=\"muted-xs\">$hint</span></div>\n</div>\n$modal<script src=\"/assets/nav.js\" defer></script>\n$sc</body>\n</html>\n"
-}
-
-pub fn render_fullscreen_close(extra_script: str) -> str {
-    let sc = if extra_script.len() > 0u64 {
-        "<script type=\"module\" src=\"$extra_script\"></script>\n"
-    } else {
-        ""
-    }
-    let modal = "<div id=\"theme-modal-backdrop\" class=\"theme-modal-backdrop hidden\" role=\"dialog\" aria-modal=\"true\" aria-label=\"EvoShell themes\">\n  <div class=\"theme-modal\">\n    <p class=\"tile-chrome\"><span class=\"tile-legend\"><span class=\"tile-sup\">▸</span>evoshell themes</span><span class=\"tile-notch-right\">↑↓ · ↵ · esc</span></p>\n    <ul id=\"theme-modal-list\" class=\"theme-modal-list\"></ul>\n  </div>\n</div>\n"
-    "</div>\n</div>\n$modal<script src=\"/assets/nav.js\" defer></script>\n$sc</body>\n</html>\n"
-}
-
-pub fn tile_open(kicker: str, extra_cls: str, href: str) -> str {
-    tile_open_notch(kicker, "", "", extra_cls, href)
-}
-
-pub fn tile_open_notch(kicker: str, sup: str, right: str, extra_cls: str, href: str) -> str {
-    let tag = if href.len() > 0u64 { "a href=\"${escape_html(href)}\"" } else { "div" }
-    let sup_html = if sup.len() > 0u64 { "<span class=\"tile-sup\">$sup</span>" } else { "" }
-    let right_html = if right.len() > 0u64 { "<span class=\"tile-notch-right\">${escape_html(right)}</span>" } else { "" }
-    "<$tag class=\"tile $extra_cls\"><p class=\"tile-chrome\"><span class=\"tile-legend\">$sup_html<span>${escape_html(kicker)}</span></span>$right_html</p><div class=\"tile-body\">\n"
-}
-
-pub fn tile_close(href: str) -> str {
-    if href.len() > 0u64 { "</div></a>\n" } else { "</div></div>\n" }
 }
