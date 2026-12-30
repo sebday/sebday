@@ -29,10 +29,67 @@ pub const MAT_FABRIC: u8 = 12u8
 pub const MAT_CHEST: u8 = 13u8
 pub const MAT_PEGBOARD: u8 = 14u8
 
-// Primitive flags
+// Primitive flags (bit 0 = emissive, bit 1 = ceiling, bit 2 = no-shadow, bits 3..7 = wall-mounted cutaway groups)
 pub const PFLAG_EMISSIVE: u8 = 1u8
 pub const PFLAG_CEIL: u8 = 2u8
 pub const PFLAG_NO_SHADOW: u8 = 4u8
+pub const PFLAG_WALL_RIGHT: u8 = 8u8
+pub const PFLAG_WALL_ANGLED: u8 = 16u8
+pub const PFLAG_WALL_LEFT: u8 = 32u8
+pub const PFLAG_WALL_SOUTH: u8 = 64u8
+pub const PFLAG_WALL_ALCOVE: u8 = 128u8
+
+fn poly_pt(i: u64) -> (f32, f32) {
+    match i % 7u64 {
+        0u64 => (0.0f32, 3.3f32),
+        1u64 => (1.817f32, 3.3f32),
+        2u64 => (2.346f32, 4.505f32),
+        3u64 => (3.445f32, 4.022f32),
+        4u64 => (2.6f32, 2.1f32),
+        5u64 => (2.6f32, 0.0f32),
+        _ => (0.0f32, 0.0f32),
+    }
+}
+
+pub fn point_in_room(px: f32, py: f32) -> bool {
+    let inside = false
+    let j: u64 = 6u64
+    for i in 0u64..7u64 {
+        let (xi, yi) = poly_pt(i)
+        let (xj, yj) = poly_pt(j)
+        if ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
+            inside = !inside
+        }
+        j = i
+    }
+    inside
+}
+
+/// Computes the cutaway hide bitmask for primitives mounted on walls between an outside camera and the room.
+pub fn compute_hide_mask(cam: Vec3, force_hide_ceil: bool) -> i32 {
+    let mask: i32 = 0i32
+    if force_hide_ceil || cam.y > ROOM_H - 0.06f32 {
+        mask = mask | 2i32
+    }
+    // Only cull wall-mounted items when the camera is actually outside the room polygon
+    if !point_in_room(cam.x, -cam.z) {
+        // Right wall (edge 4: x = 2.6, inward normal -X)
+        if cam.x > 2.52f32 { mask = mask | 8i32 }
+        // Angled alcove wall (edge 3: through (2.6, -2.1), inward normal (-0.915, -0.402))
+        if (cam.x - 2.6f32) * (-0.915f32) + (cam.z + 2.1f32) * (-0.402f32) < 0.08f32 {
+            mask = mask | 16i32
+        }
+        // Left wall (edge 6: x = 0.0, inward normal +X)
+        if cam.x < 0.08f32 { mask = mask | 32i32 }
+        // South wall (edge 5: z = 0.0, inward normal -Z)
+        if cam.z > -0.08f32 { mask = mask | 64i32 }
+        // Alcove back wall (edge 2: through (2.346, -4.505), inward normal (-0.402, +0.916))
+        if (cam.x - 2.346f32) * (-0.402f32) + (cam.z + 4.505f32) * 0.916f32 < 0.08f32 {
+            mask = mask | 128i32
+        }
+    }
+    mask
+}
 
 @derive(Copy)
 pub struct Prim {
@@ -149,26 +206,26 @@ fn push_cyl(
     })
 }
 
-fn add_sconce(mut prims: Vec<Prim>, x: f32, y: f32, z: f32, rot: f32) {
+fn add_sconce(mut prims: Vec<Prim>, x: f32, y: f32, z: f32, rot: f32, wall_flag: u8) {
     // Wall backplate
-    push_box(mut prims, 0u8, x, y, z, 0.055f32, 0.145f32, 0.018f32, rot, 0.10f32, 0.11f32, 0.13f32, 0.42f32, 0.65f32, MAT_SOLID, PFLAG_NO_SHADOW)
+    push_box(mut prims, 0u8, x, y, z, 0.055f32, 0.145f32, 0.018f32, rot, 0.10f32, 0.11f32, 0.13f32, 0.42f32, 0.65f32, MAT_SOLID, PFLAG_NO_SHADOW | wall_flag)
     // True cylindrical brushed-black sconce body
     let cyl = v3_add(v3(x, y, z), rot_y(v3(0.0f32, 0.0f32, 0.048f32), rot))
-    push_cyl(mut prims, 0u8, cyl.x, cyl.y, cyl.z, 0.032f32, 0.165f32, 0.11f32, 0.12f32, 0.14f32, 0.36f32, 0.72f32, MAT_SOLID, PFLAG_NO_SHADOW)
+    push_cyl(mut prims, 0u8, cyl.x, cyl.y, cyl.z, 0.032f32, 0.165f32, 0.11f32, 0.12f32, 0.14f32, 0.36f32, 0.72f32, MAT_SOLID, PFLAG_NO_SHADOW | wall_flag)
     // Warm glowing top & bottom glass lenses
-    push_cyl(mut prims, 0u8, cyl.x, y + 0.086f32, cyl.z, 0.025f32, 0.008f32, 1.0f32, 0.86f32, 0.60f32, 0.1f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_NO_SHADOW)
-    push_cyl(mut prims, 0u8, cyl.x, y - 0.086f32, cyl.z, 0.025f32, 0.008f32, 1.0f32, 0.86f32, 0.60f32, 0.1f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_NO_SHADOW)
+    push_cyl(mut prims, 0u8, cyl.x, y + 0.086f32, cyl.z, 0.025f32, 0.008f32, 1.0f32, 0.86f32, 0.60f32, 0.1f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_NO_SHADOW | wall_flag)
+    push_cyl(mut prims, 0u8, cyl.x, y - 0.086f32, cyl.z, 0.025f32, 0.008f32, 1.0f32, 0.86f32, 0.60f32, 0.1f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_NO_SHADOW | wall_flag)
 }
 
-fn add_radiator(mut prims: Vec<Prim>, x: f32, y_floor: f32, h: f32, rot: f32) {
+fn add_radiator(mut prims: Vec<Prim>, x: f32, y_floor: f32, h: f32, rot: f32, wall_flag: u8) {
     // 7 crisp vertical satin-white columns + top & bottom manifolds
     for i in 0u64..7u64 {
         let lx = (i.to_f32() - 3.0f32) * 0.072f32
         let p = v3_add(v3(x, h, -y_floor), rot_y(v3(lx, 0.0f32, 0.0f32), rot))
-        push_cyl(mut prims, 0u8, p.x, p.y, p.z, 0.022f32, 0.56f32, 0.90f32, 0.89f32, 0.87f32, 0.28f32, 0.15f32, MAT_SOLID, 0u8)
+        push_cyl(mut prims, 0u8, p.x, p.y, p.z, 0.022f32, 0.56f32, 0.90f32, 0.89f32, 0.87f32, 0.28f32, 0.15f32, MAT_SOLID, wall_flag)
     }
-    push_box(mut prims, 0u8, x, h + 0.23f32, -y_floor, 0.48f32, 0.028f32, 0.032f32, rot, 0.88f32, 0.87f32, 0.85f32, 0.30f32, 0.15f32, MAT_SOLID, 0u8)
-    push_box(mut prims, 0u8, x, h - 0.23f32, -y_floor, 0.48f32, 0.028f32, 0.032f32, rot, 0.88f32, 0.87f32, 0.85f32, 0.30f32, 0.15f32, MAT_SOLID, 0u8)
+    push_box(mut prims, 0u8, x, h + 0.23f32, -y_floor, 0.48f32, 0.028f32, 0.032f32, rot, 0.88f32, 0.87f32, 0.85f32, 0.30f32, 0.15f32, MAT_SOLID, wall_flag)
+    push_box(mut prims, 0u8, x, h - 0.23f32, -y_floor, 0.48f32, 0.028f32, 0.032f32, rot, 0.88f32, 0.87f32, 0.85f32, 0.30f32, 0.15f32, MAT_SOLID, wall_flag)
 }
 
 fn add_shelf_with_led(
@@ -177,14 +234,15 @@ fn add_shelf_with_led(
     cluster: u8,
     sx: f32, sy_floor: f32, h: f32,
     w: f32, d: f32, rot: f32,
+    wall_flag: u8,
 ) {
     // Solid honey-oak floating shelf board
-    push_box(mut prims, cluster, sx, h, -sy_floor, w, 0.036f32, d, rot, 0.72f32, 0.52f32, 0.33f32, 0.42f32, 0.0f32, MAT_OAK, 0u8)
+    push_box(mut prims, cluster, sx, h, -sy_floor, w, 0.036f32, d, rot, 0.72f32, 0.52f32, 0.33f32, 0.42f32, 0.0f32, MAT_OAK, wall_flag)
     // Recessed dim warm-amber LED diffuser strip underneath (subtle architectural glow)
     let c = v3(sx, h - 0.020f32, -sy_floor)
     let back_off = rot_y(v3(0.0f32, 0.0f32, -d * 0.36f32), rot)
     let lc = v3_add(c, back_off)
-    push_box(mut prims, cluster, lc.x, lc.y, lc.z, w * 0.90f32, 0.006f32, 0.012f32, rot, 0.34f32, 0.25f32, 0.16f32, 0.2f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_NO_SHADOW)
+    push_box(mut prims, cluster, lc.x, lc.y, lc.z, w * 0.90f32, 0.006f32, 0.012f32, rot, 0.34f32, 0.25f32, 0.16f32, 0.2f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_NO_SHADOW | wall_flag)
 
     // Register smooth linear LED segment for real-time brick wall-graze
     let a = v3_add(lc, rot_y(v3(-w * 0.44f32, 0.0f32, 0.0f32), rot))
@@ -200,9 +258,10 @@ fn add_shelf_prop(
     bw: f32, bh: f32, bd: f32,
     r: f32, g: f32, b: f32,
     rough: f32, metal: f32, mat: u8,
+    wall_flag: u8,
 ) {
     let p = v3_add(v3(sx, h, -sy_floor), rot_y(v3(lx, ly, lz), rot))
-    push_box(mut prims, cluster, p.x, p.y, p.z, bw, bh, bd, rot, r, g, b, rough, metal, mat, 0u8)
+    push_box(mut prims, cluster, p.x, p.y, p.z, bw, bh, bd, rot, r, g, b, rough, metal, mat, wall_flag)
 }
 
 fn add_rack_unit(
@@ -213,7 +272,7 @@ fn add_rack_unit(
     let hh = u_height * 0.0445f32
     let cz = -shelf_d * 0.5f32 + depth * 0.5f32 + 0.02f32
     // Brushed anodized dark metal rack chassis + procedural vented/LED faceplate on +Z face
-    add_shelf_prop(mut prims, 1u8, sx, sy_floor, h, rot, lx, y_off + hh * 0.5f32, cz, 0.483f32, hh, depth, 0.13f32, 0.14f32, 0.17f32, 0.36f32, 0.70f32, MAT_RACK)
+    add_shelf_prop(mut prims, 1u8, sx, sy_floor, h, rot, lx, y_off + hh * 0.5f32, cz, 0.483f32, hh, depth, 0.13f32, 0.14f32, 0.17f32, 0.36f32, 0.70f32, MAT_RACK, PFLAG_WALL_ALCOVE)
 }
 
 fn add_framed_art(
@@ -222,16 +281,17 @@ fn add_framed_art(
     x: f32, y_floor: f32, h: f32,
     w: f32, bh: f32, rot: f32,
     art_mat: u8, oak_frame: bool,
+    wall_flag: u8,
 ) {
     let fr = if oak_frame { 0.64f32 } else { 0.08f32 }
     let fg = if oak_frame { 0.45f32 } else { 0.09f32 }
     let fb = if oak_frame { 0.27f32 } else { 0.10f32 }
     let fmat = if oak_frame { MAT_OAK } else { MAT_SOLID }
     // Deep shadow-box frame
-    push_box(mut prims, cluster, x, h, -y_floor, w, bh, 0.026f32, rot, fr, fg, fb, 0.42f32, 0.05f32, fmat, 0u8)
+    push_box(mut prims, cluster, x, h, -y_floor, w, bh, 0.026f32, rot, fr, fg, fb, 0.42f32, 0.05f32, fmat, wall_flag)
     // Recessed glass + high-res procedural gallery print on +Z face
     let art_p = v3_add(v3(x, h, -y_floor), rot_y(v3(0.0f32, 0.0f32, 0.004f32), rot))
-    push_box(mut prims, cluster, art_p.x, art_p.y, art_p.z, w - 0.044f32, bh - 0.044f32, 0.022f32, rot, 0.94f32, 0.91f32, 0.85f32, 0.12f32, 0.0f32, art_mat, PFLAG_NO_SHADOW)
+    push_box(mut prims, cluster, art_p.x, art_p.y, art_p.z, w - 0.044f32, bh - 0.044f32, 0.022f32, rot, 0.94f32, 0.91f32, 0.85f32, 0.12f32, 0.0f32, art_mat, PFLAG_NO_SHADOW | wall_flag)
 }
 
 fn add_tower_speaker(mut prims: Vec<Prim>, x: f32, y_floor: f32, rot: f32, with_vase: bool) {
@@ -263,12 +323,12 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
     push_cyl(mut raw, 0u8, 1.30f32, ROOM_H - 0.58f32, -1.92f32, 0.056f32, 0.11f32, 1.0f32, 0.85f32, 0.60f32, 0.15f32, 0.0f32, MAT_SOLID, PFLAG_EMISSIVE | PFLAG_CEIL | PFLAG_NO_SHADOW)
 
     // 3 architectural up/down wall sconces
-    add_sconce(mut raw, 2.54f32, 1.489f32, -2.037f32, -HALF_PI)
-    add_sconce(mut raw, 0.06f32, 1.457f32, -0.998f32,  HALF_PI)
-    add_sconce(mut raw, 2.54f32, 1.900f32, -2.041f32, -HALF_PI)
+    add_sconce(mut raw, 2.54f32, 1.489f32, -2.037f32, -HALF_PI, PFLAG_WALL_RIGHT)
+    add_sconce(mut raw, 0.06f32, 1.457f32, -0.998f32,  HALF_PI, PFLAG_WALL_LEFT)
+    add_sconce(mut raw, 2.54f32, 1.900f32, -2.041f32, -HALF_PI, PFLAG_WALL_RIGHT)
 
     // Shared vertical-column radiator on left wall
-    add_radiator(mut raw, 0.105f32, 1.989f32, 0.373f32, HALF_PI)
+    add_radiator(mut raw, 0.105f32, 1.989f32, 0.373f32, HALF_PI, PFLAG_WALL_LEFT)
 
     if layout == 0u8 {
         // ======================= OFFICE STUDIO =======================
@@ -325,47 +385,47 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
         push_box(mut raw, 1u8, arm_r.x, arm_r.y, arm_r.z, 0.045f32, 0.03f32, 0.26f32, arot, 0.11f32, 0.12f32, 0.14f32, 0.45f32, 0.2f32, MAT_SOLID, 0u8)
 
         // 2 deep 19" rackmount shelves at top of alcove
-        add_shelf_with_led(mut raw, mut strips, 1u8, 2.799f32, 4.044f32, 1.74f32, 1.16f32, 0.45f32, arot)
+        add_shelf_with_led(mut raw, mut strips, 1u8, 2.799f32, 4.044f32, 1.74f32, 1.16f32, 0.45f32, arot, PFLAG_WALL_ALCOVE)
         add_rack_unit(mut raw, 2.799f32, 4.044f32, 1.74f32, arot, 0.45f32, -0.275f32, 0.018f32, 2.0f32, 0.36f32)
         add_rack_unit(mut raw, 2.799f32, 4.044f32, 1.74f32, arot, 0.45f32, -0.275f32, 0.107f32, 1.0f32, 0.30f32)
-        add_shelf_prop(mut raw, 1u8, 2.799f32, 4.044f32, 1.74f32, arot, 0.18f32, 0.10f32, 0.06f32, 0.14f32, 0.17f32, 0.14f32, 0.54f32, 0.18f32, 0.18f32, 0.70f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 1u8, 2.799f32, 4.044f32, 1.74f32, arot, 0.42f32, 0.09f32, 0.06f32, 0.09f32, 0.14f32, 0.09f32, 0.18f32, 0.42f32, 0.22f32, 0.55f32, 0.0f32, MAT_SOLID)
+        add_shelf_prop(mut raw, 1u8, 2.799f32, 4.044f32, 1.74f32, arot, 0.18f32, 0.10f32, 0.06f32, 0.14f32, 0.17f32, 0.14f32, 0.54f32, 0.18f32, 0.18f32, 0.70f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
+        add_shelf_prop(mut raw, 1u8, 2.799f32, 4.044f32, 1.74f32, arot, 0.42f32, 0.09f32, 0.06f32, 0.09f32, 0.14f32, 0.09f32, 0.18f32, 0.42f32, 0.22f32, 0.55f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
 
-        add_shelf_with_led(mut raw, mut strips, 1u8, 2.799f32, 4.044f32, 1.98f32, 1.16f32, 0.45f32, arot)
+        add_shelf_with_led(mut raw, mut strips, 1u8, 2.799f32, 4.044f32, 1.98f32, 1.16f32, 0.45f32, arot, PFLAG_WALL_ALCOVE)
         add_rack_unit(mut raw, 2.799f32, 4.044f32, 1.98f32, arot, 0.45f32, -0.275f32, 0.018f32, 2.0f32, 0.36f32)
         add_rack_unit(mut raw, 2.799f32, 4.044f32, 1.98f32, arot, 0.45f32, -0.275f32, 0.107f32, 1.0f32, 0.32f32)
         add_rack_unit(mut raw, 2.799f32, 4.044f32, 1.98f32, arot, 0.45f32,  0.275f32, 0.018f32, 4.0f32, 0.40f32)
 
         // --- CLUSTER 2: RIGHT WALL (2 OAK SHELVES + 3-PIECE ART GALLERY) ---
-        add_shelf_with_led(mut raw, mut strips, 2u8, 2.415f32, 1.197f32, 1.732f32, 1.22f32, 0.24f32, -HALF_PI)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI, -0.36f32, 0.06f32, 0.01f32, 0.26f32, 0.085f32, 0.16f32, 0.12f32, 0.13f32, 0.16f32, 0.50f32, 0.2f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI, -0.04f32, 0.10f32, 0.01f32, 0.14f32, 0.17f32, 0.13f32, 0.56f32, 0.18f32, 0.19f32, 0.72f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI,  0.22f32, 0.09f32, 0.01f32, 0.22f32, 0.14f32, 0.17f32, 0.16f32, 0.18f32, 0.22f32, 0.55f32, 0.1f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI,  0.46f32, 0.08f32, 0.01f32, 0.09f32, 0.14f32, 0.09f32, 0.20f32, 0.44f32, 0.24f32, 0.60f32, 0.0f32, MAT_SOLID)
+        add_shelf_with_led(mut raw, mut strips, 2u8, 2.415f32, 1.197f32, 1.732f32, 1.22f32, 0.24f32, -HALF_PI, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI, -0.36f32, 0.06f32, 0.01f32, 0.26f32, 0.085f32, 0.16f32, 0.12f32, 0.13f32, 0.16f32, 0.50f32, 0.2f32, MAT_SOLID, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI, -0.04f32, 0.10f32, 0.01f32, 0.14f32, 0.17f32, 0.13f32, 0.56f32, 0.18f32, 0.19f32, 0.72f32, 0.0f32, MAT_SOLID, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI,  0.22f32, 0.09f32, 0.01f32, 0.22f32, 0.14f32, 0.17f32, 0.16f32, 0.18f32, 0.22f32, 0.55f32, 0.1f32, MAT_SOLID, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.197f32, 1.732f32, -HALF_PI,  0.46f32, 0.08f32, 0.01f32, 0.09f32, 0.14f32, 0.09f32, 0.20f32, 0.44f32, 0.24f32, 0.60f32, 0.0f32, MAT_SOLID, PFLAG_WALL_RIGHT)
 
-        add_shelf_with_led(mut raw, mut strips, 2u8, 2.415f32, 1.213f32, 1.958f32, 1.22f32, 0.24f32, -HALF_PI)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.213f32, 1.958f32, -HALF_PI, -0.36f32, 0.11f32, 0.0f32, 0.28f32, 0.18f32, 0.20f32, 0.16f32, 0.18f32, 0.21f32, 0.65f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.213f32, 1.958f32, -HALF_PI,  0.02f32, 0.10f32, 0.0f32, 0.30f32, 0.16f32, 0.20f32, 0.14f32, 0.16f32, 0.19f32, 0.65f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.213f32, 1.958f32, -HALF_PI,  0.38f32, 0.11f32, 0.0f32, 0.28f32, 0.18f32, 0.20f32, 0.11f32, 0.12f32, 0.15f32, 0.65f32, 0.0f32, MAT_SOLID)
+        add_shelf_with_led(mut raw, mut strips, 2u8, 2.415f32, 1.213f32, 1.958f32, 1.22f32, 0.24f32, -HALF_PI, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.213f32, 1.958f32, -HALF_PI, -0.36f32, 0.11f32, 0.0f32, 0.28f32, 0.18f32, 0.20f32, 0.16f32, 0.18f32, 0.21f32, 0.65f32, 0.0f32, MAT_SOLID, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.213f32, 1.958f32, -HALF_PI,  0.02f32, 0.10f32, 0.0f32, 0.30f32, 0.16f32, 0.20f32, 0.14f32, 0.16f32, 0.19f32, 0.65f32, 0.0f32, MAT_SOLID, PFLAG_WALL_RIGHT)
+        add_shelf_prop(mut raw, 2u8, 2.415f32, 1.213f32, 1.958f32, -HALF_PI,  0.38f32, 0.11f32, 0.0f32, 0.28f32, 0.18f32, 0.20f32, 0.11f32, 0.12f32, 0.15f32, 0.65f32, 0.0f32, MAT_SOLID, PFLAG_WALL_RIGHT)
 
-        add_framed_art(mut raw, 2u8, 2.55f32, 0.82f32, 1.39f32, 0.32f32, 0.38f32, -HALF_PI, MAT_ART2, false)
-        add_framed_art(mut raw, 2u8, 2.55f32, 1.20f32, 1.39f32, 0.34f32, 0.40f32, -HALF_PI, MAT_ART1, true)
-        add_framed_art(mut raw, 2u8, 2.55f32, 1.58f32, 1.39f32, 0.32f32, 0.38f32, -HALF_PI, MAT_ART4, false)
+        add_framed_art(mut raw, 2u8, 2.55f32, 0.82f32, 1.39f32, 0.32f32, 0.38f32, -HALF_PI, MAT_ART2, false, PFLAG_WALL_RIGHT)
+        add_framed_art(mut raw, 2u8, 2.55f32, 1.20f32, 1.39f32, 0.34f32, 0.40f32, -HALF_PI, MAT_ART1, true, PFLAG_WALL_RIGHT)
+        add_framed_art(mut raw, 2u8, 2.55f32, 1.58f32, 1.39f32, 0.32f32, 0.38f32, -HALF_PI, MAT_ART4, false, PFLAG_WALL_RIGHT)
 
         // --- CLUSTER 3: ANGLED ALCOVE WALL SHELVES ---
-        add_shelf_with_led(mut raw, mut strips, 3u8, 2.750f32, 2.834f32, 1.734f32, 1.24f32, 0.24f32, -1.985f32)
-        add_shelf_prop(mut raw, 3u8, 2.750f32, 2.834f32, 1.734f32, -1.985f32, -0.32f32, 0.10f32, 0.01f32, 0.22f32, 0.17f32, 0.14f32, 0.50f32, 0.19f32, 0.20f32, 0.72f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 3u8, 2.750f32, 2.834f32, 1.734f32, -1.985f32,  0.14f32, 0.09f32, 0.01f32, 0.07f32, 0.16f32, 0.07f32, 0.86f32, 0.82f32, 0.76f32, 0.22f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 3u8, 2.750f32, 2.834f32, 1.734f32, -1.985f32,  0.42f32, 0.08f32, 0.01f32, 0.10f32, 0.14f32, 0.10f32, 0.20f32, 0.44f32, 0.24f32, 0.55f32, 0.0f32, MAT_SOLID)
-        add_shelf_with_led(mut raw, mut strips, 3u8, 2.740f32, 2.811f32, 1.962f32, 1.24f32, 0.24f32, -1.985f32)
-        add_shelf_prop(mut raw, 3u8, 2.740f32, 2.811f32, 1.962f32, -1.985f32, -0.28f32, 0.10f32, 0.0f32, 0.30f32, 0.17f32, 0.20f32, 0.15f32, 0.17f32, 0.20f32, 0.65f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 3u8, 2.740f32, 2.811f32, 1.962f32, -1.985f32,  0.22f32, 0.10f32, 0.0f32, 0.30f32, 0.17f32, 0.20f32, 0.12f32, 0.13f32, 0.16f32, 0.65f32, 0.0f32, MAT_SOLID)
+        add_shelf_with_led(mut raw, mut strips, 3u8, 2.750f32, 2.834f32, 1.734f32, 1.24f32, 0.24f32, -1.985f32, PFLAG_WALL_ANGLED)
+        add_shelf_prop(mut raw, 3u8, 2.750f32, 2.834f32, 1.734f32, -1.985f32, -0.32f32, 0.10f32, 0.01f32, 0.22f32, 0.17f32, 0.14f32, 0.50f32, 0.19f32, 0.20f32, 0.72f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ANGLED)
+        add_shelf_prop(mut raw, 3u8, 2.750f32, 2.834f32, 1.734f32, -1.985f32,  0.14f32, 0.09f32, 0.01f32, 0.07f32, 0.16f32, 0.07f32, 0.86f32, 0.82f32, 0.76f32, 0.22f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ANGLED)
+        add_shelf_prop(mut raw, 3u8, 2.750f32, 2.834f32, 1.734f32, -1.985f32,  0.42f32, 0.08f32, 0.01f32, 0.10f32, 0.14f32, 0.10f32, 0.20f32, 0.44f32, 0.24f32, 0.55f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ANGLED)
+        add_shelf_with_led(mut raw, mut strips, 3u8, 2.740f32, 2.811f32, 1.962f32, 1.24f32, 0.24f32, -1.985f32, PFLAG_WALL_ANGLED)
+        add_shelf_prop(mut raw, 3u8, 2.740f32, 2.811f32, 1.962f32, -1.985f32, -0.28f32, 0.10f32, 0.0f32, 0.30f32, 0.17f32, 0.20f32, 0.15f32, 0.17f32, 0.20f32, 0.65f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ANGLED)
+        add_shelf_prop(mut raw, 3u8, 2.740f32, 2.811f32, 1.962f32, -1.985f32,  0.22f32, 0.10f32, 0.0f32, 0.30f32, 0.17f32, 0.20f32, 0.12f32, 0.13f32, 0.16f32, 0.65f32, 0.0f32, MAT_SOLID, PFLAG_WALL_ANGLED)
 
         // --- CLUSTER 4: SOUTH WALL SHELF & COMPACT DAYBED ---
-        add_shelf_with_led(mut raw, mut strips, 4u8, 1.877f32, 0.175f32, 1.453f32, 1.22f32, 0.22f32, PI)
-        add_shelf_prop(mut raw, 4u8, 1.877f32, 0.175f32, 1.453f32, PI, -0.32f32, 0.06f32, 0.01f32, 0.24f32, 0.09f32, 0.15f32, 0.14f32, 0.16f32, 0.19f32, 0.55f32, 0.1f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 4u8, 1.877f32, 0.175f32, 1.453f32, PI,  0.10f32, 0.09f32, 0.01f32, 0.18f32, 0.15f32, 0.14f32, 0.56f32, 0.20f32, 0.20f32, 0.72f32, 0.0f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 4u8, 1.877f32, 0.175f32, 1.453f32, PI,  0.42f32, 0.08f32, 0.01f32, 0.09f32, 0.14f32, 0.09f32, 0.20f32, 0.44f32, 0.24f32, 0.58f32, 0.0f32, MAT_SOLID)
+        add_shelf_with_led(mut raw, mut strips, 4u8, 1.877f32, 0.175f32, 1.453f32, 1.22f32, 0.22f32, PI, PFLAG_WALL_SOUTH)
+        add_shelf_prop(mut raw, 4u8, 1.877f32, 0.175f32, 1.453f32, PI, -0.32f32, 0.06f32, 0.01f32, 0.24f32, 0.09f32, 0.15f32, 0.14f32, 0.16f32, 0.19f32, 0.55f32, 0.1f32, MAT_SOLID, PFLAG_WALL_SOUTH)
+        add_shelf_prop(mut raw, 4u8, 1.877f32, 0.175f32, 1.453f32, PI,  0.10f32, 0.09f32, 0.01f32, 0.18f32, 0.15f32, 0.14f32, 0.56f32, 0.20f32, 0.20f32, 0.72f32, 0.0f32, MAT_SOLID, PFLAG_WALL_SOUTH)
+        add_shelf_prop(mut raw, 4u8, 1.877f32, 0.175f32, 1.453f32, PI,  0.42f32, 0.08f32, 0.01f32, 0.09f32, 0.14f32, 0.09f32, 0.20f32, 0.44f32, 0.24f32, 0.58f32, 0.0f32, MAT_SOLID, PFLAG_WALL_SOUTH)
 
         // Daybed oak frame + legs + heather charcoal mattress + crimson throw + cushions + Blahaj
         push_box(mut raw, 4u8, 1.88f32, 0.20f32, -0.37f32, 1.36f32, 0.11f32, 0.68f32, 0.0f32, 0.72f32, 0.52f32, 0.34f32, 0.40f32, 0.0f32, MAT_OAK, 0u8)
@@ -379,10 +439,10 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
         push_box(mut raw, 4u8, 1.95f32, 0.46f32, -0.44f32, 0.52f32, 0.12f32, 0.17f32, 0.22f32, 0.25f32, 0.36f32, 0.46f32, 0.88f32, 0.0f32, MAT_FABRIC, 0u8)
 
         // --- CLUSTER 5: LEFT WALL (50" OLED TV + 3-PIECE ART GALLERY) ---
-        push_box(mut raw, 5u8, 0.087f32, 1.520f32, -1.724f32, 1.08f32, 0.62f32, 0.024f32, HALF_PI, 0.06f32, 0.07f32, 0.09f32, 0.08f32, 0.25f32, MAT_TV, 0u8)
-        add_framed_art(mut raw, 5u8, 0.05f32, 2.62f32, 1.52f32, 0.42f32, 0.56f32, HALF_PI, MAT_ART1, false)
-        add_framed_art(mut raw, 5u8, 0.05f32, 3.01f32, 1.67f32, 0.26f32, 0.26f32, HALF_PI, MAT_ART2, true)
-        add_framed_art(mut raw, 5u8, 0.05f32, 3.01f32, 1.37f32, 0.26f32, 0.26f32, HALF_PI, MAT_ART3, false)
+        push_box(mut raw, 5u8, 0.087f32, 1.520f32, -1.724f32, 1.08f32, 0.62f32, 0.024f32, HALF_PI, 0.06f32, 0.07f32, 0.09f32, 0.08f32, 0.25f32, MAT_TV, PFLAG_WALL_LEFT)
+        add_framed_art(mut raw, 5u8, 0.05f32, 2.62f32, 1.52f32, 0.42f32, 0.56f32, HALF_PI, MAT_ART1, false, PFLAG_WALL_LEFT)
+        add_framed_art(mut raw, 5u8, 0.05f32, 3.01f32, 1.67f32, 0.26f32, 0.26f32, HALF_PI, MAT_ART2, true, PFLAG_WALL_LEFT)
+        add_framed_art(mut raw, 5u8, 0.05f32, 3.01f32, 1.37f32, 0.26f32, 0.26f32, HALF_PI, MAT_ART3, false, PFLAG_WALL_LEFT)
 
         // --- CLUSTER 6: WOOD-BURNING STOVE + SLATE HEARTH + WOVEN RUG ---
         // Glossy dark slate hearth pad
@@ -414,11 +474,11 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
         push_cyl(mut raw, 1u8, 2.40f32, 0.30f32, -3.16f32, 0.032f32, 0.58f32, 0.24f32, 0.26f32, 0.29f32, 0.25f32, 0.85f32, MAT_SOLID, 0u8)
         push_cyl(mut raw, 1u8, 2.40f32, 0.03f32, -3.16f32, 0.19f32, 0.03f32, 0.16f32, 0.17f32, 0.20f32, 0.35f32, 0.70f32, MAT_SOLID, 0u8)
 
-        add_shelf_with_led(mut raw, mut strips, 1u8, 2.860f32, 4.185f32, 1.66f32, 1.10f32, 0.22f32, arot)
-        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.66f32, arot, -0.26f32, 0.11f32, 0.01f32, 0.26f32, 0.18f32, 0.08f32, 0.10f32, 0.66f32, 0.28f32, 0.42f32, 0.1f32, MAT_SOLID)
-        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.66f32, arot,  0.28f32, 0.08f32, 0.01f32, 0.22f32, 0.12f32, 0.14f32, 0.76f32, 0.10f32, 0.13f32, 0.35f32, 0.2f32, MAT_SOLID)
-        add_shelf_with_led(mut raw, mut strips, 1u8, 2.860f32, 4.185f32, 1.94f32, 1.10f32, 0.22f32, arot)
-        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.94f32, arot,  0.18f32, 0.08f32, 0.01f32, 0.28f32, 0.12f32, 0.16f32, 0.76f32, 0.10f32, 0.13f32, 0.35f32, 0.2f32, MAT_SOLID)
+        add_shelf_with_led(mut raw, mut strips, 1u8, 2.860f32, 4.185f32, 1.66f32, 1.10f32, 0.22f32, arot, PFLAG_WALL_ALCOVE)
+        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.66f32, arot, -0.26f32, 0.11f32, 0.01f32, 0.26f32, 0.18f32, 0.08f32, 0.10f32, 0.66f32, 0.28f32, 0.42f32, 0.1f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
+        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.66f32, arot,  0.28f32, 0.08f32, 0.01f32, 0.22f32, 0.12f32, 0.14f32, 0.76f32, 0.10f32, 0.13f32, 0.35f32, 0.2f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
+        add_shelf_with_led(mut raw, mut strips, 1u8, 2.860f32, 4.185f32, 1.94f32, 1.10f32, 0.22f32, arot, PFLAG_WALL_ALCOVE)
+        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.94f32, arot,  0.18f32, 0.08f32, 0.01f32, 0.28f32, 0.12f32, 0.16f32, 0.76f32, 0.10f32, 0.13f32, 0.35f32, 0.2f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
 
         // --- CLUSTER 2: MAIN WORKBENCH + RED TOOL CHEST + VICE + PARTS WALL ---
         push_box(mut raw, 2u8, 2.21f32, 0.88f32, -1.10f32, 0.67f32, 0.055f32, 1.88f32, 0.0f32, 0.74f32, 0.53f32, 0.34f32, 0.38f32, 0.0f32, MAT_OAK, 0u8)
@@ -428,11 +488,11 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
         // Blue cast-iron bench vice
         push_box(mut raw, 2u8, 1.98f32, 0.98f32, -0.45f32, 0.18f32, 0.16f32, 0.22f32, 0.0f32, 0.18f32, 0.30f32, 0.52f32, 0.38f32, 0.65f32, MAT_SOLID, 0u8)
         // Red parts drawer organizer on right wall
-        push_box(mut raw, 2u8, 2.52f32, 1.48f32, -1.10f32, 1.32f32, 0.68f32, 0.14f32, -HALF_PI, 0.72f32, 0.11f32, 0.14f32, 0.35f32, 0.35f32, MAT_CHEST, 0u8)
+        push_box(mut raw, 2u8, 2.52f32, 1.48f32, -1.10f32, 1.32f32, 0.68f32, 0.14f32, -HALF_PI, 0.72f32, 0.11f32, 0.14f32, 0.35f32, 0.35f32, MAT_CHEST, PFLAG_WALL_RIGHT)
 
         // --- CLUSTER 5: LEFT WALL PEGBOARD & SKATEBOARD ---
-        push_box(mut raw, 5u8, 0.07f32, 1.44f32, -1.64f32, 1.28f32, 0.72f32, 0.03f32, HALF_PI, 0.14f32, 0.16f32, 0.19f32, 0.42f32, 0.50f32, MAT_PEGBOARD, 0u8)
-        push_box(mut raw, 5u8, 0.08f32, 1.42f32, -2.52f32, 0.20f32, 0.78f32, 0.022f32, HALF_PI, 0.84f32, 0.22f32, 0.48f32, 0.32f32, 0.05f32, MAT_SOLID, 0u8)
+        push_box(mut raw, 5u8, 0.07f32, 1.44f32, -1.64f32, 1.28f32, 0.72f32, 0.03f32, HALF_PI, 0.14f32, 0.16f32, 0.19f32, 0.42f32, 0.50f32, MAT_PEGBOARD, PFLAG_WALL_LEFT)
+        push_box(mut raw, 5u8, 0.08f32, 1.42f32, -2.52f32, 0.20f32, 0.78f32, 0.022f32, HALF_PI, 0.84f32, 0.22f32, 0.48f32, 0.32f32, 0.05f32, MAT_SOLID, PFLAG_WALL_LEFT)
 
         // --- CLUSTER 6: MILWAUKEE PACKOUT STACKS ---
         push_box(mut raw, 6u8, 1.44f32, 0.42f32, -3.02f32, 0.54f32, 0.82f32, 0.40f32, 0.08f32, 0.76f32, 0.10f32, 0.13f32, 0.34f32, 0.20f32, MAT_CHEST, 0u8)

@@ -178,7 +178,7 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_3f("u_cam_up", cam.up.x, cam.up.y, cam.up.z)
     g.uniform_1f("u_aspect", VIEW_W.to_f32() / VIEW_H.to_f32())
     g.uniform_1f("u_time", time)
-    g.uniform_1f("u_hide_ceil", if s.hide_ceil { 1.0f32 } else { 0.0f32 })
+    g.uniform_1i("u_hide_mask", compute_hide_mask(cam.pos, s.hide_ceil))
     g.uniform_1f("u_layout", s.layout.to_f32())
     g.uniform_4fv("u_cmin", eng.scene.cmin.view_of())
     g.uniform_4fv("u_cmax", eng.scene.cmax.view_of())
@@ -411,4 +411,17 @@ test "pure blood WebGL2 PBR shed builds packed GPU scenes for both configs" {
     assert s0.cmin.len() == MAX_CLUSTERS * 4u64
     assert s1.prim_count > 30u32
     assert s1.strip_count == 2u32
+    // Inside room: nothing hidden
+    assert compute_hide_mask(v3(0.24f32, 1.48f32, -0.48f32), false) == 0i32
+    // Outside right wall: right + angled wall-mounted items culled
+    let m_right = compute_hide_mask(v3(3.4f32, 1.4f32, -1.2f32), false)
+    assert (m_right & 8i32) != 0i32
+    assert (m_right & 16i32) != 0i32
+    assert (m_right & 32i32) == 0i32
+    // Outside left wall: left wall-mounted items culled
+    let m_left = compute_hide_mask(v3(-0.8f32, 1.4f32, -1.5f32), false)
+    assert (m_left & 32i32) != 0i32
+    assert (m_left & 8i32) == 0i32
+    // Top cutaway: ceiling hidden, walls kept visible
+    assert compute_hide_mask(v3(1.55f32, 6.1f32, -1.24f32), true) == 2i32
 }
