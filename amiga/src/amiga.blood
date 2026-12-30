@@ -42,7 +42,7 @@ pub struct State {
     pub tex_linear: bool = false
     pub aud_inited: bool = false
     pub muted: bool = false
-    pub shader_id: u8 = 1u8
+    pub shader_id: u8 = 0u8
     pub mode: u8 = 0u8
     pub tick: u64 = 0u64
     pub cv_w: f32 = 1280.0f32
@@ -86,7 +86,7 @@ fn clone_posts(posts: Vec<PostDoc>) -> Vec<PostDoc> {
 }
 
 fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
-    os.shader_id = amigabos.SHADER_CRT
+    os.shader_id = amigabos.SHADER_SHARP
     for i in 0u64..posts.len() {
         os.vfs.add_post(posts[i].title.clone(), posts[i].url.clone(), posts[i].body.clone())
     }
@@ -480,7 +480,7 @@ pub fn init(move p: Props) -> State {
         tex_linear: false,
         aud_inited: false,
         muted: false,
-        shader_id: amigabos.SHADER_CRT,
+        shader_id: amigabos.SHADER_SHARP,
         mode: MODE_BENCH,
         tick: 0u64,
         cv_w: 1280.0f32,

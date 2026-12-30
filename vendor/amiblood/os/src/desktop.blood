@@ -274,13 +274,13 @@ pub fn AmigaBos.new() -> AmigaBos {
     let vfs = Vfs.new()
     let icons = default_desktop_icons(vfs)
     AmigaBos {
-        fb: Vec.filled<u32>(OS_W * OS_H, 0xFFAAAAAAu32),
+        fb: Vec.filled<u32>(OS_W * OS_H, 0xFF959595u32),
         vfs: move vfs,
         icons: move icons,
         windows: [],
         next_win_id: 1u32,
         active_win: 0u32,
-        palette_id: PAL_WB31,
+        palette_id: PAL_LIGHT,
         shader_id: SHADER_SHARP,
         rom_id: ROM_BLOODKICK,
         muted: false,
@@ -314,6 +314,7 @@ pub fn AmigaBos.refresh_desktop_icons(mut os: AmigaBos) {
 pub fn AmigaBos.skip_boot(mut os: AmigaBos) {
     os.boot_frame = 80u64
     os.booted = true
+    os.open_prefs()
 }
 
 pub fn AmigaBos.cold_boot(mut os: AmigaBos) {
@@ -341,6 +342,7 @@ pub fn AmigaBos.step(mut os: AmigaBos) {
         }
         if os.boot_frame >= 75u64 {
             os.booted = true
+            os.open_prefs()
         }
     }
 }
@@ -525,8 +527,8 @@ pub fn AmigaBos.open_prefs(mut os: AmigaBos) {
     let id = os.next_win_id
     os.next_win_id += 1u32
     os.windows.push(Window {
-        id, kind: WIN_PREFS, x: 132i32, y: 40i32, w: 368i32, h: 164i32,
-        saved_x: 132i32, saved_y: 40i32, saved_w: 368i32, saved_h: 164i32, maximized: false,
+        id, kind: WIN_PREFS, x: 136i32, y: 46i32, w: 368i32, h: 164i32,
+        saved_x: 136i32, saved_y: 46i32, saved_w: 368i32, saved_h: 164i32, maximized: false,
         title: "BloodBench Preferences",
         volume: "",
         slug: "",
@@ -836,7 +838,7 @@ fn menu_item_label(col: i32, row: i32, os: AmigaBos) -> str {
             0i32 => if os.shader_id == SHADER_CRT { "* 1084S CRT" } else { "  1084S CRT" },
             1i32 => if os.shader_id == SHADER_SHARP { "* Sharp Integer" } else { "  Sharp Integer" },
             2i32 => if os.shader_id == SHADER_HD { "* Smooth HD" } else { "  Smooth HD" },
-            3i32 => if os.palette_id == PAL_MAGICWB { "* MagicWB Palette" } else { "* WB 3.1 Palette" },
+            3i32 => if os.palette_id == PAL_DARK { "* Dark" } else { "* Light (MagicWB)" },
             4i32 => if os.rom_id == ROM_BLOODKICK { "* ROM: BloodKick" } else { "* ROM: Kick 3.1" },
             _ => if os.muted { "* Audio: Muted" } else { "  Audio: On" },
         }
@@ -861,7 +863,7 @@ fn AmigaBos.exec_menu_item(mut os: AmigaBos, col: i32, row: i32) {
         if row == 0i32 { os.shader_id = SHADER_CRT; os.actions.push(.SetShader(SHADER_CRT)) }
         else if row == 1i32 { os.shader_id = SHADER_SHARP; os.actions.push(.SetShader(SHADER_SHARP)) }
         else if row == 2i32 { os.shader_id = SHADER_HD; os.actions.push(.SetShader(SHADER_HD)) }
-        else if row == 3i32 { os.palette_id = if os.palette_id == PAL_WB31 { PAL_MAGICWB } else { PAL_WB31 } }
+        else if row == 3i32 { os.palette_id = if os.palette_id == PAL_LIGHT { PAL_DARK } else { PAL_LIGHT } }
         else if row == 4i32 {
             os.rom_id = if os.rom_id == ROM_BLOODKICK { ROM_KICK31 } else { ROM_BLOODKICK }
             os.actions.push(.SetRom(os.rom_id))
@@ -880,7 +882,7 @@ fn AmigaBos.update_menu_hover(mut os: AmigaBos) {
         os.menu_row = -1i32
     } else {
         let bx = menu_col_x(os.menu_col)
-        let bw = 160i32
+        let bw = 168i32
         let cnt = menu_item_count(os.menu_col)
         let row = (os.my - TOPBAR_H - 2i32) / 10i32
         if os.mx >= bx && os.mx < bx + bw && row >= 0i32 && row < cnt {
@@ -1097,8 +1099,8 @@ fn AmigaBos.click_prefs(mut os: AmigaBos, win: Window) {
     let by = win.y + 18i32
     // Row 1: Palette
     if os.my >= by + 10i32 && os.my < by + 26i32 {
-        if os.mx >= bx && os.mx < bx + 150i32 { os.palette_id = PAL_WB31 }
-        else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 { os.palette_id = PAL_MAGICWB }
+        if os.mx >= bx && os.mx < bx + 150i32 { os.palette_id = PAL_LIGHT }
+        else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 { os.palette_id = PAL_DARK }
     }
     // Row 2: Display Shader
     if os.my >= by + 42i32 && os.my < by + 58i32 {
@@ -1222,9 +1224,9 @@ pub fn AmigaBos.render(mut os: AmigaBos) {
         os.render_window_body(win, pal)
     }
 
-    // 4. Authentic Workbench 3.1 top screen bar (white #FFFFFF, black Topaz 8, 1px black rule)
-    fill_rect(mut os.fb, 0i32, 0i32, OS_W.to_i32(), TOPBAR_H, pal.shine)
-    draw_hline(mut os.fb, 0i32, TOPBAR_H - 1i32, OS_W.to_i32(), pal.ink)
+    // 4. Top screen bar: white + black ink in Light, charcoal + light ink in Dark
+    fill_rect(mut os.fb, 0i32, 0i32, OS_W.to_i32(), TOPBAR_H, pal.bar_bg)
+    draw_hline(mut os.fb, 0i32, TOPBAR_H - 1i32, OS_W.to_i32(), pal.shadow)
 
     if os.menu_open {
         for col in 0i32..4i32 {
@@ -1232,27 +1234,27 @@ pub fn AmigaBos.render(mut os: AmigaBos) {
             let ttl = menu_title(col)
             let tw = ttl.len().to_i32() * 8i32 + 8i32
             if col == os.menu_col {
-                fill_rect(mut os.fb, mx0 - 4i32, 0i32, tw, TOPBAR_H - 1i32, pal.ink)
-                draw_text_clipped(mut os.fb, mx0, 1i32, ttl, pal.shine, mx0 + tw, TOPBAR_H)
+                fill_rect(mut os.fb, mx0 - 4i32, 0i32, tw, TOPBAR_H - 1i32, pal.menu_sel_bg)
+                draw_text_clipped(mut os.fb, mx0, 1i32, ttl, pal.menu_sel_ink, mx0 + tw, TOPBAR_H)
             } else {
-                draw_text_clipped(mut os.fb, mx0, 1i32, ttl, pal.ink, mx0 + tw, TOPBAR_H)
+                draw_text_clipped(mut os.fb, mx0, 1i32, ttl, pal.bar_ink, mx0 + tw, TOPBAR_H)
             }
         }
-        // Classic Workbench 3.1 crisp white dropdown (1px black border, NO drop shadow!)
+        // RMB dropdown: paper + ink follow the active Light/Dark palette
         let bx = menu_col_x(os.menu_col)
-        let bw = 160i32
+        let bw = 168i32
         let cnt = menu_item_count(os.menu_col)
         let bh = cnt * 10i32 + 4i32
-        fill_rect(mut os.fb, bx, TOPBAR_H, bw, bh, pal.shine)
-        draw_rect_outline(mut os.fb, bx, TOPBAR_H, bw, bh, pal.ink)
+        fill_rect(mut os.fb, bx, TOPBAR_H, bw, bh, pal.menu_bg)
+        draw_rect_outline(mut os.fb, bx, TOPBAR_H, bw, bh, pal.shadow)
         for r in 0i32..cnt {
             let iy = TOPBAR_H + 2i32 + r * 10i32
             let lbl = menu_item_label(os.menu_col, r, os)
             if r == os.menu_row {
-                fill_rect(mut os.fb, bx + 1i32, iy, bw - 2i32, 10i32, pal.ink)
-                draw_text_clipped(mut os.fb, bx + 6i32, iy + 1i32, lbl, pal.shine, bx + bw - 3i32, iy + 10i32)
+                fill_rect(mut os.fb, bx + 1i32, iy, bw - 2i32, 10i32, pal.menu_sel_bg)
+                draw_text_clipped(mut os.fb, bx + 6i32, iy + 1i32, lbl, pal.menu_sel_ink, bx + bw - 3i32, iy + 10i32)
             } else {
-                draw_text_clipped(mut os.fb, bx + 6i32, iy + 1i32, lbl, pal.ink, bx + bw - 3i32, iy + 10i32)
+                draw_text_clipped(mut os.fb, bx + 6i32, iy + 1i32, lbl, pal.menu_ink, bx + bw - 3i32, iy + 10i32)
             }
         }
     } else {
@@ -1260,12 +1262,12 @@ pub fn AmigaBos.render(mut os: AmigaBos) {
         let fast_str = format_commas(fast_free)
         let rom_lbl = if os.rom_id == ROM_BLOODKICK { "BloodKick" } else { "Kick 3.1" }
         let bar = "BloodBench release 3.1b  1,966,080 graphics  ${fast_str} other mem [${rom_lbl}]"
-        draw_text_clipped(mut os.fb, 4i32, 1i32, bar, pal.ink, 615i32, TOPBAR_H)
+        draw_text_clipped(mut os.fb, 4i32, 1i32, bar, pal.bar_ink, 615i32, TOPBAR_H)
         // Top-right Intuition screen depth gadget
         draw_bevel_raised(mut os.fb, 617i32, 0i32, 23i32, TOPBAR_H, pal.bg, pal)
-        draw_rect_outline(mut os.fb, 621i32, 2i32, 10i32, 5i32, pal.ink)
-        fill_rect(mut os.fb, 625i32, 4i32, 10i32, 5i32, pal.shine)
-        draw_rect_outline(mut os.fb, 625i32, 4i32, 10i32, 5i32, pal.ink)
+        draw_rect_outline(mut os.fb, 621i32, 2i32, 10i32, 5i32, pal.bar_ink)
+        fill_rect(mut os.fb, 625i32, 4i32, 10i32, 5i32, pal.hi)
+        draw_rect_outline(mut os.fb, 625i32, 4i32, 10i32, 5i32, pal.bar_ink)
     }
 
     // 5. Iconic Amiga hardware sprite arrow mouse pointer
@@ -1302,12 +1304,12 @@ fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
             draw_text_clipped(mut os.fb, cx + 6i32, cy + 6i32, "(empty drawer)", pal.ink, x1, y1)
         }
     } else if win.kind == WIN_TEXT {
-        // Classic Workbench MultiView white text view
-        fill_rect(mut os.fb, cx - 1i32, cy - 1i32, cw + 1i32, ch + 1i32, pal.shine)
+        // MultiView paper: white in Light, charcoal in Dark, with matching ink
+        fill_rect(mut os.fb, cx - 1i32, cy - 1i32, cw + 1i32, ch + 1i32, pal.paper)
         let ly = cy + 2i32
         let idx = if win.scroll < 0i32 { 0u64 } else { win.scroll.to_u64() }
         while idx < win.lines.len() && ly + 8i32 <= y1 {
-            draw_text_clipped(mut os.fb, cx + 3i32, ly, win.lines[idx], pal.ink, x1 - 3i32, y1)
+            draw_text_clipped(mut os.fb, cx + 3i32, ly, win.lines[idx], pal.paper_ink, x1 - 3i32, y1)
             ly += 9i32
             idx += 1u64
         }
@@ -1333,8 +1335,8 @@ fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
         let bx = win.x + 16i32
         let by = win.y + 18i32
         draw_text(mut os.fb, bx, by, "Palette:", pal.ink)
-        draw_gadget_btn(mut os.fb, bx, by + 10i32, 150i32, 16i32, "BloodBench 3.1b", os.palette_id == PAL_WB31, pal)
-        draw_gadget_btn(mut os.fb, bx + 160i32, by + 10i32, 150i32, 16i32, "MagicWB", os.palette_id == PAL_MAGICWB, pal)
+        draw_gadget_btn(mut os.fb, bx, by + 10i32, 150i32, 16i32, "Light", os.palette_id == PAL_LIGHT, pal)
+        draw_gadget_btn(mut os.fb, bx + 160i32, by + 10i32, 150i32, 16i32, "Dark", os.palette_id == PAL_DARK, pal)
 
         draw_text(mut os.fb, bx, by + 32i32, "Monitor Shader:", pal.ink)
         draw_gadget_btn(mut os.fb, bx, by + 42i32, 100i32, 16i32, "1084S CRT", os.shader_id == SHADER_CRT, pal)
@@ -1369,6 +1371,12 @@ test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles R
         os.step()
     }
     assert os.booted
+    assert os.palette_id == PAL_LIGHT
+    assert os.windows.len() == 1u64
+    assert os.windows[0u64].kind == WIN_PREFS
+    assert os.windows[0u64].title == "BloodBench Preferences"
+    assert os.windows[0u64].x == 136i32
+    assert os.windows[0u64].y == 46i32
 
     // Open Shell & run commands
     os.open_shell(86i32, 84i32)
@@ -1377,7 +1385,7 @@ test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles R
     os.exec_shell_cmd("makedir projects")
     assert os.vfs.find("RAM:", "projects") is .Some(_)
 
-    // Strict RMB hold menu bar -> Display -> MagicWB palette
+    // Strict RMB hold menu bar -> Display -> Dark palette
     os.on_pointer_down(250i32, 4i32, 2u8)
     assert os.menu_open
     assert os.menu_col == 3i32
@@ -1385,7 +1393,7 @@ test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles R
     assert os.menu_row == 3i32
     os.on_pointer_up(2u8)
     assert !os.menu_open
-    assert os.palette_id == PAL_MAGICWB
+    assert os.palette_id == PAL_DARK
 
     // Real ADF game registration + desktop refresh + Shell `run` + ROM switch
     os.vfs.add_adf_game("Cannon Fodder", 1u8)
@@ -1397,7 +1405,7 @@ test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles R
     assert acts.len() >= 2u64
 
     os.render()
-    assert os.fb[0u64] == 0xFFFFFFFFu32
+    assert os.fb[0u64] == 0xFF1E2128u32
 }
 
 test "amigabos removes Boing icon and maximizes/restores on titlebar double-click" {
@@ -1407,17 +1415,19 @@ test "amigabos removes Boing icon and maximizes/restores on titlebar double-clic
         assert os.icons[i].label != "Boing 68020"
     }
     os.open_text("About AmiBench", "", default_amibench_text())
-    assert os.windows.len() == 1u64
-    let orig_w = os.windows[0u64].w
-    let tx = os.windows[0u64].x + 80i32
-    let ty = os.windows[0u64].y + 4i32
+    assert os.windows.len() == 2u64
+    let ti = os.windows.len() - 1u64
+    let orig_w = os.windows[ti].w
+    let tx = os.windows[ti].x + 80i32
+    let ty = os.windows[ti].y + 4i32
     os.on_pointer_down(tx, ty, 0u8)
     os.on_pointer_up(0u8)
     os.step()
     os.on_pointer_down(tx, ty, 0u8)
     os.on_pointer_up(0u8)
-    assert os.windows[0u64].maximized
-    assert os.windows[0u64].w == OS_W.to_i32() - 2i32
+    let ti2 = os.windows.len() - 1u64
+    assert os.windows[ti2].maximized
+    assert os.windows[ti2].w == OS_W.to_i32() - 2i32
     // Double-click again restores original size
     os.step()
     os.on_pointer_down(120i32, TOPBAR_H + 4i32, 0u8)
@@ -1425,8 +1435,9 @@ test "amigabos removes Boing icon and maximizes/restores on titlebar double-clic
     os.step()
     os.on_pointer_down(120i32, TOPBAR_H + 4i32, 0u8)
     os.on_pointer_up(0u8)
-    assert !os.windows[0u64].maximized
-    assert os.windows[0u64].w == orig_w
+    let ti3 = os.windows.len() - 1u64
+    assert !os.windows[ti3].maximized
+    assert os.windows[ti3].w == orig_w
 }
 
 test "amigabos safely renders UTF-8 post titles and bodies without char-boundary traps" {
@@ -1436,5 +1447,56 @@ test "amigabos safely renders UTF-8 post titles and bodies without char-boundary
     os.open_drawer("Posts:", 80i32, 34i32, 440i32, 174i32)
     os.open_text("UniFi CCTV — potential", "/cctv/", "Wiring — £50 → “done” 😉\n┌───┐\n")
     os.render()
-    assert os.windows.len() == 2u64
+    assert os.windows.len() == 3u64
+}
+
+test "amigabos Light MagicWB and Dark palettes keep paper, topbar, and title contrast" {
+    let light = make_palette(PAL_LIGHT)
+    assert light.bg == 0xFF959595u32
+    assert light.ink == 0xFF000000u32
+    assert light.paper == 0xFFFFFFFFu32
+    assert light.paper_ink == 0xFF000000u32
+    assert light.bar_bg == 0xFFFFFFFFu32
+    assert light.bar_ink == 0xFF000000u32
+    assert light.title_ink == 0xFF000000u32
+    assert light.blue == 0xFF3B67A2u32
+
+    let dark = make_palette(PAL_DARK)
+    assert dark.bg == 0xFF1A1D24u32
+    assert dark.ink == 0xFFE6E9F0u32
+    assert dark.paper == 0xFF161920u32
+    assert dark.paper_ink == 0xFFE6E9F0u32
+    assert dark.bar_bg == 0xFF1E2128u32
+    assert dark.bar_ink == 0xFFE6E9F0u32
+    assert dark.title_ink == 0xFFFFFFFFu32
+    assert dark.blue == 0xFF3A5F94u32
+    assert dark.paper != dark.paper_ink
+    assert dark.bar_bg != dark.bar_ink
+
+    let os = AmigaBos.new()
+    os.skip_boot()
+    assert os.windows.len() == 1u64
+    assert os.windows[0u64].kind == WIN_PREFS
+    assert os.palette_id == PAL_LIGHT
+
+    // Prefs Light/Dark buttons
+    let prefs_x = os.windows[0u64].x
+    let prefs_y = os.windows[0u64].y
+    os.on_pointer_down(prefs_x + 16i32 + 170i32, prefs_y + 18i32 + 14i32, 0u8)
+    os.on_pointer_up(0u8)
+    assert os.palette_id == PAL_DARK
+    os.on_pointer_down(prefs_x + 20i32, prefs_y + 18i32 + 14i32, 0u8)
+    os.on_pointer_up(0u8)
+    assert os.palette_id == PAL_LIGHT
+
+    os.open_text("ReadMe", "", "Dark paper keeps Topaz 8 readable.")
+    os.palette_id = PAL_DARK
+    os.render()
+    assert os.fb[0u64] == dark.bar_bg
+    // MultiView client sits inside the text window chrome
+    let tw_x = os.windows[os.windows.len() - 1u64].x
+    let tw_y = os.windows[os.windows.len() - 1u64].y
+    let px = (tw_x + 8i32).to_u64()
+    let py = (tw_y + WIN_TITLE_H + 6i32).to_u64()
+    assert os.fb[py * OS_W + px] == dark.paper
 }

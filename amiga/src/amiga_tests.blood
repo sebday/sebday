@@ -8,7 +8,7 @@ test "sebday_amiga SSR renders BloodBench canvas and mobile reader fallback" {
         about: "About Seb from the site.",
     }
     let s = init(move props)
-    assert s.shader_id == amigabos.SHADER_CRT
+    assert s.shader_id == amigabos.SHADER_SHARP
     assert s.mode == MODE_BENCH
     let v = web.View.from_core<Msg>(web.ViewCore.new_ssr(4096u64))
     draw(s, mut v)
@@ -25,6 +25,7 @@ test "web desktop injects posts and personal icons into BloodBench" {
         [PostDoc { title: "Palettes", url: "/2026/11/02-palettes/", body: "Gradient palettes." }],
         "Sebastien Day",
     )
+    os.skip_boot()
     let found_post = false
     for i in 0u64..os.vfs.entries.len() {
         if os.vfs.entries[i].volume == "Posts:" && os.vfs.entries[i].name == "Palettes" {
@@ -44,7 +45,12 @@ test "web desktop injects posts and personal icons into BloodBench" {
     }
     assert found_about
     assert found_shed
-    assert os.shader_id == amigabos.SHADER_CRT
+    assert os.shader_id == amigabos.SHADER_SHARP
+    assert os.palette_id == amigabos.PAL_LIGHT
+    assert os.windows.len() == 1u64
+    assert os.windows[0u64].kind == amigabos.WIN_PREFS
+    assert os.windows[0u64].x == 136i32
+    assert os.windows[0u64].y == 46i32
 
     // Normalized pointer mapping reaches full 0..639 x 0..255 range
     let st = State { shader_id: amigabos.SHADER_SHARP }
