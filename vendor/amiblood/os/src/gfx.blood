@@ -7,11 +7,17 @@ pub const OS_W: u64 = 640u64
 pub const OS_H: u64 = 256u64
 pub const TOPBAR_H: i32 = 11i32
 pub const WIN_TITLE_H: i32 = 11i32
+pub const WIN_SB_W: i32 = 17i32
+pub const WIN_SB_H: i32 = 9i32
+pub const WIN_ARROW_H: i32 = 10i32
+pub const WIN_MIN_W: i32 = 160i32
+pub const WIN_MIN_H: i32 = 72i32
 
-// Palette IDs: Light is MagicWB; Dark is charcoal Intuition.
+// Palette IDs: Light is MagicWB; Dark is charcoal Intuition; Classic is 1993 4-color WB 3.1.
 pub const PAL_LIGHT: u8 = 0u8
 pub const PAL_DARK: u8 = 1u8
-pub const PAL_WB31: u8 = PAL_LIGHT
+pub const PAL_CLASSIC: u8 = 2u8
+pub const PAL_WB31: u8 = PAL_CLASSIC
 pub const PAL_MAGICWB: u8 = PAL_LIGHT
 
 // Icon art types
@@ -48,7 +54,29 @@ pub struct Palette {
 }
 
 pub fn make_palette(id: u8) -> Palette {
-    if id == PAL_DARK {
+    if id == PAL_CLASSIC {
+        // Authentic 1993 4-color Commodore Amiga Workbench 3.1 palette
+        Palette {
+            bg:          0xFFAAAAAAu32,
+            ink:         0xFF000000u32,
+            shine:       0xFFFFFFFFu32,
+            shadow:      0xFF000000u32,
+            blue:        0xFF6688BBu32,
+            mid:         0xFF888888u32,
+            hi:          0xFFFFFFFFu32,
+            paper:       0xFFFFFFFFu32,
+            paper_ink:   0xFF000000u32,
+            bar_bg:      0xFFFFFFFFu32,
+            bar_ink:     0xFF000000u32,
+            title_ink:   0xFF000000u32,
+            menu_bg:     0xFFFFFFFFu32,
+            menu_ink:    0xFF000000u32,
+            menu_sel_bg: 0xFF000000u32,
+            menu_sel_ink:0xFFFFFFFFu32,
+            ptr_red:     0xFFEE4400u32,
+            ptr_skin:    0xFFFFCCAAu32,
+        }
+    } else if id == PAL_DARK {
         Palette {
             bg:          0xFF1A1D24u32,
             ink:         0xFFE6E9F0u32,
@@ -91,6 +119,71 @@ pub fn make_palette(id: u8) -> Palette {
             ptr_red:     0xFFEE4400u32,
             ptr_skin:    0xFFFFCCAAu32,
         }
+    }
+}
+
+pub fn darken_rgb(c: u32) -> u32 {
+    let r = (c >> 16u32) & 255u32
+    let g = (c >> 8u32) & 255u32
+    let b = c & 255u32
+    let r2 = if r > 28u32 { r - 28u32 } else { 0u32 }
+    let g2 = if g > 28u32 { g - 28u32 } else { 0u32 }
+    let b2 = if b > 28u32 { b - 28u32 } else { 0u32 }
+    0xFF000000u32 | (r2 << 16u32) | (g2 << 8u32) | b2
+}
+
+@derive(Copy)
+pub struct ScrollGeom {
+    pub sbx: i32,
+    pub up_y: i32,
+    pub track_y: i32,
+    pub track_h: i32,
+    pub down_y: i32,
+    pub knob_y: i32,
+    pub knob_h: i32,
+    pub size_x: i32,
+    pub size_y: i32,
+    pub size_w: i32,
+    pub size_h: i32,
+}
+
+pub fn window_scroll_geom(x: i32, y: i32, w: i32, h: i32, scroll_pos: i32, scroll_max: i32) -> ScrollGeom {
+    let sbx = x + w - WIN_SB_W - 1i32
+    let cy = y + WIN_TITLE_H + 1i32
+    let ch = h - WIN_TITLE_H - 2i32 - WIN_SB_H
+    let up_y = cy
+    let track_y = cy + WIN_ARROW_H
+    let track_h = if ch > WIN_ARROW_H * 2i32 { ch - WIN_ARROW_H * 2i32 } else { 0i32 }
+    let down_y = track_y + track_h
+    let inner_h = if track_h > 4i32 { track_h - 4i32 } else { 0i32 }
+    let knob_h = if inner_h <= 0i32 {
+        0i32
+    } else if scroll_max <= 0i32 {
+        inner_h
+    } else {
+        let vis = if ch > 8i32 { ch } else { 8i32 }
+        let kh = (inner_h * vis) / (vis + scroll_max * 9i32)
+        if kh < 12i32 { if inner_h < 12i32 { inner_h } else { 12i32 } }
+        else if kh > inner_h { inner_h }
+        else { kh }
+    }
+    let knob_off = if scroll_max <= 0i32 || inner_h <= knob_h {
+        0i32
+    } else {
+        ((inner_h - knob_h) * scroll_pos) / scroll_max
+    }
+    ScrollGeom {
+        sbx,
+        up_y,
+        track_y,
+        track_h,
+        down_y,
+        knob_y: track_y + 2i32 + knob_off,
+        knob_h,
+        size_x: sbx,
+        size_y: y + h - WIN_SB_H - 1i32,
+        size_w: WIN_SB_W,
+        size_h: WIN_SB_H,
     }
 }
 
@@ -187,8 +280,20 @@ pub fn draw_window_chrome(
     // Crisp outer Workbench 3.1 window bevel (NO drop shadow — pure Intuition 3.1!)
     draw_bevel_raised(mut fb, x, y, w, h, pal.bg, pal)
 
-    // Title bar (11px tall)
+    // Title bar (11px tall). Active Intuition drag bars carry subtle horizontal stripes.
     fill_rect(mut fb, x + 1i32, y + 1i32, w - 2i32, th - 1i32, title_bg)
+    let dx = x + w - 22i32
+    let zx = dx - 21i32
+    if active {
+        let stripe = darken_rgb(pal.blue)
+        let sy = y + 2i32
+        while sy < y + th - 1i32 {
+            if ((sy - y) & 1i32) == 0i32 {
+                draw_hline(mut fb, x + 20i32, sy, zx - (x + 20i32), stripe)
+            }
+            sy += 1i32
+        }
+    }
     draw_hline(mut fb, x + 1i32, y + th, w - 2i32, pal.shadow)
 
     // Close gadget (top-left 18x10): authentic vertical hollow box inside raised bevel
@@ -197,14 +302,12 @@ pub fn draw_window_chrome(
     draw_rect_outline(mut fb, x + 7i32, y + 3i32, 5i32, 5i32, mark)
 
     // Depth gadget (top-right 21x10): overlapping back square + white front square
-    let dx = x + w - 22i32
     draw_bevel_raised(mut fb, dx, y + 1i32, 21i32, th - 1i32, title_bg, pal)
     draw_rect_outline(mut fb, dx + 3i32, y + 2i32, 10i32, 5i32, mark)
     fill_rect(mut fb, dx + 7i32, y + 4i32, 10i32, 5i32, pal.hi)
     draw_rect_outline(mut fb, dx + 7i32, y + 4i32, 10i32, 5i32, mark)
 
     // Zoom gadget (left of depth gadget, 21x10): outer square + smaller inner top-left square
-    let zx = dx - 21i32
     draw_bevel_raised(mut fb, zx, y + 1i32, 21i32, th - 1i32, title_bg, pal)
     draw_rect_outline(mut fb, zx + 4i32, y + 2i32, 12i32, 7i32, mark)
     fill_rect(mut fb, zx + 5i32, y + 3i32, 6i32, 3i32, pal.hi)
@@ -215,52 +318,35 @@ pub fn draw_window_chrome(
     draw_text_clipped(mut fb, x + 24i32, y + 2i32, title, title_col, zx - 4i32, y + th)
 
     // Right vertical scrollbar (17px wide) + bottom horizontal scrollbar (9px tall)
-    let sb_w = 17i32
-    let sb_h = 9i32
+    let sb_w = WIN_SB_W
+    let sb_h = WIN_SB_H
     let cy = y + th + 1i32
     let ch = h - th - 2i32 - sb_h
     let cw = w - 3i32 - sb_w
+    let geom = window_scroll_geom(x, y, w, h, scroll_pos, scroll_max)
 
     // Inner client border lines (authentic crisp 1px black/white bevel)
     draw_vline(mut fb, x + 1i32, cy, ch, pal.shadow)
     draw_hline(mut fb, x + 1i32, cy + ch, cw + 1i32, pal.shine)
 
-    // Right scrollbar column
-    let sbx = x + w - sb_w - 1i32
-    let arrow_h = 10i32
-    let track_h = ch - arrow_h * 2i32
-    if track_h > 10i32 {
-        draw_bevel_sunken(mut fb, sbx, cy, sb_w, track_h, pal.bg, pal)
-        let inner_h = track_h - 4i32
-        let knob_h = if scroll_max <= 0i32 {
-            inner_h
-        } else {
-            let kh = (inner_h * ch) / (ch + scroll_max * 10i32)
-            if kh < 12i32 { 12i32 } else if kh > inner_h { inner_h } else { kh }
-        }
-        let knob_off = if scroll_max <= 0i32 {
-            0i32
-        } else {
-            ((inner_h - knob_h) * scroll_pos) / scroll_max
-        }
-        // Solid blue/grey proportional slider knob (exact WB 3.1 style!)
-        fill_rect(mut fb, sbx + 3i32, cy + 2i32 + knob_off, sb_w - 6i32, knob_h, title_bg)
+    // Right scrollbar: up arrow at top, proportional knob, down arrow above the size gadget
+    if geom.track_h > 10i32 {
+        draw_bevel_raised(mut fb, geom.sbx, geom.up_y, sb_w, WIN_ARROW_H, pal.bg, pal)
+        put_px(mut fb, geom.sbx + 8i32, geom.up_y + 3i32, pal.ink)
+        draw_hline(mut fb, geom.sbx + 7i32, geom.up_y + 4i32, 3i32, pal.ink)
+        draw_hline(mut fb, geom.sbx + 6i32, geom.up_y + 5i32, 5i32, pal.ink)
+        draw_hline(mut fb, geom.sbx + 5i32, geom.up_y + 6i32, 7i32, pal.ink)
 
-        // Up arrow gadget
-        let uy = cy + track_h
-        draw_bevel_raised(mut fb, sbx, uy, sb_w, arrow_h, pal.bg, pal)
-        put_px(mut fb, sbx + 8i32, uy + 3i32, pal.ink)
-        draw_hline(mut fb, sbx + 7i32, uy + 4i32, 3i32, pal.ink)
-        draw_hline(mut fb, sbx + 6i32, uy + 5i32, 5i32, pal.ink)
-        draw_hline(mut fb, sbx + 5i32, uy + 6i32, 7i32, pal.ink)
+        draw_bevel_sunken(mut fb, geom.sbx, geom.track_y, sb_w, geom.track_h, pal.bg, pal)
+        if geom.knob_h > 2i32 {
+            draw_bevel_raised(mut fb, geom.sbx + 2i32, geom.knob_y, sb_w - 4i32, geom.knob_h, title_bg, pal)
+        }
 
-        // Down arrow gadget
-        let dy0 = uy + arrow_h
-        draw_bevel_raised(mut fb, sbx, dy0, sb_w, arrow_h, pal.bg, pal)
-        draw_hline(mut fb, sbx + 5i32, dy0 + 3i32, 7i32, pal.ink)
-        draw_hline(mut fb, sbx + 6i32, dy0 + 4i32, 5i32, pal.ink)
-        draw_hline(mut fb, sbx + 7i32, dy0 + 5i32, 3i32, pal.ink)
-        put_px(mut fb, sbx + 8i32, dy0 + 6i32, pal.ink)
+        draw_bevel_raised(mut fb, geom.sbx, geom.down_y, sb_w, WIN_ARROW_H, pal.bg, pal)
+        draw_hline(mut fb, geom.sbx + 5i32, geom.down_y + 3i32, 7i32, pal.ink)
+        draw_hline(mut fb, geom.sbx + 6i32, geom.down_y + 4i32, 5i32, pal.ink)
+        draw_hline(mut fb, geom.sbx + 7i32, geom.down_y + 5i32, 3i32, pal.ink)
+        put_px(mut fb, geom.sbx + 8i32, geom.down_y + 6i32, pal.ink)
     }
 
     // Bottom horizontal scrollbar + left/right arrows + sizing corner gadget
@@ -287,11 +373,11 @@ pub fn draw_window_chrome(
     }
 
     // Bottom-right sizing gadget (classic WB 3.1 diagonal corner mark)
-    draw_bevel_raised(mut fb, sbx, by, sb_w, sb_h, pal.bg, pal)
-    put_px(mut fb, sbx + 12i32, by + 3i32, pal.ink)
-    draw_hline(mut fb, sbx + 11i32, by + 4i32, 2i32, pal.ink)
-    draw_hline(mut fb, sbx + 10i32, by + 5i32, 3i32, pal.ink)
-    draw_hline(mut fb, sbx + 9i32, by + 6i32, 4i32, pal.ink)
+    draw_bevel_raised(mut fb, geom.size_x, geom.size_y, geom.size_w, geom.size_h, pal.bg, pal)
+    put_px(mut fb, geom.size_x + 12i32, geom.size_y + 3i32, pal.ink)
+    draw_hline(mut fb, geom.size_x + 11i32, geom.size_y + 4i32, 2i32, pal.ink)
+    draw_hline(mut fb, geom.size_x + 10i32, geom.size_y + 5i32, 3i32, pal.ink)
+    draw_hline(mut fb, geom.size_x + 9i32, geom.size_y + 6i32, 4i32, pal.ink)
 }
 
 /// Draws an authentic 44x24 Workbench 3.1 4-colour icon + crisp black Topaz 8 label underneath.
@@ -472,7 +558,7 @@ pub fn draw_boot_sequence(mut fb: Vec<u32>, frame: u64, pal: Palette) {
         draw_bevel_raised(mut fb, 112i32, 86i32, 416i32, 82i32, pal.bg, pal)
         fill_rect(mut fb, 113i32, 87i32, 414i32, WIN_TITLE_H - 1i32, pal.blue)
         draw_hline(mut fb, 113i32, 87i32 + WIN_TITLE_H - 1i32, 414i32, pal.shadow)
-        draw_text(mut fb, 122i32, 88i32, "BloodBench release 3.1b  (ROM 40.68)", pal.title_ink)
+        draw_text(mut fb, 122i32, 88i32, "BloodBench release 3.1.0  (ROM 40.68)", pal.title_ink)
         draw_text(mut fb, 126i32, 108i32, "CPU: MC68EC020 AGA   2MB Chip + 8MB Fast", pal.ink)
         draw_text(mut fb, 126i32, 122i32, "Mounting BloodBench:  Games:  Posts:  RAM:", pal.ink)
         let prog = ((frame - 40u64) * 384u64) / 35u64

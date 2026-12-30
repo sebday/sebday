@@ -109,7 +109,7 @@ test "web desktop injects posts and personal icons into BloodBench" {
     assert os.windows.len() == 1u64
     assert os.windows[0u64].kind == amigabos.WIN_PREFS
     assert os.windows[0u64].x == 136i32
-    assert os.windows[0u64].y == 46i32
+    assert os.windows[0u64].y == 34i32
 
     // Normalized pointer mapping reaches full 0..639 x 0..255 range
     let st = State { shader_id: amigabos.SHADER_SHARP }

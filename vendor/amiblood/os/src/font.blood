@@ -17,7 +17,7 @@ pub fn glyph_bits(ch: u8) -> u64 {
         35u8 => 0x24247E247E242400u64, // '#'
         36u8 => 0x103C503814781000u64, // '$'
         37u8 => 0x62640810204C8C00u64, // '%'
-        38u8 => 0x3844384E84847A00u64, // '&'
+        38u8 => 0x384428544C4C3400u64, // '&'
         39u8 => 0x1818300000000000u64, // '\''
         40u8 => 0x0810202020100800u64, // '('
         41u8 => 0x2010080808102000u64, // ')'
@@ -43,7 +43,7 @@ pub fn glyph_bits(ch: u8) -> u64 {
         61u8 => 0x00007C007C000000u64, // '='
         62u8 => 0x4020100810204000u64, // '>'
         63u8 => 0x7884081010001000u64, // '?'
-        64u8 => 0x78849CA49C807800u64, // '@'
+        64u8 => 0x38449C545C403800u64, // '@'
         65u8 => 0x30488484FC848400u64, // 'A'
         66u8 => 0xF88484F88484F800u64, // 'B'
         67u8 => 0x7884808080847800u64, // 'C'
@@ -60,7 +60,7 @@ pub fn glyph_bits(ch: u8) -> u64 {
         78u8 => 0x84C4A4948C848400u64, // 'N'
         79u8 => 0x7884848484847800u64, // 'O'
         80u8 => 0xF88484F880808000u64, // 'P'
-        81u8 => 0x7884848494887400u64, // 'Q'
+        81u8 => 0x7884848494C87C00u64, // 'Q'
         82u8 => 0xF88484F890888400u64, // 'R'
         83u8 => 0x7884807804847800u64, // 'S'
         84u8 => 0xFE10101010101000u64, // 'T'
@@ -93,7 +93,7 @@ pub fn glyph_bits(ch: u8) -> u64 {
         111u8 => 0x0000788484847800u64, // 'o'
         112u8 => 0x0000F88484F88080u64, // 'p'
         113u8 => 0x00007C84847C0404u64, // 'q'
-        114u8 => 0x0000B8C480808000u64, // 'r'
+        114u8 => 0x0000B0C880808000u64, // 'r'
         115u8 => 0x00007C807804F800u64, // 's'
         116u8 => 0x2020782020241800u64, // 't'
         117u8 => 0x0000848484847C00u64, // 'u'
@@ -108,6 +108,13 @@ pub fn glyph_bits(ch: u8) -> u64 {
         126u8 => 0x54A8000000000000u64, // '~'
         _ => 0x7884081010001000u64,
     }
+}
+
+pub fn glyph_row(ch: u8, row: i32) -> u8 {
+    if row < 0i32 || row >= 8i32 { return 0u8 }
+    let bits = glyph_bits(ch)
+    let shift = ((7i32 - row) * 8i32).to_u64()
+    ((bits >> shift) & 0xFFu64).to_u8()
 }
 
 pub fn draw_char(mut fb: Vec<u32>, x: i32, y: i32, ch: u8, col: u32, clip_x1: i32, clip_y1: i32) {
@@ -150,4 +157,41 @@ pub fn draw_text(mut fb: Vec<u32>, x: i32, y: i32, s: str, col: u32) {
 // Workbench 3.1 uses crisp regular Topaz 8 (never smeared fake bold) for screenbar & titles.
 pub fn draw_text_bold(mut fb: Vec<u32>, x: i32, y: i32, s: str, col: u32, clip_x1: i32, clip_y1: i32) {
     draw_text_clipped(mut fb, x, y, s, col, clip_x1, clip_y1)
+}
+
+test "Topaz 8 covers printable ASCII with descenders and punctuation" {
+    assert glyph_bits(32u8) == 0u64
+    let ch = 33u8
+    while ch <= 126u8 {
+        assert glyph_bits(ch) != 0u64
+        let row = 0i32
+        while row < 8i32 {
+            assert (glyph_row(ch, row) & 1u8) == 0u8
+            row += 1i32
+        }
+        ch += 1u8
+    }
+    // Descenders sit on the last Topaz 8 row.
+    assert glyph_row(103u8, 7i32) != 0u8 // g
+    assert glyph_row(106u8, 7i32) != 0u8 // j
+    assert glyph_row(112u8, 7i32) != 0u8 // p
+    assert glyph_row(113u8, 7i32) != 0u8 // q
+    assert glyph_row(121u8, 7i32) != 0u8 // y
+    assert glyph_row(44u8, 7i32) != 0u8  // ,
+    assert glyph_row(59u8, 7i32) != 0u8  // ;
+    assert glyph_row(95u8, 7i32) != 0u8  // _
+    // Baseline capitals and punctuation stay above the descender row.
+    assert glyph_row(65u8, 7i32) == 0u8  // A
+    assert glyph_row(58u8, 7i32) == 0u8  // :
+    assert glyph_bits(45u8) != 0u64      // -
+    assert glyph_bits(47u8) != 0u64      // /
+    assert glyph_bits(40u8) != 0u64      // (
+    assert glyph_bits(41u8) != 0u64      // )
+    assert glyph_bits(91u8) != 0u64      // [
+    assert glyph_bits(93u8) != 0u64      // ]
+    assert glyph_bits(46u8) != 0u64      // .
+    assert glyph_bits(39u8) != 0u64      // '
+    assert glyph_bits(34u8) != 0u64      // "
+    assert glyph_row(103u8, 2i32) != 0u8
+    assert glyph_row(114u8, 2i32) != 0u8
 }

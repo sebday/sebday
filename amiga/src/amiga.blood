@@ -17,7 +17,6 @@ const TEX_W: u32 = 640u32
 const TEX_H: u32 = 256u32
 const PROG_SHARP: u32 = 1u32
 const PROG_CRT: u32 = 2u32
-const PROG_HD: u32 = 3u32
 const TEX_ID: u32 = 1u32
 const SND_CLICK: u32 = 1u32
 const SND_PAULA_BASE: u32 = 20u32
@@ -92,6 +91,7 @@ pub enum Msg {
     FetchAdf(Result<web.Reply, web.FetchErr>)
     FetchAdf2(Result<web.Reply, web.FetchErr>)
     DropAdf(Result<web.Reply, web.FetchErr>)
+    SysTheme(Result<web.Reply, web.FetchErr>)
 }
 
 fn clone_posts(posts: Vec<PostDoc>) -> Vec<PostDoc> {
@@ -465,7 +465,7 @@ fn map_ptr(s: State, nx: f32, ny: f32) -> (i32, i32) {
         let cx = u * 2.0f32 - 1.0f32
         let cy = v * 2.0f32 - 1.0f32
         let r2 = cx * cx + cy * cy
-        let k = 1.0f32 + 0.009f32 * r2 + 0.0015f32 * r2 * r2
+        let k = 1.0f32 + 0.007f32 * r2 + 0.001f32 * r2 * r2
         u = cx * k * 0.5f32 + 0.5f32
         v = cy * k * 0.5f32 + 0.5f32
     }
@@ -558,6 +558,10 @@ fn ascii_from_key(key: str, shift: bool) -> u8 {
     if key == "Backspace" { return 8u8 }
     if key == "ArrowUp" { return 1u8 }
     if key == "ArrowDown" { return 2u8 }
+    if key == "ArrowLeft" { return 3u8 }
+    if key == "ArrowRight" { return 4u8 }
+    if key == "PageUp" { return 5u8 }
+    if key == "PageDown" { return 6u8 }
     if key == " " || key == "Spacebar" { return 32u8 }
     if key.len() != 1u64 { return 0u8 }
     let c = key.byte(0u64)
@@ -668,7 +672,6 @@ fn present_fb(mut s: State, fb: [u32], mut cmds: web.Cmds<Msg>) {
         g.resize(css_w, css_h, 1.0f32)
         g.create_frag_program(PROG_SHARP, SHARP_FRAG)
         g.create_frag_program(PROG_CRT, CRT_FRAG)
-        g.create_frag_program(PROG_HD, HD_FRAG)
         g.create_texture_rgba(TEX_ID, TEX_W, TEX_H, rgba.view_of(), linear, false)
     } else {
         g.resize(css_w, css_h, 1.0f32)
@@ -681,8 +684,6 @@ fn present_fb(mut s: State, fb: [u32], mut cmds: web.Cmds<Msg>) {
     }
     let prog = if s.shader_id == amigabos.SHADER_CRT {
         PROG_CRT
-    } else if s.shader_id == amigabos.SHADER_HD {
-        PROG_HD
     } else {
         PROG_SHARP
     }
@@ -971,6 +972,21 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             s.load_err = ""
             finish_adf_fetch(mut s, move res, false, mut cmds)
         },
+        .SysTheme(res) => {
+            match move res {
+                .Ok(rep) => {
+                    let is_dark = rep.body.len() >= 1u64 && rep.body[0u64] == 100u8
+                    ensure_os(mut s)
+                    if s.os_handle != 0u64 {
+                        let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                        os.palette_id = if is_dark { amigabos.PAL_DARK } else { amigabos.PAL_LIGHT }
+                        let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                    }
+                },
+                .Err(_) => {},
+            }
+            cmds.skip_draw()
+        },
     }
 }
 
@@ -1018,6 +1034,8 @@ fn bind_amiga_keys(mut v: web.View<Msg>) {
     bind_key("k-dn", "ArrowDown", mut v)
     bind_key("k-lf", "ArrowLeft", mut v)
     bind_key("k-rt", "ArrowRight", mut v)
+    bind_key("k-pu", "PageUp", mut v)
+    bind_key("k-pd", "PageDown", mut v)
     bind_key("k-a", "a", mut v)
     bind_key("k-b", "b", mut v)
     bind_key("k-c", "c", mut v)
@@ -1118,6 +1136,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     v.on_fetch("adf-boot") { move res => .FetchAdf(move res) }
     v.on_fetch("adf-boot-2") { move res => .FetchAdf2(move res) }
     v.on_fetch("drop-adf") { move res => .DropAdf(move res) }
+    v.on_fetch("sys-theme") { move res => .SysTheme(move res) }
 
     v.div(class: "amiga-shell") { v =>
         v.attr("data-bw-no-ctx", "1")

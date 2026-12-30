@@ -1,4 +1,4 @@
-/// amigabos — Pure Blood Amiga BloodBench 3.1b Desktop OS (zero FFI, zero Fs/Stdio).
+/// amigabos — Pure Blood Amiga BloodBench 3.1.0 Desktop OS (zero FFI, zero Fs/Stdio).
 /// Renders a crisp 640x256 PAL HiRes Intuition desktop shared by `amiblood --os` and `sebday.dev/amiga/`.
 Package {
     name: "amigabos"

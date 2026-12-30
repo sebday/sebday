@@ -55,15 +55,15 @@ pub fn default_about_text() -> str {
     b.push_str("  10  Gifted a Psion 3a.\n")
     b.push_str("  12  Bought an HTML book on holiday in Wales.\n")
     b.push_str("  13  Bought my first PC.\n")
-    b.push_str("  42  Rebuilding the Amiga A1200 & BloodBench 3.1b in Blood.\n")
+    b.push_str("  42  Rebuilding the Amiga A1200 & BloodBench 3.1.0 in Blood.\n")
     try { b.to_str()? } catch { std.Malformed => "" }
 }
 
 pub fn default_amibench_text() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("ABOUT AMIBENCH / BLOODBENCH RELEASE 3.1b\n")
+    b.push_str("ABOUT AMIBENCH / BLOODBENCH RELEASE 3.1.0\n")
     b.push_str("====================================================================\n\n")
-    b.push_str("AmiBench (BloodBench release 3.1b) is a clean-room Amiga A1200\n")
+    b.push_str("AmiBench (BloodBench release 3.1.0) is a clean-room Amiga A1200\n")
     b.push_str("desktop environment and full hardware emulator written from scratch\n")
     b.push_str("in Blood.\n\n")
     b.push_str("THE STACK\n")
@@ -89,7 +89,7 @@ pub fn default_amibench_text() -> str {
 
 pub fn default_readme_text() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("WELCOME TO BLOODBENCH RELEASE 3.1b\n")
+    b.push_str("WELCOME TO BLOODBENCH RELEASE 3.1.0\n")
     b.push_str("====================================================================\n\n")
     b.push_str("Everything you are looking at is written in pure Blood.\n\n")
     b.push_str("CONTROLS\n")
@@ -210,6 +210,17 @@ pub fn Vfs.delete_ram(mut vfs: Vfs, name: str) -> bool {
     }
     vfs.entries = move out
     found
+}
+
+pub fn Vfs.copy_to_ram(mut vfs: Vfs, src_vol: str, src_name: str, dst_name: str) -> bool {
+    match vfs.find(src_vol, src_name) {
+        .Some(idx) => {
+            let body = vfs.entries[idx].content.clone()
+            vfs.write_ram_file(dst_name.clone(), body)
+            true
+        },
+        .None => false,
+    }
 }
 
 pub fn Vfs.find(vfs: Vfs, volume: str, name: str) -> Option<u64> {
