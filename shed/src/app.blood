@@ -82,8 +82,8 @@ fn look_from(mut s: State, cam: Vec3, tgt: Vec3, instant: bool) {
 fn apply_view(mut s: State, vid: u8, instant: bool) {
     s.view_id = vid
     if vid == 0u8 {
-        // Kitchen doorway view
-        look_from(mut s, v3(0.24f32, 1.48f32, -0.48f32), v3(1.95f32, 1.05f32, -2.35f32), instant)
+        // Default Kitchen cutaway hero view
+        look_from(mut s, v3(-0.66f32, 1.67f32, 0.06f32), v3(2.09f32, 0.69f32, -2.15f32), instant)
         s.hide_ceil = false
     } else if vid == 1u8 {
         // Desk alcove / RC bench
