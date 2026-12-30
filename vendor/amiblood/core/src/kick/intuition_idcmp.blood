@@ -68,20 +68,69 @@ priv fn idcmp_hit_gadget(mut bus: Bus, win: u32, mx: i32, my: i32) -> u32 {
 
 @overflow(wrap)
 pub fn keymap_raw_to_vanilla(code: u8) -> u8 {
+    keymap_raw_to_ascii(code, 0u16)
+}
+
+// US default keymap. Qualifier bits are the public IEQUALIFIER_LSHIFT/RSHIFT/CAPSLOCK values.
+@overflow(wrap)
+pub fn keymap_raw_to_ascii(code: u8, qual: u16) -> u8 {
+    if (code & 0x80u8) != 0u8 { return 0u8 }
     let c = code & 0x7Fu8
+    let shift = (qual & 0x0003u16) != 0u16
+    let caps = (qual & 0x0004u16) != 0u16
+    let upper = if caps { !shift } else { shift }
     if c == 0x40u8 { return 32u8 }
     if c == 0x41u8 { return 8u8 }
-    if c == 0x44u8 { return 13u8 }
+    if c == 0x42u8 { return 9u8 }
+    if c == 0x43u8 || c == 0x44u8 { return 13u8 }
     if c == 0x45u8 { return 27u8 }
+    if c == 0x46u8 { return 127u8 }
+    // Keypad digits and operators stay unshifted.
+    if c == 0x0Fu8 { return 48u8 }
+    if c == 0x3Cu8 { return 46u8 }
+    if c == 0x4Au8 { return 45u8 }
+    if c == 0x5Eu8 { return 40u8 }
+    if c == 0x5Du8 { return 41u8 }
+    if c == 0x5Cu8 { return 47u8 }
+    if c == 0x5Bu8 { return 42u8 }
+    let pad: [u8; 3] = [49u8, 50u8, 51u8]
+    if c >= 0x1Du8 && c <= 0x1Fu8 { return pad[(c - 0x1Du8).to_u64()] }
+    let pad2: [u8; 3] = [52u8, 53u8, 54u8]
+    if c >= 0x2Du8 && c <= 0x2Fu8 { return pad2[(c - 0x2Du8).to_u64()] }
+    let pad3: [u8; 3] = [55u8, 56u8, 57u8]
+    if c >= 0x3Du8 && c <= 0x3Fu8 { return pad3[(c - 0x3Du8).to_u64()] }
     // US row: `1234567890-=\
-    let digits: [u8; 13] = [96u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 48u8, 45u8, 61u8]
-    if c <= 0x0Cu8 { return digits[c.to_u64()] }
+    let digits: [u8; 14] = [96u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 48u8, 45u8, 61u8, 92u8]
+    let digits_s: [u8; 14] = [126u8, 33u8, 64u8, 35u8, 36u8, 37u8, 94u8, 38u8, 42u8, 40u8, 41u8, 95u8, 43u8, 124u8]
+    if c <= 0x0Du8 {
+        if shift { return digits_s[c.to_u64()] }
+        return digits[c.to_u64()]
+    }
     let qrow: [u8; 10] = [113u8, 119u8, 101u8, 114u8, 116u8, 121u8, 117u8, 105u8, 111u8, 112u8]
-    if c >= 0x10u8 && c <= 0x19u8 { return qrow[(c - 0x10u8).to_u64()] }
+    if c >= 0x10u8 && c <= 0x19u8 {
+        let ch = qrow[(c - 0x10u8).to_u64()]
+        if upper { return ch - 32u8 }
+        return ch
+    }
+    if c == 0x1Au8 { return if shift { 123u8 } else { 91u8 } }
+    if c == 0x1Bu8 { return if shift { 125u8 } else { 93u8 } }
     let arow: [u8; 9] = [97u8, 115u8, 100u8, 102u8, 103u8, 104u8, 106u8, 107u8, 108u8]
-    if c >= 0x20u8 && c <= 0x28u8 { return arow[(c - 0x20u8).to_u64()] }
+    if c >= 0x20u8 && c <= 0x28u8 {
+        let ch = arow[(c - 0x20u8).to_u64()]
+        if upper { return ch - 32u8 }
+        return ch
+    }
+    if c == 0x29u8 { return if shift { 58u8 } else { 59u8 } }
+    if c == 0x2Au8 { return if shift { 34u8 } else { 39u8 } }
     let zrow: [u8; 7] = [122u8, 120u8, 99u8, 118u8, 98u8, 110u8, 109u8]
-    if c >= 0x31u8 && c <= 0x37u8 { return zrow[(c - 0x31u8).to_u64()] }
+    if c >= 0x31u8 && c <= 0x37u8 {
+        let ch = zrow[(c - 0x31u8).to_u64()]
+        if upper { return ch - 32u8 }
+        return ch
+    }
+    if c == 0x38u8 { return if shift { 60u8 } else { 44u8 } }
+    if c == 0x39u8 { return if shift { 62u8 } else { 46u8 } }
+    if c == 0x3Au8 { return if shift { 63u8 } else { 47u8 } }
     0u8
 }
 

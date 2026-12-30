@@ -162,6 +162,7 @@ pub fn dos_mount_boot(mut bus: Bus) {
         cur = dos_lock_new(mut bus, vol, key, ACCESS_READ.to_u32())
         dos_ws_w32(mut bus, DOS_W_CURLOCK, cur)
     }
+    exec_bind_cli_handles(mut bus, cur, dos_ws_r32(mut bus, DOS_W_INPUT), dos_ws_r32(mut bus, DOS_W_OUTPUT))
 }
 
 priv fn dos_copy_bytes(mut bus: Bus, dest: u32, src: [u8]) {
@@ -410,12 +411,105 @@ priv fn dos_fallback_exe(mut bus: Bus) -> u32 {
     seg
 }
 
+priv fn dos_arg_len(mut bus: Bus) -> u32 {
+    let ptr = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+    if ptr == 0u32 { return 0u32 }
+    let n = 0u32
+    while n < 252u32 {
+        let b = bus.read8(ptr + n)
+        n += 1u32
+        // CLI argument length includes the terminating linefeed.
+        if b == 10u8 || b == 0u8 { break }
+    }
+    n
+}
+
+// BCPL commands start with movea.l d16(a2),a4 and call the global vector in a5.
+// BloodKick has no BCPL runtime, so those hunks cannot run as assembler.
+priv fn dos_seg_is_bcpl(mut bus: Bus, seg: u32) -> bool {
+    let entry = dos_seg_entry(seg)
+    if bus.read16(entry) != 0x286Au16 { return false }
+    let i = 2u32
+    while i < 16u32 {
+        if bus.read16(entry + i) == 0x4E95u16 { return true }
+        i += 2u32
+    }
+    false
+}
+
 priv fn dos_start_seg(mut cpu: Cpu, mut bus: Bus, seg: u32) -> u32 {
+    dos_ensure(mut bus)
+    // CLI entry: A0 = argument string, D0 = length including linefeed, A1 = 0.
+    cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+    cpu.d[0u64] = dos_arg_len(mut bus)
+    cpu.a[1u64] = 0u32
     cpu.a[6u64] = BK_DOS_BASE
     cpu.a[7u64] -= 4u32
     bus.write32(cpu.a[7u64], BK_DOS_NEXT)
     cpu.pc = dos_seg_entry(seg)
     20u32
+}
+
+// NDK SplitName(name, separator, buf, oldpos, size): copy the next component
+// and return the index after the separator, or -1 when it is absent.
+priv fn dos_split_name(mut bus: Bus, name_ptr: u32, sep: u8, buf: u32, oldpos: i32, size: i32) -> i32 {
+    if name_ptr == 0u32 || buf == 0u32 || size <= 0i32 { return -1i32 }
+    let name = dos_cstr(mut bus, name_ptr)
+    let start = if oldpos < 0i32 { 0u64 } else { oldpos.to_u64() }
+    if start > name.len() { return -1i32 }
+    let i = start
+    let n = 0i32
+    while i < name.len() && name.byte(i) != sep {
+        if n + 1i32 < size {
+            bus.write8(buf + n.to_u32(), name.byte(i))
+        }
+        n += 1i32
+        i += 1u64
+    }
+    let term = if n < size { n } else { size - 1i32 }
+    bus.write8(buf + term.to_u32(), 0u8)
+    if i >= name.len() || name.byte(i) != sep { return -1i32 }
+    (i + 1u64).to_i32()
+}
+
+priv fn dos_fh_path(mut bus: Bus, bptr: u32) -> str {
+    let slot = dos_fh_slot(mut bus, bptr << 2u32)
+    if slot == 0u32 || slot == 0xFFFFFFFEu32 { return "" }
+    let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+    let vol = dos_ws_r32(mut bus, base + 8u32)
+    let key = dos_ws_r32(mut bus, base + 12u32)
+    let parts = Vec.new<str>()
+    let walk = key
+    let root = if vol == DOS_VOL_RAM { 0u32 } else { dos_vol_root(mut bus, vol) }
+    let guard = 0u32
+    while walk != 0u32 && walk != root && guard < 16u32 {
+        let name = if vol == DOS_VOL_RAM { dos_ram_name(mut bus, walk) } else { dos_entry_name(mut bus, vol, walk) }
+        if name.len() == 0u64 { break }
+        parts.push(name)
+        walk = if vol == DOS_VOL_RAM { dos_ram_parent(mut bus, walk) } else { dos_entry_parent(mut bus, vol, walk) }
+        guard += 1u32
+    }
+    let prefix = if vol == DOS_VOL_RAM {
+        "RAM:".clone()
+    } else if vol == DOS_VOL_DF1 {
+        "DF1:".clone()
+    } else if vol == DOS_VOL_DH0 {
+        "DH0:".clone()
+    } else {
+        "DF0:".clone()
+    }
+    let out = std.bytes.Bytes.new()
+    let pi = 0u64
+    while pi < prefix.len() { out.push_byte(prefix.byte(pi)); pi += 1u64 }
+    let idx = parts.len()
+    while idx > 0u64 {
+        idx -= 1u64
+        let part = parts[idx]
+        let k = 0u64
+        while k < part.len() { out.push_byte(part.byte(k)); k += 1u64 }
+        if idx > 0u64 { out.push_byte(47u8) }
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
 }
 
 pub fn dos_boot(mut cpu: Cpu, mut bus: Bus) -> u32 {
@@ -478,7 +572,14 @@ pub fn dos_boot(mut cpu: Cpu, mut bus: Bus) -> u32 {
         }
         dos_set_args(mut bus, args)
         let seg = dos_launch_name(mut bus, target)
-        if seg != 0u32 { return dos_start_seg(mut cpu, mut bus, seg) }
+        if seg != 0u32 {
+            if dos_seg_is_bcpl(mut bus, seg) {
+                let _ = dos_unloadseg(mut bus, seg)
+                dos_ws_w32(mut bus, DOS_W_LAUNCHED, 0u32)
+                continue
+            }
+            return dos_start_seg(mut cpu, mut bus, seg)
+        }
     }
     if dos_ws_r32(mut bus, DOS_W_LAUNCHED) == 0u32 {
         let seg = dos_fallback_exe(mut bus)
@@ -802,6 +903,28 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             // Basic formatter: count the format string and ignore most conversions.
             let fmt = dos_cstr(mut bus, cpu.d[1u64])
             cpu.d[0u64] = fmt.len().to_u32()
+            12u32
+        },
+        TRAP_DOS_SPLITNAME2 => {
+            cpu.d[0u64] = dos_split_name(mut bus, cpu.d[1u64], cpu.d[2u64].to_u8(), cpu.d[3u64], cpu.d[4u64].to_i32(), cpu.d[5u64].to_i32()).to_u32()
+            16u32
+        },
+        TRAP_DOS_NAMEFROMFH2 => {
+            let path = dos_fh_path(mut bus, cpu.d[1u64])
+            let buf = cpu.d[2u64]
+            let len = cpu.d[3u64]
+            if buf == 0u32 || len == 0u32 || path.len() + 1u64 > len.to_u64() {
+                cpu.d[0u64] = 0u32
+                dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+                return 12u32
+            }
+            let i = 0u64
+            while i < path.len() {
+                bus.write8(buf + i.to_u32(), path.byte(i))
+                i += 1u64
+            }
+            bus.write8(buf + path.len().to_u32(), 0u8)
+            cpu.d[0u64] = DOS_TRUE
             12u32
         },
         TRAP_DOS_ASSIGNLOCK2 => {

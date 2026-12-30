@@ -217,6 +217,92 @@ fn setup_lores_line(mut bus: Bus) {
     bus.custom.bplpt[1u64] = 0x4100u32
 }
 
+test "copper midline split keeps start-of-line bitplane setup" {
+    let bus = custom_bus()
+    // Snapshot starts with bitplanes off. Copper enables a 1-plane screen, then
+    // splits COLOR00 mid-line. The playfield must still fetch after the rewind.
+    bus.custom.bplcon0 = 0u16
+    bus.custom.dmacon = DMA_MASTER | DMA_BPL | DMA_COPPER
+    bus.custom.diwstrt = 0x2C81u16
+    bus.custom.diwstop = 0x2CC1u16
+    bus.custom.ddfstrt = 0x0038u16
+    bus.custom.ddfstop = 0x00D0u16
+    bus.chip[0x4000u64] = 0x80u8
+    bus.custom.aga_rgb[1u64] = 0x0000FF00u32
+    // MOVE BPLCON0,$1200; MOVE BPL1PTH,$0000; MOVE BPL1PTL,$4000; MOVE COLOR01 green
+    // WAIT line 60 hp=$8E; MOVE COLOR00 blue; end
+    bus.write16(0x2000u32, 0x0100u16)
+    bus.write16(0x2002u32, 0x1200u16)
+    bus.write16(0x2004u32, 0x00E0u16)
+    bus.write16(0x2006u32, 0x0000u16)
+    bus.write16(0x2008u32, 0x00E2u16)
+    bus.write16(0x200Au32, 0x4000u16)
+    bus.write16(0x200Cu32, 0x0182u16)
+    bus.write16(0x200Eu32, 0x00F0u16)
+    bus.write16(0x2010u32, 0x3C8Fu16)
+    bus.write16(0x2012u32, 0xFFFEu16)
+    bus.write16(0x2014u32, 0x0180u16)
+    bus.write16(0x2016u32, 0x000Fu16)
+    bus.write16(0x2018u32, 0xFFFFu16)
+    bus.write16(0x201Au32, 0xFFFEu16)
+    bus.write16(0xDFF080u32, 0x0000u16)
+    bus.write16(0xDFF082u32, 0x2000u16)
+    bus.write16(0xDFF096u32, 0x8380u16)
+    bus.write16(0xDFF088u32, 0x0000u16)
+    bus.custom.vpos = 60u32
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    let row = (60u64 - 44u64) * FB_W
+    assert bus.custom.fb[row] == 0xFF00FF00u32
+}
+
+test "hires DDF $38/$CC fetches a 40-word line" {
+    let bus = custom_bus()
+    // Cannon Fodder and Syndicate program hires DDFSTRT $38 / DDFSTOP $CC
+    // against an 80-byte bitmap. The fetch has to cover those 40 words.
+    bus.custom.vpos = 60u32
+    bus.custom.dmacon = DMA_MASTER | DMA_BPL
+    bus.custom.bplcon0 = 0x9000u16
+    bus.custom.diwstrt = 0x2C81u16
+    bus.custom.diwstop = 0x2CC1u16
+    bus.custom.ddfstrt = 0x0038u16
+    bus.custom.ddfstop = 0x00CCu16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.bpl1mod = 0i16
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 80u32
+    // Standard hires $3C/$D4 is still 40 words.
+    bus.custom.ddfstrt = 0x003Cu16
+    bus.custom.ddfstop = 0x00D4u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 80u32
+}
+
+test "bitplane DMA advances pointers above the framebuffer" {
+    let bus = custom_bus()
+    // Display window starts on line 40. Lines 40..43 are above the 256-line
+    // framebuffer, but they still fetch 20 lores words and must advance BPL1PT.
+    bus.custom.dmacon = DMA_MASTER | DMA_BPL
+    bus.custom.bplcon0 = 0x1200u16
+    bus.custom.diwstrt = 0x2881u16
+    bus.custom.diwstop = 0x2CC1u16
+    bus.custom.ddfstrt = 0x0038u16
+    bus.custom.ddfstop = 0x00D0u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.bpl1mod = 0i16
+    let line = 40u32
+    while line < 44u32 {
+        bus.custom.vpos = line
+        bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+        line = line + 1u32
+    }
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 4u32 * 40u32
+    bus.custom.vpos = 44u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 5u32 * 40u32
+}
+
 test "copper horizontal wait splits color00 mid scanline" {
     let bus = custom_bus()
     // MOVE COLOR00 red, WAIT line 60 hp=$8E, MOVE COLOR00 blue, end.

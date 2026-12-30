@@ -30,10 +30,15 @@ pub const BK_KEYMAP_BASE: u32    = 0x0000B800u32 // $B7D0..$B822
 pub const BK_DISKFONT_BASE: u32  = 0x0000BA00u32 // $B9DC..$BA22
 pub const BK_MATHFFP_BASE: u32   = 0x0000BC00u32 // $BBA0..$BC22
 pub const BK_MATHIEEE_BASE: u32  = 0x0000BE00u32 // $BDA0..$BE22
+// mathtrans sits between mathieeesingbas and Topaz 8 at $C000.
+pub const BK_MATHTRANS_BASE: u32 = 0x0000BF00u32 // $BE82..$BF22
 pub const BK_SCSI_DEV: u32       = 0x0000C600u32 // $C5D6..$C622
 pub const BK_INPUT_DEV: u32      = 0x0000C700u32 // $C6D6..$C722
 pub const BK_KBD_DEV: u32        = 0x0000C800u32 // $C7D6..$C822
 pub const BK_GAMEPORT_DEV: u32   = 0x0000C900u32 // $C8D6..$C922
+pub const BK_CONSOLE_DEV: u32    = 0x0000CA00u32 // $C9D0..$CA22, includes RawKeyConvert at -48
+pub const BK_SERIAL_DEV: u32     = 0x0000CB00u32 // $CAD6..$CB22
+pub const BK_DEV_NAMES: u32      = 0x0000A500u32
 pub const BK_M5_NAMES: u32       = 0x00009F40u32
 pub const BK_DOS_BASE: u32       = 0x00009100u32 // $8D40..$9140
 pub const BK_INTUI_BASE: u32     = 0x00009400u32 // $9310..$9440
@@ -43,7 +48,12 @@ pub const BK_TD_DEV: u32         = 0x00009900u32 // $98D6..$9922
 pub const BK_CIAA_RES: u32       = 0x00009A00u32 // $99E8..$9A54
 pub const BK_CIAB_RES: u32       = 0x00009B00u32 // $9AE8..$9B54
 pub const BK_EXP_BASE: u32       = 0x00009C00u32 // $9BC4..$9C40
-pub const BK_THIS_TASK: u32      = 0x00009C80u32
+// Boot CLI process sits above the DOS workspace and below the bootblock copy.
+// A bare Task is only 92 bytes, so pr_CLI at offset 172 would overlap trackdisk.
+pub const BK_THIS_TASK: u32      = 0x0000F600u32
+pub const BK_BOOT_CLI: u32       = 0x0000F700u32
+pub const BK_PROCESS_SIZE: u32   = 228u32
+pub const BK_CLI_SIZE: u32       = 64u32
 pub const BK_TD_IOREQ: u32       = 0x00009D00u32
 pub const BK_CHIP_MH: u32        = 0x00009D40u32
 pub const BK_FAST_MH: u32        = 0x00009D80u32
@@ -187,6 +197,8 @@ pub const TRAP_GFX_OWNBLIT: u16      = 0x168u16
 pub const TRAP_GFX_DISOWNBLIT: u16   = 0x169u16
 pub const TRAP_GFX_VBEAMPOS: u16     = 0x16Au16
 pub const TRAP_GFX_WAITBOVP: u16     = 0x16Bu16
+pub const TRAP_GFX_SETCHIPREV: u16   = 0x16Cu16
+pub const TRAP_GFX_SCROLLRASTER: u16 = 0x223u16
 // Milestone 1 aliases kept so existing LVO installs and tests keep compiling.
 pub const TRAP_GFX_LOADVIEW_OLD: u16 = 0x030u16
 pub const TRAP_GFX_WAITTOF_OLD: u16  = 0x031u16
@@ -219,6 +231,8 @@ pub const TRAP_LAYERS_WHICHLAYER: u16     = 0x18Eu16
 pub const TRAP_EXEC_ADDTASK: u16     = 0x190u16
 pub const TRAP_EXEC_REMTASK: u16     = 0x191u16
 pub const TRAP_EXEC_SETTASKPRI: u16  = 0x192u16
+pub const TRAP_EXEC_SUPERSTATE: u16  = 0x193u16
+pub const TRAP_EXEC_USERSTATE: u16   = 0x194u16
 
 pub const TRAP_INTUI_OPENSCREEN: u16     = 0x1A0u16
 pub const TRAP_INTUI_OPENSCREENTAGS: u16 = 0x1A1u16
@@ -251,12 +265,18 @@ pub const TRAP_INTUI_PRINTITEXT: u16     = 0x1BBu16
 pub const TRAP_INTUI_DRAWIMAGE: u16      = 0x1BCu16
 pub const TRAP_INTUI_EASYREQUEST: u16    = 0x1BDu16
 pub const TRAP_INTUI_AUTOREQUEST: u16    = 0x1BEu16
+pub const TRAP_INTUI_GETSCREENDATA: u16  = 0x1BFu16
+pub const TRAP_INTUI_TEXTLENGTH: u16     = 0x224u16
 
 pub const TRAP_SCSI_BEGINIO: u16     = 0x1C0u16
 pub const TRAP_SCSI_ABORTIO: u16     = 0x1C1u16
 pub const TRAP_INPUT_BEGINIO: u16    = 0x1C2u16
 pub const TRAP_KBD_BEGINIO: u16      = 0x1C3u16
 pub const TRAP_GAMEPORT_BEGINIO: u16 = 0x1C4u16
+pub const TRAP_CONSOLE_BEGINIO: u16  = 0x1C5u16
+pub const TRAP_SERIAL_BEGINIO: u16   = 0x1C6u16
+pub const TRAP_CONSOLE_CDINPUT: u16  = 0x221u16
+pub const TRAP_CONSOLE_RAWKEY: u16   = 0x222u16
 
 pub const TRAP_GT_GETVISUAL: u16     = 0x1D0u16
 pub const TRAP_GT_FREEVISUAL: u16    = 0x1D1u16
@@ -301,6 +321,25 @@ pub const TRAP_IEEE_MUL: u16   = 0x208u16
 pub const TRAP_IEEE_DIV: u16   = 0x209u16
 pub const TRAP_IEEE_FLOOR: u16 = 0x20Au16
 pub const TRAP_IEEE_CEIL: u16  = 0x20Bu16
+
+// mathtrans.library LVOs from the public mathtrans_lib.fd table.
+pub const TRAP_TRANS_ATAN: u16   = 0x210u16
+pub const TRAP_TRANS_SIN: u16    = 0x211u16
+pub const TRAP_TRANS_COS: u16    = 0x212u16
+pub const TRAP_TRANS_TAN: u16    = 0x213u16
+pub const TRAP_TRANS_SINCOS: u16 = 0x214u16
+pub const TRAP_TRANS_SINH: u16   = 0x215u16
+pub const TRAP_TRANS_COSH: u16   = 0x216u16
+pub const TRAP_TRANS_TANH: u16   = 0x217u16
+pub const TRAP_TRANS_EXP: u16    = 0x218u16
+pub const TRAP_TRANS_LOG: u16    = 0x219u16
+pub const TRAP_TRANS_POW: u16    = 0x21Au16
+pub const TRAP_TRANS_SQRT: u16   = 0x21Bu16
+pub const TRAP_TRANS_TIEEE: u16  = 0x21Cu16
+pub const TRAP_TRANS_FIEEE: u16  = 0x21Du16
+pub const TRAP_TRANS_ASIN: u16   = 0x21Eu16
+pub const TRAP_TRANS_ACOS: u16   = 0x21Fu16
+pub const TRAP_TRANS_LOG10: u16  = 0x220u16
 
 // dos.library & intuition.library traps
 pub const TRAP_DOS_DELAY: u16        = 0x040u16
@@ -348,6 +387,8 @@ pub const TRAP_DOS_VPRINTF2: u16     = 0x11Au16
 pub const TRAP_DOS_ASSIGNLOCK2: u16  = 0x11Bu16
 pub const TRAP_DOS_BOOT2: u16        = 0x11Cu16
 pub const TRAP_DOS_NEXT2: u16        = 0x11Du16
+pub const TRAP_DOS_SPLITNAME2: u16   = 0x11Eu16
+pub const TRAP_DOS_NAMEFROMFH2: u16  = 0x11Fu16
 pub const TRAP_INTUI_BEEP: u16       = 0x050u16
 
 // timer.device
@@ -426,6 +467,9 @@ pub const LIB_SCSI: u16 = 19u16
 pub const LIB_INPUT: u16 = 20u16
 pub const LIB_KBD: u16 = 21u16
 pub const LIB_GAMEPORT: u16 = 22u16
+pub const LIB_MATHTRANS: u16 = 23u16
+pub const LIB_CONSOLE: u16 = 24u16
+pub const LIB_SERIAL: u16 = 25u16
 
 @derive(Copy)
 pub struct UnimplTrap {
@@ -716,10 +760,13 @@ pub fn bk_lib_id_from_base(base: u32) -> u16 {
     else if base == BK_DISKFONT_BASE { LIB_DISKFONT }
     else if base == BK_MATHFFP_BASE { LIB_MATHFFP }
     else if base == BK_MATHIEEE_BASE { LIB_MATHIEEE }
+    else if base == BK_MATHTRANS_BASE { LIB_MATHTRANS }
     else if base == BK_SCSI_DEV { LIB_SCSI }
     else if base == BK_INPUT_DEV { LIB_INPUT }
     else if base == BK_KBD_DEV { LIB_KBD }
     else if base == BK_GAMEPORT_DEV { LIB_GAMEPORT }
+    else if base == BK_CONSOLE_DEV { LIB_CONSOLE }
+    else if base == BK_SERIAL_DEV { LIB_SERIAL }
     else { 0u16 }
 }
 
@@ -742,10 +789,13 @@ pub fn bk_lib_name(lib_id: u16) -> str {
     else if lib_id == LIB_DISKFONT { "diskfont.library" }
     else if lib_id == LIB_MATHFFP { "mathffp.library" }
     else if lib_id == LIB_MATHIEEE { "mathieeesingbas.library" }
+    else if lib_id == LIB_MATHTRANS { "mathtrans.library" }
     else if lib_id == LIB_SCSI { "scsi.device" }
     else if lib_id == LIB_INPUT { "input.device" }
     else if lib_id == LIB_KBD { "keyboard.device" }
     else if lib_id == LIB_GAMEPORT { "gameport.device" }
+    else if lib_id == LIB_CONSOLE { "console.device" }
+    else if lib_id == LIB_SERIAL { "serial.device" }
     else { "unknown" }
 }
 
@@ -768,7 +818,7 @@ priv fn bk_decode_lvo(mut bus: Bus, cpu: Cpu) -> (u16, u16, u32) {
         } else if ret >= 6u32 && bus.read16(ret - 6u32) == 0x4EB9u16 {
             let target = bus.read32(ret - 4u32)
             caller = ret - 6u32
-            let bases: [u32; 22] = [BK_EXEC_BASE, BK_GFX_BASE, BK_DOS_BASE, BK_INTUI_BASE, BK_UTIL_BASE, BK_TIMER_DEV, BK_TD_DEV, BK_CIAA_RES, BK_CIAB_RES, BK_EXP_BASE, BK_DISK_RES, BK_LAYERS_BASE, BK_GADTOOLS_BASE, BK_ICON_BASE, BK_KEYMAP_BASE, BK_DISKFONT_BASE, BK_MATHFFP_BASE, BK_MATHIEEE_BASE, BK_SCSI_DEV, BK_INPUT_DEV, BK_KBD_DEV, BK_GAMEPORT_DEV]
+            let bases: [u32; 25] = [BK_EXEC_BASE, BK_GFX_BASE, BK_DOS_BASE, BK_INTUI_BASE, BK_UTIL_BASE, BK_TIMER_DEV, BK_TD_DEV, BK_CIAA_RES, BK_CIAB_RES, BK_EXP_BASE, BK_DISK_RES, BK_LAYERS_BASE, BK_GADTOOLS_BASE, BK_ICON_BASE, BK_KEYMAP_BASE, BK_DISKFONT_BASE, BK_MATHFFP_BASE, BK_MATHIEEE_BASE, BK_MATHTRANS_BASE, BK_SCSI_DEV, BK_INPUT_DEV, BK_KBD_DEV, BK_GAMEPORT_DEV, BK_CONSOLE_DEV, BK_SERIAL_DEV]
             for b in bases {
                 if target < b && (b - target) <= 1024u32 && ((b - target) % 6u32) == 0u32 {
                     lib_id = bk_lib_id_from_base(b)
@@ -863,6 +913,7 @@ fn setup_m5_libraries(mut bus: Bus) {
     fill_noop_table(mut bus, BK_DISKFONT_BASE, 36u32)
     fill_noop_table(mut bus, BK_MATHFFP_BASE, 96u32)
     fill_noop_table(mut bus, BK_MATHIEEE_BASE, 96u32)
+    fill_noop_table(mut bus, BK_MATHTRANS_BASE, 126u32)
     fill_noop_table(mut bus, BK_SCSI_DEV, 42u32)
     fill_noop_table(mut bus, BK_INPUT_DEV, 42u32)
     fill_noop_table(mut bus, BK_KBD_DEV, 42u32)
@@ -920,6 +971,25 @@ fn setup_m5_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_MATHIEEE_BASE, 96u32, TRAP_IEEE_CEIL)
     init_library_node(mut bus, BK_MATHIEEE_BASE, BK_M5_NAMES + 82u32, 40u16, 68u16, 96u16, 34u16)
 
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 30u32, TRAP_TRANS_ATAN)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 36u32, TRAP_TRANS_SIN)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 42u32, TRAP_TRANS_COS)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 48u32, TRAP_TRANS_TAN)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 54u32, TRAP_TRANS_SINCOS)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 60u32, TRAP_TRANS_SINH)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 66u32, TRAP_TRANS_COSH)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 72u32, TRAP_TRANS_TANH)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 78u32, TRAP_TRANS_EXP)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 84u32, TRAP_TRANS_LOG)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 90u32, TRAP_TRANS_POW)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 96u32, TRAP_TRANS_SQRT)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 102u32, TRAP_TRANS_TIEEE)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 108u32, TRAP_TRANS_FIEEE)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 114u32, TRAP_TRANS_ASIN)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 120u32, TRAP_TRANS_ACOS)
+    install_lvo(mut bus, BK_MATHTRANS_BASE, 126u32, TRAP_TRANS_LOG10)
+    init_library_node(mut bus, BK_MATHTRANS_BASE, BK_M5_NAMES + 164u32, 40u16, 68u16, 126u16, 34u16)
+
     install_lvo(mut bus, BK_SCSI_DEV, 30u32, TRAP_SCSI_BEGINIO)
     install_lvo(mut bus, BK_SCSI_DEV, 36u32, TRAP_SCSI_ABORTIO)
     init_library_node(mut bus, BK_SCSI_DEV, BK_M5_NAMES + 106u32, 40u16, 68u16, 42u16, 34u16)
@@ -939,6 +1009,19 @@ fn setup_m5_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_GAMEPORT_DEV, 36u32, TRAP_SCSI_ABORTIO)
     init_library_node(mut bus, BK_GAMEPORT_DEV, BK_M5_NAMES + 148u32, 40u16, 68u16, 42u16, 34u16)
     bus.write8(BK_GAMEPORT_DEV + 8u32, 3u8)
+
+    fill_noop_table(mut bus, BK_CONSOLE_DEV, 48u32)
+    fill_noop_table(mut bus, BK_SERIAL_DEV, 42u32)
+    install_lvo(mut bus, BK_CONSOLE_DEV, 30u32, TRAP_CONSOLE_BEGINIO)
+    install_lvo(mut bus, BK_CONSOLE_DEV, 36u32, TRAP_SCSI_ABORTIO)
+    install_lvo(mut bus, BK_CONSOLE_DEV, 42u32, TRAP_CONSOLE_CDINPUT)
+    install_lvo(mut bus, BK_CONSOLE_DEV, 48u32, TRAP_CONSOLE_RAWKEY)
+    init_library_node(mut bus, BK_CONSOLE_DEV, BK_DEV_NAMES, 40u16, 68u16, 48u16, 34u16)
+    bus.write8(BK_CONSOLE_DEV + 8u32, 3u8)
+    install_lvo(mut bus, BK_SERIAL_DEV, 30u32, TRAP_SERIAL_BEGINIO)
+    install_lvo(mut bus, BK_SERIAL_DEV, 36u32, TRAP_SCSI_ABORTIO)
+    init_library_node(mut bus, BK_SERIAL_DEV, BK_DEV_NAMES + 16u32, 40u16, 68u16, 42u16, 34u16)
+    bus.write8(BK_SERIAL_DEV + 8u32, 3u8)
 }
 
 fn setup_libraries(mut bus: Bus) {
@@ -963,6 +1046,8 @@ fn setup_libraries(mut bus: Bus) {
 
     // Public NDK exec.library LVOs
     install_lvo(mut bus, BK_EXEC_BASE, 30u32,  TRAP_EXEC_SUPERVISOR)
+    install_lvo(mut bus, BK_EXEC_BASE, 150u32, TRAP_EXEC_SUPERSTATE)
+    install_lvo(mut bus, BK_EXEC_BASE, 156u32, TRAP_EXEC_USERSTATE)
     install_lvo(mut bus, BK_EXEC_BASE, 96u32,  TRAP_EXEC_FINDRESIDENT)
     install_lvo(mut bus, BK_EXEC_BASE, 102u32, TRAP_EXEC_INITRESIDENT)
     install_lvo(mut bus, BK_EXEC_BASE, 120u32, TRAP_EXEC_FORBID)
@@ -1063,6 +1148,7 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_GFX_BASE, 360u32, TRAP_GFX_INITVIEW)
     install_lvo(mut bus, BK_GFX_BASE, 384u32, TRAP_GFX_VBEAMPOS)
     install_lvo(mut bus, BK_GFX_BASE, 390u32, TRAP_GFX_INITBITMAP)
+    install_lvo(mut bus, BK_GFX_BASE, 396u32, TRAP_GFX_SCROLLRASTER)
     install_lvo(mut bus, BK_GFX_BASE, 402u32, TRAP_GFX_WAITBOVP)
     install_lvo(mut bus, BK_GFX_BASE, 456u32, TRAP_GFX_OWNBLIT)
     install_lvo(mut bus, BK_GFX_BASE, 462u32, TRAP_GFX_DISOWNBLIT)
@@ -1074,6 +1160,7 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_GFX_BASE, 606u32, TRAP_GFX_BLTBITMAPRP)
     install_lvo(mut bus, BK_GFX_BASE, 852u32, TRAP_GFX_SETRGB32)
     install_lvo(mut bus, BK_GFX_BASE, 882u32, TRAP_GFX_LOADRGB32)
+    install_lvo(mut bus, BK_GFX_BASE, 888u32, TRAP_GFX_SETCHIPREV)
     install_lvo(mut bus, BK_GFX_BASE, 918u32, TRAP_GFX_ALLOCBITMAP)
     install_lvo(mut bus, BK_GFX_BASE, 924u32, TRAP_GFX_FREEBITMAP)
     init_library_node(mut bus, BK_GFX_BASE, BK_NAME_TAB + 13u32, 40u16, 68u16, 924u16, 238u16)
@@ -1132,6 +1219,8 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_DOS_BASE, 858u32, TRAP_DOS_FREEARGS2)
     install_lvo(mut bus, BK_DOS_BASE, 948u32, TRAP_DOS_PUTSTR2)
     install_lvo(mut bus, BK_DOS_BASE, 954u32, TRAP_DOS_VPRINTF2)
+    install_lvo(mut bus, BK_DOS_BASE, 408u32, TRAP_DOS_NAMEFROMFH2)
+    install_lvo(mut bus, BK_DOS_BASE, 414u32, TRAP_DOS_SPLITNAME2)
     init_library_node(mut bus, BK_DOS_BASE, BK_NAME_TAB + 48u32, 40u16, 68u16, 960u16, 64u16)
     init_library_node(mut bus, BK_EXP_BASE, BK_NAME_TAB + 60u32, 40u16, 68u16, 60u16, 64u16)
     install_lvo(mut bus, BK_INTUI_BASE, 42u32, TRAP_INTUI_ADDGADGET)
@@ -1157,7 +1246,9 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_INTUI_BASE, 288u32, TRAP_INTUI_SIZEWINDOW)
     install_lvo(mut bus, BK_INTUI_BASE, 306u32, TRAP_INTUI_WINDOWTOBACK)
     install_lvo(mut bus, BK_INTUI_BASE, 312u32, TRAP_INTUI_WINDOWTOFRONT)
+    install_lvo(mut bus, BK_INTUI_BASE, 330u32, TRAP_INTUI_TEXTLENGTH)
     install_lvo(mut bus, BK_INTUI_BASE, 348u32, TRAP_INTUI_AUTOREQUEST)
+    install_lvo(mut bus, BK_INTUI_BASE, 426u32, TRAP_INTUI_GETSCREENDATA)
     install_lvo(mut bus, BK_INTUI_BASE, 432u32, TRAP_INTUI_REFRESHGLIST)
     install_lvo(mut bus, BK_INTUI_BASE, 450u32, TRAP_INTUI_ACTIVATEWINDOW)
     install_lvo(mut bus, BK_INTUI_BASE, 456u32, TRAP_INTUI_REFRESHFRAME)
@@ -1235,6 +1326,9 @@ fn setup_libraries(mut bus: Bus) {
     bk_write_name(mut bus, BK_M5_NAMES + 118u32, "input.device")
     bk_write_name(mut bus, BK_M5_NAMES + 132u32, "keyboard.device")
     bk_write_name(mut bus, BK_M5_NAMES + 148u32, "gameport.device")
+    bk_write_name(mut bus, BK_M5_NAMES + 164u32, "mathtrans.library")
+    bk_write_name(mut bus, BK_DEV_NAMES, "console.device")
+    bk_write_name(mut bus, BK_DEV_NAMES + 16u32, "serial.device")
     setup_m5_libraries(mut bus)
 
     bus.write32(BK_TD_IOREQ + 20u32, BK_TD_DEV)
@@ -1347,12 +1441,15 @@ priv fn bk_init_exec_lists(mut bus: Bus) {
     bk_list_addtail(mut bus, BK_EXEC_BASE + 378u32, BK_DISKFONT_BASE)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 378u32, BK_MATHFFP_BASE)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 378u32, BK_MATHIEEE_BASE)
+    bk_list_addtail(mut bus, BK_EXEC_BASE + 378u32, BK_MATHTRANS_BASE)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_TIMER_DEV)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_TD_DEV)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_SCSI_DEV)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_INPUT_DEV)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_KBD_DEV)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_GAMEPORT_DEV)
+    bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_CONSOLE_DEV)
+    bk_list_addtail(mut bus, BK_EXEC_BASE + 350u32, BK_SERIAL_DEV)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 336u32, BK_CIAA_RES)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 336u32, BK_CIAB_RES)
     bk_list_addtail(mut bus, BK_EXEC_BASE + 336u32, BK_DISK_RES)

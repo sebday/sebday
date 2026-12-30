@@ -211,6 +211,24 @@ pub struct Custom {
     priv lace_short: Vec<u32>
     priv lace_have_long: bool
     priv lace_have_short: bool
+
+    // Display registers sampled on PAL line 100, after Copper setup and before fetch.
+    pub line_bplcon0: u16
+    pub line_bplcon1: u16
+    pub line_bpl1mod: i16
+    pub line_bpl2mod: i16
+    pub line_ddfstrt: u16
+    pub line_ddfstop: u16
+    pub line_diwstrt: u16
+    pub line_diwstop: u16
+    pub line_bplpt0: u32
+    pub line_bplpt1: u32
+    pub line_dmacon: u16
+    pub line_fmode: u16
+    pub line_fetch_words: u32
+    pub line_midline: bool
+    pub line_bpu: u32
+    pub dma_border_lines: u32
 }
 
 pub fn ocs_to_argb(raw: u16) -> u32 {
@@ -361,6 +379,22 @@ pub fn Custom.new() -> Custom {
         lace_short: Vec.filled<u32>(FB_W * FB_H, 0xFF000000u32),
         lace_have_long: false,
         lace_have_short: false,
+        line_bplcon0: 0u16,
+        line_bplcon1: 0u16,
+        line_bpl1mod: 0i16,
+        line_bpl2mod: 0i16,
+        line_ddfstrt: 0u16,
+        line_ddfstop: 0u16,
+        line_diwstrt: 0u16,
+        line_diwstop: 0u16,
+        line_bplpt0: 0u32,
+        line_bplpt1: 0u32,
+        line_dmacon: 0u16,
+        line_fmode: 0u16,
+        line_fetch_words: 0u32,
+        line_midline: false,
+        line_bpu: 0u32,
+        dma_border_lines: 0u32,
     }
 }
 
@@ -1259,6 +1293,118 @@ fn Custom.finish_copper_replay(mut c: Custom) {
     c.cop_ev_n = 0u32
 }
 
+fn Custom.diw_vstart(c: Custom) -> u32 {
+    let raw = ((c.diwstrt >> 8u16) & 0xFFu16).to_u32()
+    if c.diwhigh_written {
+        raw | (((c.diwhigh & 7u16).to_u32()) << 8u32)
+    } else {
+        raw
+    }
+}
+
+fn Custom.diw_vstop(c: Custom) -> u32 {
+    let raw = ((c.diwstop >> 8u16) & 0xFFu16).to_u32()
+    if c.diwhigh_written {
+        raw | ((((c.diwhigh >> 8u16) & 7u16).to_u32()) << 8u32)
+    } else if (raw & 0x80u32) == 0u32 {
+        raw | 0x100u32
+    } else {
+        raw
+    }
+}
+
+// Hires data-fetch is programmed on 4-clock boundaries ($x4/$xC). A start on
+// $x0/$x8 is taken from the preceding slot, and a stop on $x0/$x8 runs through
+// the following slot. Standard $3C/$D4 stays 40 words; $38/$CC becomes 40 too.
+fn ddf_hires_start(v: u32) -> u32 {
+    if (v & 4u32) == 0u32 && v >= 4u32 { v - 4u32 } else { v }
+}
+
+fn ddf_hires_stop(v: u32) -> u32 {
+    if (v & 4u32) == 0u32 { v + 4u32 } else { v }
+}
+
+fn Custom.bpl_fetch_words(c: Custom) -> u32 {
+    let hires = (c.bplcon0 & 0x8000u16) != 0u16
+    let ddf_s = if hires { ddf_hires_start(c.ddfstrt.to_u32()) } else { c.ddfstrt.to_u32() }
+    let ddf_e = if hires { ddf_hires_stop(c.ddfstop.to_u32()) } else { c.ddfstop.to_u32() }
+    let fmode_bpl = c.fmode & 3u16
+    let words: u32 = if ddf_e >= ddf_s {
+        let diff = ddf_e - ddf_s
+        if fmode_bpl == 3u16 {
+            let blocks = if hires { (diff / 16u32) + 1u32 } else { (diff / 32u32) + 1u32 }
+            blocks * 4u32
+        } else if fmode_bpl == 1u16 || fmode_bpl == 2u16 {
+            let blocks = if hires { (diff / 8u32) + 1u32 } else { (diff / 16u32) + 1u32 }
+            blocks * 2u32
+        } else if hires {
+            (diff / 4u32) + 2u32
+        } else {
+            (diff / 8u32) + 1u32
+        }
+    } else if hires {
+        40u32
+    } else {
+        20u32
+    }
+    let max_words: u32 = if fmode_bpl != 0u16 {
+        if hires { 64u32 } else { 48u32 }
+    } else if hires {
+        46u32
+    } else {
+        24u32
+    }
+    if words > max_words { max_words } else { words }
+}
+
+// Bitplane DMA runs on every line inside DIWSTRT..DIWSTOP, including lines
+// above the PAL framebuffer. Those fetches still advance BPLxPT.
+@overflow(wrap)
+fn Custom.bitplane_dma_advance(mut c: Custom, chip: [u8], chip_mask: u32) {
+    if c.cop_midline {
+        c.copper_restore_snap()
+        let _ = c.copper_apply_upto(0i32, 0u32)
+    }
+    if (c.dmacon & (DMA_MASTER | DMA_BPL)) != (DMA_MASTER | DMA_BPL) {
+        c.finish_copper_replay()
+        return
+    }
+    let bpu = (((c.bplcon0 >> 12u16) & 0x07u16) | (((c.bplcon0 >> 4u16) & 1u16) << 3u16)).to_u64()
+    if bpu == 0u64 {
+        c.finish_copper_replay()
+        return
+    }
+    let v = c.vpos
+    if v < c.diw_vstart() || v >= c.diw_vstop() {
+        c.finish_copper_replay()
+        return
+    }
+    let bpl_count = if bpu > 8u64 { 8u64 } else { bpu }
+    let fetch_words = c.bpl_fetch_words()
+    let w = 0u32
+    while w < fetch_words {
+        let p = 0u64
+        while p < bpl_count {
+            let _ = chip_r16(chip, chip_mask, c.bplpt[p])
+            c.bplpt[p] = (c.bplpt[p] + 2u32) & chip_mask
+            p = p + 1u64
+        }
+        w = w + 1u32
+    }
+    let m1 = c.bpl1mod.to_i32()
+    let m2 = c.bpl2mod.to_i32()
+    let p = 0u64
+    while p < bpl_count {
+        let m = if (p & 1u64) == 0u64 { m1 } else { m2 }
+        c.bplpt[p] = ((c.bplpt[p].to_i32() + m).to_u32()) & chip_mask
+        p = p + 1u64
+    }
+    if c.vpos < 44u32 || c.vpos >= 300u32 {
+        c.dma_border_lines = c.dma_border_lines + 1u32
+    }
+    c.finish_copper_replay()
+}
+
 // Render one PAL scanline (`vpos`) into our 640x256 RGBA framebuffer!
 // Visible PAL lines: vpos 44..299 -> fb y = 0..255.
 @overflow(wrap)
@@ -1266,6 +1412,7 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
     let v = c.vpos
     c.pf_line_valid = false
     if v < 44u32 || v >= 300u32 {
+        c.bitplane_dma_advance(chip, chip_mask)
         return
     }
     if c.cop_midline {
@@ -1297,11 +1444,34 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
         c.finish_copper_replay()
         return
     }
+    // The background pass replays mid-line Copper MOVEs, so rewind and then
+    // re-apply the start-of-line MOVEs before bitplane DMA reads BPLCON/BPLPT.
+    // Leaving the snapshot in place drops those Copper writes and stripes the
+    // playfield whenever the same line also changes a colour mid-screen.
+    let fetch_ev = 0u32
     if c.cop_midline {
         c.copper_restore_snap()
+        fetch_ev = c.copper_apply_upto(0i32, 0u32)
     }
     // AGA BPU is bits 14..12 plus bit 4.
     let bpu = (((c.bplcon0 >> 12u16) & 0x07u16) | (((c.bplcon0 >> 4u16) & 1u16) << 3u16)).to_u64()
+    if v == 100u32 {
+        c.line_bplcon0 = c.bplcon0
+        c.line_bplcon1 = c.bplcon1
+        c.line_bpl1mod = c.bpl1mod
+        c.line_bpl2mod = c.bpl2mod
+        c.line_ddfstrt = c.ddfstrt
+        c.line_ddfstop = c.ddfstop
+        c.line_diwstrt = c.diwstrt
+        c.line_diwstop = c.diwstop
+        c.line_bplpt0 = c.bplpt[0u64]
+        c.line_bplpt1 = c.bplpt[1u64]
+        c.line_dmacon = c.dmacon
+        c.line_fmode = c.fmode
+        c.line_midline = c.cop_midline
+        c.line_bpu = bpu.to_u32()
+        c.line_fetch_words = 0u32
+    }
     if bpu == 0u64 {
         c.finish_copper_replay()
         return
@@ -1347,34 +1517,18 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
     let ehb = (bpl_count == 6u64) && !ham && !dblpf && ((c.bplcon2 & 0x0200u16) == 0u16)
 
     // Number of 16-bit words fetched per bitplane on this line.
-    // FMODE bits 1..0 select 16-, 32-, or 64-bit fetches.
+    // Same count bitplane_dma_advance uses, including hires DDF alignment.
     let ddf_s = c.ddfstrt.to_u32()
-    let ddf_e = c.ddfstop.to_u32()
     let fmode_bpl = c.fmode & 3u16
-    let words: u32 = if ddf_e >= ddf_s {
-        let diff = ddf_e - ddf_s
-        if fmode_bpl == 3u16 {
-            let blocks = if hires { (diff / 16u32) + 1u32 } else { (diff / 32u32) + 1u32 }
-            blocks * 4u32
-        } else if fmode_bpl == 1u16 || fmode_bpl == 2u16 {
-            let blocks = if hires { (diff / 8u32) + 1u32 } else { (diff / 16u32) + 1u32 }
-            blocks * 2u32
-        } else if hires {
-            (diff / 4u32) + 2u32
-        } else {
-            (diff / 8u32) + 1u32
-        }
-    } else {
-        if hires { 40u32 } else { 20u32 }
+    let fetch_words = c.bpl_fetch_words()
+    if v == 100u32 {
+        c.line_fetch_words = fetch_words
+        c.line_bplpt0 = c.bplpt[0u64]
+        c.line_bplpt1 = c.bplpt[1u64]
+        c.line_bplcon0 = c.bplcon0
+        c.line_bpl1mod = c.bpl1mod
+        c.line_bpl2mod = c.bpl2mod
     }
-    let max_words: u32 = if fmode_bpl != 0u16 {
-        if hires { 64u32 } else { 48u32 }
-    } else if hires {
-        46u32
-    } else {
-        24u32
-    }
-    let fetch_words = if words > max_words { max_words } else { words }
 
     // First fetched pixel appears 8.5 clocks after DDFSTRT in lores, 4.5 in hires.
     // BPLCON1 delays playfield 1 by whole lores pixels.
@@ -1394,7 +1548,10 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
     let ham_r: u32 = (c.color_argb[0u64] >> 16u32) & 0xFFu32
     let ham_g: u32 = (c.color_argb[0u64] >> 8u32) & 0xFFu32
     let ham_b: u32 = c.color_argb[0u64] & 0xFFu32
-    let pix_ev = 0u32
+    let pix_ev = fetch_ev
+    if c.cop_midline {
+        pix_ev = c.copper_apply_upto(base_x, pix_ev)
+    }
     let cover_i = 0u64
     while cover_i < 640u64 {
         c.pf_cover[cover_i] = 0u8
@@ -1402,6 +1559,14 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
     }
 
     for w in 0u32..fetch_words {
+        if c.cop_midline {
+            let fetch_x = if hires {
+                base_x + (w * 16u32).to_i32()
+            } else {
+                base_x + (w * 32u32).to_i32()
+            }
+            pix_ev = c.copper_apply_upto(fetch_x, pix_ev)
+        }
         // Fetch 1 word from each active bitplane. Same even addresses and chip_mask as chip_r16.
         let p0: u16 = if bpl_count >= 1u64 { chip_r16(chip, chip_mask, c.bplpt[0u64]) } else { 0u16 }
         let p1: u16 = if bpl_count >= 2u64 { chip_r16(chip, chip_mask, c.bplpt[1u64]) } else { 0u16 }

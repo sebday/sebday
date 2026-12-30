@@ -103,6 +103,16 @@ pub fn devices_open(mut cpu: Cpu, mut bus: Bus) -> u32 {
         bus.write32(ioreq + IO_UNIT, unit)
         bus.write8(ioreq + IO_ERROR, 0u8)
         cpu.d[0u64] = 0u32
+    } else if name == "console.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_CONSOLE_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else if name == "serial.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_SERIAL_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
     } else {
         // Default to trackdisk.device for bootblock OpenDevice callers that leave A0 unset.
         bus.write32(ioreq + IO_DEVICE, BK_TD_DEV)
@@ -274,6 +284,53 @@ priv fn td_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
 }
 
 @overflow(wrap)
+priv fn stub_device_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
+    // console.device and serial.device complete immediately. Writes consume the
+    // requested length; reads return no bytes so a caller does not block.
+    let cmd = bus.read16(req + IO_COMMAND)
+    bus.write8(req + IO_ERROR, 0u8)
+    if cmd == CMD_WRITE {
+        bus.write32(req + IO_ACTUAL, bus.read32(req + IO_LENGTH))
+    } else {
+        bus.write32(req + IO_ACTUAL, 0u32)
+    }
+    cpu.d[0u64] = 0u32
+    td_finish(mut bus, req)
+}
+
+// console.device RawKeyConvert(events, buffer, length, keyMap) in A0/A1/D1/A2.
+// A NULL keyMap selects the built-in US default map. The result is the number
+// of bytes written, or -1 when the next character would overflow the buffer.
+@overflow(wrap)
+priv fn console_rawkeyconvert(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let buf = cpu.a[1u64]
+    let len = cpu.d[1u64]
+    let written = 0u32
+    let ev = cpu.a[0u64]
+    let steps = 0u32
+    while ev != 0u32 && steps < 32u32 {
+        let class = bus.read8(ev + 4u32)
+        if class == 1u8 {
+            let code = bus.read16(ev + 6u32)
+            let qual = bus.read16(ev + 8u32)
+            let ch = keymap_raw_to_ascii(code.to_u8(), qual)
+            if ch != 0u8 {
+                if buf == 0u32 || written >= len {
+                    cpu.d[0u64] = 0xFFFFFFFFu32
+                    return 24u32
+                }
+                bus.write8(buf + written, ch)
+                written += 1u32
+            }
+        }
+        ev = bus.read32(ev)
+        steps += 1u32
+    }
+    cpu.d[0u64] = written
+    24u32
+}
+
+@overflow(wrap)
 pub fn devices_doio(mut cpu: Cpu, mut bus: Bus) -> u32 {
     let req = cpu.a[1u64]
     let device = bus.read32(req + IO_DEVICE)
@@ -286,6 +343,10 @@ pub fn devices_doio(mut cpu: Cpu, mut bus: Bus) -> u32 {
     }
     if device == BK_INPUT_DEV || device == BK_KBD_DEV || device == BK_GAMEPORT_DEV {
         input_execute(mut cpu, mut bus, req)
+        return 24u32
+    }
+    if device == BK_CONSOLE_DEV || device == BK_SERIAL_DEV {
+        stub_device_execute(mut cpu, mut bus, req)
         return 24u32
     }
     td_execute(mut cpu, mut bus, req)
@@ -640,6 +701,16 @@ pub fn devices_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_SCSI_BEGINIO => { scsi_beginio(mut cpu, mut bus) },
         TRAP_SCSI_ABORTIO => { scsi_abortio(mut cpu, mut bus) },
         TRAP_INPUT_BEGINIO | TRAP_KBD_BEGINIO | TRAP_GAMEPORT_BEGINIO => { input_beginio(mut cpu, mut bus) },
+        TRAP_CONSOLE_BEGINIO | TRAP_SERIAL_BEGINIO => {
+            stub_device_execute(mut cpu, mut bus, cpu.a[1u64])
+            16u32
+        },
+        TRAP_CONSOLE_CDINPUT => {
+            // CDInputHandler returns the event chain it was given.
+            cpu.d[0u64] = cpu.a[0u64]
+            12u32
+        },
+        TRAP_CONSOLE_RAWKEY => { console_rawkeyconvert(mut cpu, mut bus) },
         TRAP_TIMER_BEGINIO => { timer_beginio(mut cpu, mut bus) },
         TRAP_TIMER_ABORTIO => { timer_abortio(mut cpu, mut bus) },
         TRAP_TIMER_ADDTIME => {

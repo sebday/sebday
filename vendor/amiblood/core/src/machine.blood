@@ -128,6 +128,7 @@ pub fn Amiga.run_line(mut m: Amiga) {
     m.bus.custom.hpos = 0u32
 
     if v == 0u32 {
+        m.bus.custom.dma_border_lines = 0u32
         let spr = 0u64
         while spr < 8u64 {
             m.bus.custom.spr_armed[spr] = false

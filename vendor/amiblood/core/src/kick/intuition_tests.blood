@@ -162,6 +162,22 @@ test "BloodKick OpenScreenTagList OpenWindow PrintIText DrawBorder RefreshGadget
     m.cpu.d[0u64] = 0u32
     m.cpu.d[1u64] = 0u32
     let _ = intuition_trap(TRAP_INTUI_PRINTITEXT, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = itext
+    let _ = intuition_trap(TRAP_INTUI_TEXTLENGTH, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == rp_text_length(mut m.bus, rp, text, 5u32)
+    assert m.cpu.d[0u64] > 0u32
+    let tbm = rp_bitmap(mut m.bus, rp)
+    let ink = 0i32
+    let px = 8i32
+    while px < 48i32 {
+        let py = 16i32
+        while py < 26i32 {
+            if bm_get_pixel(mut m.bus, tbm, px, py) > 0i32 { ink = 1i32 }
+            py += 1i32
+        }
+        px += 1i32
+    }
+    assert ink == 1i32
 
     m.bus.write16(xy + 0u32, 0u16)
     m.bus.write16(xy + 2u32, 0u16)
@@ -192,10 +208,21 @@ test "BloodKick OpenScreenTagList OpenWindow PrintIText DrawBorder RefreshGadget
     m.bus.write16(gad + GG_WIDTH, 60u16)
     m.bus.write16(gad + GG_HEIGHT, 14u16)
     m.bus.write32(gad + GG_NEXT, 0u32)
+    m.bus.write32(gad + GG_TEXT, itext)
+    m.bus.write8(itext, 1u8)
+    m.bus.write16(itext + 4u32, 2u16)
+    m.bus.write16(itext + 6u32, 8u16)
     m.cpu.a[0u64] = gad
     m.cpu.a[1u64] = win
     m.cpu.a[2u64] = 0u32
     let _ = intuition_trap(TRAP_INTUI_REFRESHGADGETS, mut m.cpu, mut m.bus)
+    let gink = 0i32
+    let gx = 12i32
+    while gx < 50i32 {
+        if bm_get_pixel(mut m.bus, tbm, gx, 56i32) == 1i32 { gink = 1i32 }
+        gx += 1i32
+    }
+    assert gink == 1i32
 
     m5_park(mut m)
     m.run_frames(3u64)
@@ -375,10 +402,50 @@ test "BloodKick gadtools icon keymap diskfont mathieeesingbas" {
     let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
 }
 
+test "BloodKick mathtrans opens and computes FFP sqrt sine and IEEE conversion" {
+    let m = m5_boot()
+    let name = 0x00036000u32
+    m5_put_cstr(mut m, name, "mathtrans.library")
+    m.cpu.a[1u64] = name
+    let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == BK_MATHTRANS_BASE
+    assert m.bus.read16(BK_MATHTRANS_BASE - 96u32) == 0x4EF9u16
+    assert m.bus.read32(BK_MATHTRANS_BASE - 96u32 + 2u32) == trap_stub_addr(TRAP_TRANS_SQRT)
+
+    // Motorola FFP 4.0 is mantissa $800000, exponent excess-64 value 66.
+    m.cpu.d[0u64] = 0x80000042u32
+    let _ = libs_extra_trap(TRAP_TRANS_SQRT, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0x80000041u32
+
+    m.cpu.d[0u64] = 0u32
+    let _ = libs_extra_trap(TRAP_TRANS_SIN, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+
+    m.cpu.d[0u64] = 0u32
+    let _ = libs_extra_trap(TRAP_TRANS_COS, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0x80000040u32
+
+    let cosine = 0x00036100u32
+    m.cpu.d[0u64] = 0u32
+    m.cpu.d[1u64] = cosine
+    let _ = libs_extra_trap(TRAP_TRANS_SINCOS, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+    assert m.bus.read32(cosine) == 0x80000040u32
+
+    m.cpu.d[0u64] = 0x80000041u32
+    let _ = libs_extra_trap(TRAP_TRANS_TIEEE, mut m.cpu, mut m.bus)
+    let ieee_two = m.cpu.d[0u64]
+    m.cpu.d[0u64] = ieee_two
+    let _ = libs_extra_trap(TRAP_TRANS_FIEEE, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0x80000041u32
+}
+
 test "BloodKick M5 library bases stay inside B200..D000 and LVOs match" {
     let m = m5_boot()
     assert BK_GADTOOLS_BASE >= 0x0000B200u32
     assert BK_GAMEPORT_DEV < 0x0000D000u32
+    assert BK_MATHTRANS_BASE - 126u32 > BK_MATHIEEE_BASE + 34u32
+    assert BK_MATHTRANS_BASE + 34u32 <= BK_TOPAZ_FONT
     assert m.bus.read16(BK_INTUI_BASE - 612u32) == 0x4EF9u16
     assert m.bus.read32(BK_INTUI_BASE - 612u32 + 2u32) == trap_stub_addr(TRAP_INTUI_OPENSCREENTAGS)
     assert m.bus.read16(BK_SCSI_DEV - 30u32) == 0x4EF9u16

@@ -187,8 +187,8 @@ priv fn kick_assert_lvo(mut m: Amiga, base: u32, lvo: u32, trap_id: u16) {
 test "BloodKick library bases do not overlap and LVOs stay intact" {
     let m = kick_boot()
     let bases: [u32; 11] = [BK_EXEC_BASE, BK_GFX_BASE, BK_DOS_BASE, BK_INTUI_BASE, BK_UTIL_BASE, BK_TIMER_DEV, BK_TD_DEV, BK_CIAA_RES, BK_CIAB_RES, BK_EXP_BASE, BK_DISK_RES]
-    let starts: [u32; 26] = [0u32; 26]
-    let ends: [u32; 26] = [0u32; 26]
+    let starts: [u32; 28] = [0u32; 28]
+    let ends: [u32; 28] = [0u32; 28]
     let n = 0u64
     let i = 0u64
     while i < bases.len() {
@@ -200,7 +200,9 @@ test "BloodKick library bases do not overlap and LVOs stay intact" {
         n += 1u64
         i += 1u64
     }
-    starts[n] = BK_THIS_TASK; ends[n] = BK_THIS_TASK + TASK_SIZE; n += 1u64
+    starts[n] = BK_THIS_TASK; ends[n] = BK_THIS_TASK + BK_PROCESS_SIZE; n += 1u64
+    starts[n] = BK_BOOT_CLI; ends[n] = BK_BOOT_CLI + BK_CLI_SIZE; n += 1u64
+    starts[n] = DOS_WS; ends[n] = DOS_WS + 0x1600u32; n += 1u64
     starts[n] = BK_TD_IOREQ; ends[n] = BK_TD_IOREQ + IOEXTD_SIZE; n += 1u64
     starts[n] = BK_TD_PORT; ends[n] = BK_TD_PORT + MSGPORT_SIZE; n += 1u64
     starts[n] = BK_NAME_TAB; ends[n] = BK_NAME_TAB + 192u32; n += 1u64
@@ -586,6 +588,74 @@ test "BloodKick SendIO WaitIO completes trackdisk TD_CHANGESTATE" {
     assert m.bus.read32(flag) == 0x00C0FFEEu32
     assert m.cpu.d[0u64] == 0u32
     assert m.bus.read32(req + IO_ACTUAL) == 1u32
+}
+
+test "BloodKick SuperState UserState and console.device OpenDevice" {
+    let m = kick_boot()
+    m.cpu.ssp = 0x00007F00u32
+    m.cpu.a[7u64] = 0x00006000u32
+    m.cpu.sr = 0x0000u16
+    let _ = exec_superstate(mut m.cpu)
+    assert (m.cpu.sr & SR_S) != 0u16
+    assert m.cpu.d[0u64] == 0x00007F00u32
+    assert m.cpu.a[7u64] == 0x00007F00u32
+    let saved = m.cpu.d[0u64]
+    m.cpu.d[0u64] = saved
+    let _ = exec_userstate(mut m.cpu)
+    assert (m.cpu.sr & SR_S) == 0u16
+    assert m.cpu.a[7u64] == 0x00006000u32
+
+    let name = 0x00022000u32
+    let text = "console.device"
+    let i = 0u64
+    while i < text.len() {
+        m.bus.write8(name + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(name + text.len().to_u32(), 0u8)
+    let req = 0x00022100u32
+    m.cpu.a[0u64] = name
+    m.cpu.a[1u64] = req
+    m.cpu.d[0u64] = 0u32
+    let _ = devices_open(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+    assert m.bus.read32(req + IO_DEVICE) == BK_CONSOLE_DEV
+    assert m.bus.read16(BK_CONSOLE_DEV - 48u32) == 0x4EF9u16
+    assert m.bus.read32(BK_CONSOLE_DEV - 48u32 + 2u32) == trap_stub_addr(TRAP_CONSOLE_RAWKEY)
+    assert BK_CONSOLE_DEV - 48u32 > BK_GAMEPORT_DEV + 34u32
+
+    let ev = 0x00022200u32
+    let buf = 0x00022240u32
+    m.bus.write32(ev, 0u32)
+    m.bus.write8(ev + 4u32, 1u8)
+    m.bus.write16(ev + 6u32, 0x20u16)
+    m.bus.write16(ev + 8u32, 0u16)
+    m.cpu.a[0u64] = ev
+    m.cpu.a[1u64] = buf
+    m.cpu.d[1u64] = 1u32
+    m.cpu.a[2u64] = 0u32
+    let _ = devices_trap(TRAP_CONSOLE_RAWKEY, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 1u32
+    assert m.bus.read8(buf) == 97u8
+    m.bus.write16(ev + 8u32, 1u16)
+    let _ = devices_trap(TRAP_CONSOLE_RAWKEY, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 1u32
+    assert m.bus.read8(buf) == 65u8
+    m.cpu.d[1u64] = 0u32
+    let _ = devices_trap(TRAP_CONSOLE_RAWKEY, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0xFFFFFFFFu32
+}
+
+test "BloodKick GetScreenData copies the Workbench screen width" {
+    let m = kick_boot()
+    let buf = 0x00023000u32
+    m.cpu.a[0u64] = buf
+    m.cpu.d[0u64] = 346u32
+    m.cpu.d[1u64] = 1u32
+    m.cpu.a[1u64] = 0u32
+    let _ = intuition_trap(TRAP_INTUI_GETSCREENDATA, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 1u32
+    assert m.bus.read16(buf + SC_WIDTH) == 640u16
 }
 
 test "BloodKick disk.resource OpenResource GetUnit GiveUnit GetUnitID" {

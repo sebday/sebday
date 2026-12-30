@@ -509,6 +509,32 @@ priv fn intui_close_screen(mut cpu: Cpu, mut bus: Bus) -> u32 {
     16u32
 }
 
+// IntuiTextLength returns the pixel width of one IntuiText, not the NextText chain.
+@overflow(wrap)
+pub fn intui_text_length(mut bus: Bus, it: u32) -> u32 {
+    if it == 0u32 { return 0u32 }
+    let text = bus.read32(it + 12u32)
+    if text == 0u32 { return 0u32 }
+    let n = 0u32
+    while n < 256u32 && bus.read8(text + n) != 0u8 { n += 1u32 }
+    let font = gfx_install_topaz(mut bus)
+    let charloc = bus.read32(font + TF_CHARLOC)
+    let xsize = bus.read16(font + TF_XSIZE).to_u32()
+    let total = 0u32
+    let i = 0u32
+    while i < n {
+        let ch = bus.read8(text + i)
+        let idx = glyph_index(font, mut bus, ch)
+        if idx == 0xFFFFFFFFu32 {
+            total = total + xsize
+        } else {
+            total = total + bus.read16(charloc + idx * 4u32 + 2u32).to_u32()
+        }
+        i += 1u32
+    }
+    total
+}
+
 @overflow(wrap)
 pub fn intui_print_itext(mut bus: Bus, rp: u32, it: u32, left: i32, top: i32) {
     let cur = it
@@ -604,17 +630,26 @@ pub fn intui_refresh_glist(mut bus: Bus, gadgets: u32, win: u32) {
         let y = gfx_rword(mut bus, g + GG_TOP)
         let w = gfx_rword(mut bus, g + GG_WIDTH)
         let h = gfx_rword(mut bus, g + GG_HEIGHT)
-        bus.write8(rp + RP_FGPEN, 1u8)
+        // Fill with pen 0 so GadgetText drawn in pen 1 stays visible.
+        bus.write8(rp + RP_FGPEN, 0u8)
         bus.write8(rp + RP_DRAWMODE, JAM2)
         rp_rect_fill(mut bus, rp, x, y, x + w - 1i32, y + h - 1i32)
-        bus.write8(rp + RP_FGPEN, 2u8)
-        rp_draw_line(mut bus, rp, x, y, x + w - 1i32, y)
-        rp_draw_line(mut bus, rp, x, y, x, y + h - 1i32)
-        rp_draw_line(mut bus, rp, x + w - 1i32, y, x + w - 1i32, y + h - 1i32)
-        rp_draw_line(mut bus, rp, x, y + h - 1i32, x + w - 1i32, y + h - 1i32)
+        let render = bus.read32(g + GG_RENDER)
+        let flags = bus.read16(g + GG_FLAGS)
+        if render != 0u32 && (flags & 0x0004u16) != 0u16 {
+            intui_draw_image(mut bus, rp, render, x, y)
+        } else if render != 0u32 {
+            intui_draw_border(mut bus, rp, render, x, y)
+        } else {
+            bus.write8(rp + RP_FGPEN, 1u8)
+            rp_draw_line(mut bus, rp, x, y, x + w - 1i32, y)
+            rp_draw_line(mut bus, rp, x, y, x, y + h - 1i32)
+            rp_draw_line(mut bus, rp, x + w - 1i32, y, x + w - 1i32, y + h - 1i32)
+            rp_draw_line(mut bus, rp, x, y + h - 1i32, x + w - 1i32, y + h - 1i32)
+        }
         let text = bus.read32(g + GG_TEXT)
         if text != 0u32 {
-            intui_print_itext(mut bus, rp, text, x + 2i32, y + 8i32)
+            intui_print_itext(mut bus, rp, text, x, y)
         }
         g = bus.read32(g + GG_NEXT)
         steps += 1u32
@@ -666,6 +701,34 @@ priv fn intui_remove_gadget(mut cpu: Cpu, mut bus: Bus) -> u32 {
         i += 1u32
     }
     16u32
+}
+
+@overflow(wrap)
+priv fn intui_get_screen_data(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    // Public GetScreenData(A0=buffer, D0=size, D1=type, A1=screen).
+    // WBENCHSCREEN is 1. Copy the live Screen bytes and return TRUE on success.
+    let buf = cpu.a[0u64]
+    let size = cpu.d[0u64]
+    let kind = cpu.d[1u64]
+    cpu.d[0u64] = 0u32
+    if buf == 0u32 || size == 0u32 { return 16u32 }
+    let screen = if kind == 1u32 {
+        if bus.bk.intui_screen == 0u32 {
+            let _ = intui_open_screen_common(mut bus, 0i32, 0i32, 640i32, 256i32, 2u32, 0u8, 1u8, 0u32)
+        }
+        bus.bk.intui_screen
+    } else {
+        cpu.a[1u64]
+    }
+    if screen == 0u32 { return 16u32 }
+    let n = if size < SCREEN_SIZE { size } else { SCREEN_SIZE }
+    let i = 0u32
+    while i < n {
+        bus.write8(buf + i, bus.read8(screen + i))
+        i += 1u32
+    }
+    cpu.d[0u64] = 1u32
+    20u32
 }
 
 @overflow(wrap)
@@ -805,6 +868,11 @@ pub fn intuition_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         },
         TRAP_INTUI_EASYREQUEST => { cpu.d[0u64] = 1u32; 16u32 },
         TRAP_INTUI_AUTOREQUEST => { cpu.d[0u64] = 1u32; 16u32 },
+        TRAP_INTUI_GETSCREENDATA => { intui_get_screen_data(mut cpu, mut bus) },
+        TRAP_INTUI_TEXTLENGTH => {
+            cpu.d[0u64] = intui_text_length(mut bus, cpu.a[0u64])
+            12u32
+        },
         _ => { 0u32 },
     }
 }

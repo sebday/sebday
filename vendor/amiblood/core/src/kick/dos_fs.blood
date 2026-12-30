@@ -34,8 +34,9 @@ pub const T_HEADER: u32 = 2u32
 pub const T_LIST: u32 = 16u32
 pub const T_DATA: u32 = 8u32
 
-// Chip RAM workspace below the bootblock. Magic marks a live DOS session.
-pub const DOS_WS: u32 = 0x0000B000u32
+// Chip RAM workspace below the bootblock and above the library/device nodes.
+// $B000 is layers.library; clearing that window wiped the Exec library list.
+pub const DOS_WS: u32 = 0x0000E000u32
 pub const DOS_WS_MAGIC: u32 = 0x444F5333u32
 
 pub const DOS_W_MAGIC: u32 = 0u32
@@ -633,6 +634,15 @@ pub fn dos_resolve(mut bus: Bus, path: str) -> (bool, u32, u32, bool) {
         } else if dos_str_eq_ci(dev, "RAM") {
             vol = DOS_VOL_RAM
             key = 0u32
+        } else if dos_vol_blocks(mut bus, DOS_VOL_DF0) != 0u32 && dos_name_eq_block(mut bus, DOS_VOL_DF0, dos_vol_root(mut bus, DOS_VOL_DF0), dev) {
+            vol = DOS_VOL_DF0
+            key = dos_vol_root(mut bus, vol)
+        } else if dos_vol_blocks(mut bus, DOS_VOL_DF1) != 0u32 && dos_name_eq_block(mut bus, DOS_VOL_DF1, dos_vol_root(mut bus, DOS_VOL_DF1), dev) {
+            vol = DOS_VOL_DF1
+            key = dos_vol_root(mut bus, vol)
+        } else if dos_vol_blocks(mut bus, DOS_VOL_DH0) != 0u32 && dos_name_eq_block(mut bus, DOS_VOL_DH0, dos_vol_root(mut bus, DOS_VOL_DH0), dev) {
+            vol = DOS_VOL_DH0
+            key = dos_vol_root(mut bus, vol)
         } else {
             let found = dos_assign_lookup(mut bus, dev)
             if !found.0 {

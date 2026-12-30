@@ -77,6 +77,19 @@ test "BloodKick InitBitMap AllocRaster RastPort pixels lines and blit" {
     m.cpu.d[1u64] = 2u32
     let _ = graphics_trap(TRAP_GFX_READPIXEL, mut m.cpu, mut m.bus)
     assert m.cpu.d[0u64] == 1u32
+    m.cpu.d[0u64] = 4u32
+    m.cpu.d[1u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_WRITEPIXEL, mut m.cpu, mut m.bus)
+    m.cpu.a[1u64] = rp
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 0u32
+    m.cpu.d[2u64] = 2u32
+    m.cpu.d[3u64] = 2u32
+    m.cpu.d[4u64] = 6u32
+    m.cpu.d[5u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_SCROLLRASTER, mut m.cpu, mut m.bus)
+    assert bm_get_pixel(mut m.bus, bm, 2i32, 2i32) == 1i32
+    assert bm_get_pixel(mut m.bus, bm, 4i32, 2i32) == 0i32
 
     m.cpu.d[0u64] = 0u32
     m.cpu.d[1u64] = 20u32
@@ -395,4 +408,20 @@ test "BloodKick layers NewLayerInfo CreateUpfront WhichLayer Delete Dispose" {
     m.cpu.d[0u64] = 0u32
     let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
     assert m.cpu.d[0u64] == BK_LAYERS_BASE
+}
+
+test "BloodKick SetChipRev reports AGA chip revision bits" {
+    let m = gfx_boot()
+    assert m.bus.read16(BK_GFX_BASE - 888u32) == 0x4EF9u16
+    assert m.bus.read32(BK_GFX_BASE - 888u32 + 2u32) == trap_stub_addr(TRAP_GFX_SETCHIPREV)
+    assert m.bus.read8(BK_GFX_BASE + 236u32) == 0x0Fu8
+    m.cpu.d[0u64] = 0xFFFFFFFFu32
+    let _ = graphics_trap(TRAP_GFX_SETCHIPREV, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0x0Fu32
+    m.cpu.d[0u64] = 1u32
+    let _ = graphics_trap(TRAP_GFX_SETCHIPREV, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 1u32
+    m.cpu.d[0u64] = 0x20u32
+    let _ = graphics_trap(TRAP_GFX_SETCHIPREV, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
 }

@@ -283,11 +283,50 @@ pub fn gfx_init_rastport(mut bus: Bus, rp: u32) {
 }
 
 @overflow(wrap)
-priv fn glyph_index(font: u32, mut bus: Bus, ch: u8) -> u32 {
+pub fn glyph_index(font: u32, mut bus: Bus, ch: u8) -> u32 {
     let lo = bus.read8(font + TF_LOCHAR)
     let hi = bus.read8(font + TF_HICHAR)
     if ch < lo || ch > hi { return 0xFFFFFFFFu32 }
     (ch - lo).to_u32()
+}
+
+// ScrollRaster: positive dx moves pixels left, positive dy moves pixels up.
+// The vacated edge is cleared to colour 0.
+@overflow(wrap)
+pub fn rp_scroll_raster(mut bus: Bus, rp: u32, dx: i32, dy: i32, xmin: i32, ymin: i32, xmax: i32, ymax: i32) {
+    let bm = rp_bitmap(mut bus, rp)
+    if bm == 0u32 { return }
+    if xmin > xmax || ymin > ymax { return }
+    if dy != 0i32 {
+        let y = if dy > 0i32 { ymin } else { ymax }
+        let yend = if dy > 0i32 { ymax + 1i32 } else { ymin - 1i32 }
+        let step = if dy > 0i32 { 1i32 } else { -1i32 }
+        while y != yend {
+            let sy = y + dy
+            let x = xmin
+            while x <= xmax {
+                let pen = if sy >= ymin && sy <= ymax { bm_get_pixel(mut bus, bm, x, sy) } else { 0i32 }
+                bm_put_pixel(mut bus, bm, x, y, if pen < 0i32 { 0u32 } else { pen.to_u32() }, JAM2, 0xFFu8)
+                x += 1i32
+            }
+            y += step
+        }
+    }
+    if dx != 0i32 {
+        let y = ymin
+        while y <= ymax {
+            let x = if dx > 0i32 { xmin } else { xmax }
+            let xend = if dx > 0i32 { xmax + 1i32 } else { xmin - 1i32 }
+            let step = if dx > 0i32 { 1i32 } else { -1i32 }
+            while x != xend {
+                let sx = x + dx
+                let pen = if sx >= xmin && sx <= xmax { bm_get_pixel(mut bus, bm, sx, y) } else { 0i32 }
+                bm_put_pixel(mut bus, bm, x, y, if pen < 0i32 { 0u32 } else { pen.to_u32() }, JAM2, 0xFFu8)
+                x += step
+            }
+            y += 1i32
+        }
+    }
 }
 
 @overflow(wrap)

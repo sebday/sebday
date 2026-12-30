@@ -56,19 +56,60 @@ pub fn exec_new_list(mut bus: Bus, list: u32) {
     bus.write32(list + LH_TAILPRED, list)
 }
 
-pub fn exec_cold_init(mut bus: Bus) {
-    // Dummy boot task at BK_THIS_TASK. Signals 16..31 start allocated, matching public Exec practice.
+// Public Process field offsets from dos/dosextens.h.
+pub const PR_MSGPORT: u32 = 92u32
+pub const PR_CURRENTDIR: u32 = 152u32
+pub const PR_CIS: u32 = 156u32
+pub const PR_COS: u32 = 160u32
+pub const PR_CLI: u32 = 172u32
+pub const PR_WINDOWPTR: u32 = 184u32
+pub const NT_PROCESS: u8 = 13u8
+
+priv fn exec_boot_cli(mut bus: Bus) {
     let i = 0u32
-    while i < TASK_SIZE {
+    while i < BK_CLI_SIZE {
+        bus.write8(BK_BOOT_CLI + i, 0u8)
+        i += 1u32
+    }
+    bus.write32(BK_BOOT_CLI + 20u32, 10u32)          // cli_FailLevel
+    bus.write32(BK_BOOT_CLI + 40u32, 0xFFFFFFFFu32)  // cli_Interactive
+    bus.write32(BK_BOOT_CLI + 52u32, 4096u32)        // cli_DefaultStack
+}
+
+pub fn exec_bind_cli_handles(mut bus: Bus, current_dir: u32, cis: u32, cos: u32) {
+    bus.write32(BK_THIS_TASK + PR_CURRENTDIR, current_dir)
+    bus.write32(BK_THIS_TASK + PR_CIS, cis)
+    bus.write32(BK_THIS_TASK + PR_COS, cos)
+    bus.write32(BK_BOOT_CLI + 28u32, cis) // cli_StandardInput
+    bus.write32(BK_BOOT_CLI + 32u32, cis) // cli_CurrentInput
+    bus.write32(BK_BOOT_CLI + 48u32, cos) // cli_CurrentOutput
+    bus.write32(BK_BOOT_CLI + 56u32, cos) // cli_StandardOutput
+}
+
+pub fn exec_cold_init(mut bus: Bus) {
+    // Boot CLI process. Signals 16..31 start allocated, matching public Exec practice.
+    // The structure is a full Process so pr_CLI is distinct from a Workbench launch.
+    let i = 0u32
+    while i < BK_PROCESS_SIZE {
         bus.write8(BK_THIS_TASK + i, 0u8)
         i += 1u32
     }
-    bus.write8(BK_THIS_TASK + LN_TYPE, 1u8) // NT_TASK
+    bus.write8(BK_THIS_TASK + LN_TYPE, NT_PROCESS)
     bus.write8(BK_THIS_TASK + 15u32, 2u8)   // TS_RUN
     bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0xFFFF0000u32)
     bus.write32(BK_EXEC_BASE + EXB_THISTASK, BK_THIS_TASK)
     exec_new_list(mut bus, BK_EXEC_BASE + EXB_PORTLIST)
     bus.bk.this_task = BK_THIS_TASK
+    exec_boot_cli(mut bus)
+    let port = BK_THIS_TASK + PR_MSGPORT
+    bus.write8(port + LN_TYPE, NT_MSGPORT)
+    bus.write8(port + MP_FLAGS, PA_SIGNAL)
+    bus.write8(port + MP_SIGBIT, 8u8)
+    bus.write32(port + MP_SIGTASK, BK_THIS_TASK)
+    bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0xFFFF0000u32 | (1u32 << 8u32))
+    exec_new_list(mut bus, port + MP_MSGLIST)
+    bus.write32(BK_THIS_TASK + PR_CLI, BK_BOOT_CLI >> 2u32)
+    bus.write32(BK_THIS_TASK + PR_WINDOWPTR, 0xFFFFFFFFu32)
     exec_mem_init(mut bus)
     tasks_cold_init(mut bus)
 }
@@ -110,6 +151,32 @@ pub fn exec_findresident(mut cpu: Cpu, mut bus: Bus) -> u32 {
 }
 
 @overflow(wrap)
+@overflow(wrap)
+pub fn exec_superstate(mut cpu: Cpu) -> u32 {
+    // Public SuperState(): enter supervisor and return the old SSP, or 0 if already supervisor.
+    if (cpu.sr & SR_S) != 0u16 {
+        cpu.d[0u64] = 0u32
+        return 8u32
+    }
+    cpu.usp = cpu.a[7u64]
+    let old_ssp = cpu.ssp
+    cpu.set_sr(cpu.sr | SR_S)
+    cpu.d[0u64] = old_ssp
+    12u32
+}
+
+@overflow(wrap)
+pub fn exec_userstate(mut cpu: Cpu) -> u32 {
+    // Public UserState(D0=sysStack). A zero stack means SuperState found supervisor already.
+    let sys = cpu.d[0u64]
+    if sys == 0u32 || (cpu.sr & SR_S) == 0u16 {
+        return 8u32
+    }
+    cpu.ssp = sys
+    cpu.set_sr(cpu.sr & (0xFFFFu16 ^ SR_S))
+    12u32
+}
+
 pub fn exec_supervisor(mut cpu: Cpu, mut bus: Bus) -> u32 {
     // Public Supervisor(A5): enter supervisor, run userFunc, userFunc ends with RTE.
     let target = cpu.a[5u64]
@@ -196,6 +263,8 @@ pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_EXEC_SUPERVISOR => {
             exec_supervisor(mut cpu, mut bus)
         },
+        TRAP_EXEC_SUPERSTATE => { exec_superstate(mut cpu) },
+        TRAP_EXEC_USERSTATE => { exec_userstate(mut cpu) },
         TRAP_EXEC_ALLOCMEM => { exec_allocmem(mut cpu, mut bus) },
         TRAP_EXEC_ALLOCVEC => { exec_allocvec(mut cpu, mut bus) },
         TRAP_EXEC_ALLOCABS => { exec_allocabs(mut cpu, mut bus) },
@@ -218,6 +287,7 @@ pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
                 else if name == "diskfont.library" { BK_DISKFONT_BASE }
                 else if name == "mathffp.library" { BK_MATHFFP_BASE }
                 else if name == "mathieeesingbas.library" { BK_MATHIEEE_BASE }
+                else if name == "mathtrans.library" { BK_MATHTRANS_BASE }
                 else { 0u32 }
             if cpu.d[0u64] == 0u32 {
                 bk_log_unimpl(mut bus, cpu, trap_id)

@@ -227,3 +227,160 @@ test "BloodKick Startup-Sequence boot handoff runs the disk executable" {
     }
     assert m.bus.read32(0x00025004u32) == 0x00C0FFEEu32
 }
+
+test "BloodKick DOS workspace does not wipe layers.library" {
+    let m = Amiga.new_bloodkick()
+    m.reset()
+    m.run_frames(2u64)
+    let succ = m.bus.read32(BK_LAYERS_BASE)
+    let jump = m.bus.read16(BK_LAYERS_BASE - 30u32)
+    assert succ != 0u32
+    assert jump == 0x4EF9u16
+    dos_ensure(mut m.bus)
+    assert m.bus.read32(BK_LAYERS_BASE) == succ
+    assert m.bus.read16(BK_LAYERS_BASE - 30u32) == jump
+    assert DOS_WS >= 0x0000E000u32
+    assert DOS_WS + 0x1600u32 <= BK_BOOTBLOCK_ADDR
+}
+
+priv fn dos_build_cli_probe() -> Vec<u8> {
+    let exe = Vec.new<u8>()
+    dos_push32(mut exe, 0x000003F3u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 5u32)
+    dos_push32(mut exe, 0x000003E9u32)
+    dos_push32(mut exe, 5u32)
+    // move.l d0, $25000 ; move.l a0, $25004 ; move.l a1, $25008 ; rts
+    exe.push(0x23u8); exe.push(0xC0u8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x00u8)
+    exe.push(0x23u8); exe.push(0xC8u8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x04u8)
+    exe.push(0x23u8); exe.push(0xC9u8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x08u8)
+    exe.push(0x4Eu8); exe.push(0x75u8)
+    dos_push32(mut exe, 0x000003F2u32)
+    exe
+}
+
+test "BloodKick CLI launch passes argument pointer and length" {
+    let seq = std.bytes.of_str("Probe world\n")
+    let files: [OfsFile; 2] = [
+        OfsFile { name: "Startup-Sequence", data: seq },
+        OfsFile { name: "Probe", data: dos_build_cli_probe() }
+    ]
+    let adf = ofs_adf("CliBoot", files)
+    let m = Amiga.new_bloodkick()
+    dos_put_boot(mut adf)
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(12u64)
+    if m.bus.read32(0x00025000u32) == 0u32 {
+        let _ = dos_boot(mut m.cpu, mut m.bus)
+        m.run_frames(2u64)
+    }
+    // "world\n" is 6 bytes, and A1 stays clear for a CLI launch.
+    assert m.bus.read32(0x00025000u32) == 6u32
+    let arg = m.bus.read32(0x00025004u32)
+    assert arg != 0u32
+    assert m.bus.read8(arg) == 119u8 // 'w'
+    assert m.bus.read8(arg + 5u32) == 10u8
+    assert m.bus.read32(0x00025008u32) == 0u32
+}
+
+test "BloodKick resolves a volume name and SplitName walks a path" {
+    let payload = std.bytes.of_str("BloodKick DOS")
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "ReadMe", data: payload }
+    ]
+    let adf = ofs_adf("DosTest", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+    let hit = dos_resolve(mut m.bus, "DosTest:ReadMe")
+    assert hit.0
+    assert !hit.3
+
+    let name = 0x00024000u32
+    let buf = 0x00024100u32
+    dos_put_str(mut m, name, "s/type")
+    m.cpu.d[1u64] = name
+    m.cpu.d[2u64] = 47u32 // '/'
+    m.cpu.d[3u64] = buf
+    m.cpu.d[4u64] = 0u32
+    m.cpu.d[5u64] = 16u32
+    dos_call(mut m, TRAP_DOS_SPLITNAME2)
+    assert m.cpu.d[0u64] == 2u32
+    assert m.bus.read8(buf) == 115u8 // 's'
+    assert m.bus.read8(buf + 1u32) == 0u8
+    m.cpu.d[4u64] = 2u32
+    dos_call(mut m, TRAP_DOS_SPLITNAME2)
+    assert m.cpu.d[0u64] == 0xFFFFFFFFu32
+    assert m.bus.read8(buf) == 116u8 // 't'
+
+    let path = 0x00024200u32
+    dos_put_str(mut m, name, "df0:readme")
+    m.cpu.d[1u64] = name
+    m.cpu.d[2u64] = MODE_OLDFILE
+    dos_call(mut m, TRAP_DOS_OPEN2)
+    let fh = m.cpu.d[0u64]
+    assert fh != 0u32
+    m.cpu.d[1u64] = fh
+    m.cpu.d[2u64] = path
+    m.cpu.d[3u64] = 32u32
+    dos_call(mut m, TRAP_DOS_NAMEFROMFH2)
+    assert m.cpu.d[0u64] == 0xFFFFFFFFu32
+    assert m.bus.read8(path) == 68u8 // 'D' of DF0:
+    assert m.bus.read16(BK_DOS_BASE - 414u32) == 0x4EF9u16
+    assert m.bus.read16(BK_DOS_BASE - 408u32) == 0x4EF9u16
+}
+
+priv fn dos_build_bcpl_stub() -> Vec<u8> {
+    let exe = Vec.new<u8>()
+    dos_push32(mut exe, 0x000003F3u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 2u32)
+    dos_push32(mut exe, 0x000003E9u32)
+    dos_push32(mut exe, 2u32)
+    // movea.l 356(a2), a4 ; moveq #12, d0 ; jsr (a5) ; rts
+    exe.push(0x28u8); exe.push(0x6Au8); exe.push(0x01u8); exe.push(0x64u8)
+    exe.push(0x70u8); exe.push(0x0Cu8); exe.push(0x4Eu8); exe.push(0x95u8)
+    dos_push32(mut exe, 0x000003F2u32)
+    exe
+}
+
+test "BloodKick boot process is a CLI with a non-zero pr_CLI" {
+    let m = dos_boot_machine()
+    assert m.bus.read8(BK_THIS_TASK + LN_TYPE) == NT_PROCESS
+    assert m.bus.read32(BK_THIS_TASK + PR_CLI) == (BK_BOOT_CLI >> 2u32)
+    assert m.bus.read32(BK_THIS_TASK + PR_CLI) != 0u32
+    assert BK_THIS_TASK + BK_PROCESS_SIZE <= BK_BOOT_CLI
+    assert BK_BOOT_CLI + BK_CLI_SIZE <= BK_BOOTBLOCK_ADDR
+}
+
+test "BloodKick Startup-Sequence skips a BCPL command and runs the next program" {
+    let seq = std.bytes.of_str("Type\nProbe\n")
+    let files: [OfsFile; 3] = [
+        OfsFile { name: "Startup-Sequence", data: seq },
+        OfsFile { name: "Type", data: dos_build_bcpl_stub() },
+        OfsFile { name: "Probe", data: dos_build_cli_probe() }
+    ]
+    let adf = ofs_adf("BcplBoot", files)
+    let m = Amiga.new_bloodkick()
+    dos_put_boot(mut adf)
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(12u64)
+    if m.bus.read32(0x00025000u32) == 0u32 {
+        let _ = dos_boot(mut m.cpu, mut m.bus)
+        m.run_frames(2u64)
+    }
+    // An empty CLI line is one byte, the terminating linefeed.
+    assert m.bus.read32(0x00025000u32) == 1u32
+    assert m.cpu.pc != 0x00002006u32
+}
