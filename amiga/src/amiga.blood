@@ -101,6 +101,10 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
         content: about_body,
     })
     os.icons.push(amigabos.DeskIcon {
+        x: 26i32, y: 112i32, kind: amigabos.ICON_DRAWER, label: "Posts",
+        volume: "Posts:", app_id: amigabos.APP_NONE, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
         x: 520i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
         volume: "", app_id: APP_WEB_ABOUT, selected: false,
     })

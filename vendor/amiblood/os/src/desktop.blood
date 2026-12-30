@@ -128,7 +128,53 @@ fn trim_str(s: str) -> str {
     s[lo..hi].clone()
 }
 
-fn wrap_text(text: str, max_cols: u64) -> Vec<str> {
+fn sanitize_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if b < 128u8 {
+            out.push_byte(b)
+            i += 1u64
+        } else if b == 0xC2u8 && i + 1u64 < n {
+            let b1 = s.byte(i + 1u64)
+            if b1 == 0xA0u8 { out.push_byte(32u8) }        // NBSP
+            else if b1 == 0xA3u8 { out.push_str("GBP ") }  // £
+            else if b1 == 0xB7u8 { out.push_byte(42u8) }   // ·
+            else { out.push_byte(32u8) }
+            i += 2u64
+        } else if b == 0xE2u8 && i + 2u64 < n {
+            let b1 = s.byte(i + 1u64)
+            let b2 = s.byte(i + 2u64)
+            if b1 == 0x80u8 && (b2 == 0x93u8 || b2 == 0x94u8) { out.push_byte(45u8) }      // – —
+            else if b1 == 0x80u8 && (b2 == 0x98u8 || b2 == 0x99u8) { out.push_byte(39u8) } // ‘ ’
+            else if b1 == 0x80u8 && (b2 == 0x9Cu8 || b2 == 0x9Du8) { out.push_byte(34u8) } // “ ”
+            else if b1 == 0x80u8 && b2 == 0xA6u8 { out.push_str("...") }                   // …
+            else if b1 == 0x86u8 && b2 == 0x92u8 { out.push_str("->") }                    // →
+            else if b1 == 0x94u8 { out.push_byte(45u8) }                                   // box drawing ─┌┐│
+            else { out.push_byte(32u8) }
+            i += 3u64
+        } else if (b & 0xE0u8) == 0xC0u8 {
+            i += 2u64
+        } else if (b & 0xF0u8) == 0xE0u8 {
+            i += 3u64
+        } else if (b & 0xF8u8) == 0xF0u8 {
+            i += 4u64
+        } else {
+            i += 1u64
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+fn ascii_truncate(s: str, max_len: u64) -> str {
+    let clean = sanitize_ascii(s)
+    if clean.len() > max_len { clean[0u64..max_len].clone() } else { clean }
+}
+
+fn wrap_text(raw: str, max_cols: u64) -> Vec<str> {
+    let text = sanitize_ascii(raw)
     let cols = if max_cols < 12u64 { 12u64 } else { max_cols }
     let out: Vec<str> = []
     let line = std.bytes.Bytes.new()
@@ -194,14 +240,13 @@ fn format_commas(n: u64) -> str {
 }
 
 // Authentic BloodBench 3.1b desktop icon arrangement inside the backdrop window:
-// Column 0 (left): Ram Disk, BloodBench (SYS:), Posts
+// Column 0 (left): Ram Disk, BloodBench (SYS:)
 // Columns 1..4: Real Amiga games populated from disk
 fn default_desktop_icons(vfs: Vfs) -> Vec<DeskIcon> {
     let icons: Vec<DeskIcon> = []
     // Column 0: Classic Amiga left column (x = 26)
     icons.push(DeskIcon { x: 26i32, y: 28i32,  kind: ICON_RAM,    label: "Ram Disk",   volume: "RAM:",   app_id: APP_NONE, selected: false })
     icons.push(DeskIcon { x: 26i32, y: 70i32,  kind: ICON_DISK,   label: "BloodBench", volume: "SYS:",   app_id: APP_NONE, selected: false })
-    icons.push(DeskIcon { x: 26i32, y: 112i32, kind: ICON_DRAWER, label: "Posts",      volume: "Posts:", app_id: APP_NONE, selected: false })
 
     // Columns 1..4: Real Amiga games (filled column-by-column like WB 3.1 .backdrop!)
     let slot: i32 = 0i32
@@ -213,7 +258,7 @@ fn default_desktop_icons(vfs: Vfs) -> Vec<DeskIcon> {
             if col < 4i32 {
                 let ix = 148i32 + col * 120i32
                 let iy = 28i32 + row * 42i32
-                let lbl = if e.name.len() > 14u64 { e.name[0u64..14u64].clone() } else { e.name.clone() }
+                let lbl = ascii_truncate(e.name.clone(), 14u64)
                 icons.push(DeskIcon {
                     x: ix, y: iy, kind: e.icon, label: lbl,
                     volume: "", app_id: e.app_id, selected: false,
@@ -428,7 +473,7 @@ pub fn AmigaBos.open_text(mut os: AmigaBos, title: str, slug: str, content: str)
         id, kind: WIN_TEXT,
         x: wx, y: wy, w, h,
         saved_x: wx, saved_y: wy, saved_w: w, saved_h: h, maximized: false,
-        title: "MultiView: ${title}",
+        title: "MultiView: ${sanitize_ascii(title)}",
         volume: "",
         slug: slug.clone(),
         raw_text: content.clone(),
@@ -1247,7 +1292,7 @@ fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
             let ix = cx + col * 106i32 + 28i32
             let iy = cy + row * 40i32 - win.scroll * 12i32 + 2i32
             if iy >= cy - 4i32 && iy + 32i32 <= y1 {
-                let short_lbl = if e.name.len() > 13u64 { e.name[0u64..13u64].clone() } else { e.name.clone() }
+                let short_lbl = ascii_truncate(e.name.clone(), 13u64)
                 let sel = win.selected_item == i.to_i32()
                 draw_wb_icon(mut os.fb, ix, iy, e.icon, short_lbl, sel, pal)
             }
@@ -1382,4 +1427,14 @@ test "amigabos removes Boing icon and maximizes/restores on titlebar double-clic
     os.on_pointer_up(0u8)
     assert !os.windows[0u64].maximized
     assert os.windows[0u64].w == orig_w
+}
+
+test "amigabos safely renders UTF-8 post titles and bodies without char-boundary traps" {
+    let os = AmigaBos.new()
+    os.skip_boot()
+    os.vfs.add_post("UniFi CCTV — potential wiring and system", "/cctv/", "Wiring — £50 → “done” 😉\n┌───┐\n")
+    os.open_drawer("Posts:", 80i32, 34i32, 440i32, 174i32)
+    os.open_text("UniFi CCTV — potential", "/cctv/", "Wiring — £50 → “done” 😉\n┌───┐\n")
+    os.render()
+    assert os.windows.len() == 2u64
 }
