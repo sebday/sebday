@@ -400,7 +400,6 @@ pub fn AmigaBos.refresh_desktop_icons(mut os: AmigaBos) {
 pub fn AmigaBos.skip_boot(mut os: AmigaBos) {
     os.boot_frame = 80u64
     os.booted = true
-    os.open_prefs()
 }
 
 pub fn AmigaBos.cold_boot(mut os: AmigaBos) {
@@ -428,7 +427,6 @@ pub fn AmigaBos.step(mut os: AmigaBos) {
         }
         if os.boot_frame >= 75u64 {
             os.booted = true
-            os.open_prefs()
         }
     }
 }
@@ -1816,11 +1814,7 @@ test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles R
     }
     assert os.booted
     assert os.palette_id == PAL_LIGHT
-    assert os.windows.len() == 1u64
-    assert os.windows[0u64].kind == WIN_PREFS
-    assert os.windows[0u64].title == "BloodBench Preferences"
-    assert os.windows[0u64].x == 136i32
-    assert os.windows[0u64].y == 34i32
+    assert os.windows.len() == 0u64
 
     // Open Shell & run commands
     os.open_shell(86i32, 84i32)
@@ -1859,7 +1853,7 @@ test "amigabos removes Boing icon and maximizes/restores on titlebar double-clic
         assert os.icons[i].label != "Boing 68020"
     }
     os.open_text("About AmiBench", "", default_amibench_text())
-    assert os.windows.len() == 2u64
+    assert os.windows.len() == 1u64
     let ti = os.windows.len() - 1u64
     let orig_w = os.windows[ti].w
     let tx = os.windows[ti].x + 80i32
@@ -1891,7 +1885,7 @@ test "amigabos safely renders UTF-8 post titles and bodies without char-boundary
     os.open_drawer("Posts:", 80i32, 34i32, 440i32, 174i32)
     os.open_text("UniFi CCTV — potential", "/cctv/", "Wiring — £50 → “done” 😉\n┌───┐\n")
     os.render()
-    assert os.windows.len() == 3u64
+    assert os.windows.len() == 2u64
 }
 
 test "amigabos Light MagicWB and Dark palettes keep paper, topbar, and title contrast" {
@@ -1919,6 +1913,8 @@ test "amigabos Light MagicWB and Dark palettes keep paper, topbar, and title con
 
     let os = AmigaBos.new()
     os.skip_boot()
+    assert os.windows.len() == 0u64
+    os.open_prefs()
     assert os.windows.len() == 1u64
     assert os.windows[0u64].kind == WIN_PREFS
     assert os.palette_id == PAL_LIGHT
@@ -2085,6 +2081,7 @@ test "amigabos shell history, clear, info, list, avail, copy, and date" {
 test "amigabos active titlebar stripes and drawer resize reflow columns" {
     let os = AmigaBos.new()
     os.skip_boot()
+    os.open_prefs()
     os.palette_id = PAL_LIGHT
     os.render()
     let prefs = os.windows[0u64]
@@ -2116,6 +2113,7 @@ test "amigabos active titlebar stripes and drawer resize reflow columns" {
 test "amigabos Classic 3.1 mode restores 1993 4-color palette and disables enhanced shortcuts" {
     let os = AmigaBos.new()
     os.skip_boot()
+    os.open_prefs()
     assert os.ui_mode == MODE_ENHANCED
 
     // Click Mode -> Classic 3.1 in Prefs (Row 1, left button)
@@ -2161,6 +2159,7 @@ test "amigabos Classic 3.1 mode restores 1993 4-color palette and disables enhan
 test "amigabos mouse wheel scrolls MultiView, hovered windows, and drawers in Enhanced mode" {
     let os = AmigaBos.new()
     os.skip_boot()
+    os.open_prefs()
     assert os.ui_mode == MODE_ENHANCED
 
     let body = std.bytes.Bytes.new()
