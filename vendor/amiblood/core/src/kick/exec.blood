@@ -58,11 +58,13 @@ pub fn exec_new_list(mut bus: Bus, list: u32) {
 
 // Public Process field offsets from dos/dosextens.h.
 pub const PR_MSGPORT: u32 = 92u32
+pub const PR_SEGLIST: u32 = 128u32
 pub const PR_CURRENTDIR: u32 = 152u32
 pub const PR_CIS: u32 = 156u32
 pub const PR_COS: u32 = 160u32
 pub const PR_CLI: u32 = 172u32
 pub const PR_WINDOWPTR: u32 = 184u32
+pub const CLI_MODULE: u32 = 60u32
 pub const NT_PROCESS: u8 = 13u8
 
 priv fn exec_boot_cli(mut bus: Bus) {

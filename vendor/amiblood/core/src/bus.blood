@@ -314,8 +314,9 @@ pub fn Bus.write8(mut b: Bus, raw_addr: u32, val: u8) {
         let reg = (addr & 0x1FEu32).to_u16()
         let w = (val.to_u16() << 8u16) | val.to_u16()
         if reg == 0x024u16 {
+            // Disk DMA completes in real MFM time. Instant turbo_read raised
+            // DSKBLK before trackloaders cleared INTREQ and then waited forever.
             b.floppy.write_dsklen(w, mut b.custom)
-            b.floppy.turbo_read(mut b.custom, mut b.chip)
         } else {
             b.custom.write16(reg, w)
         }
@@ -408,7 +409,6 @@ pub fn Bus.write16(mut b: Bus, raw_addr: u32, val: u16) {
         let reg = (addr & 0x1FEu32).to_u16()
         if reg == 0x024u16 {
             b.floppy.write_dsklen(val, mut b.custom)
-            b.floppy.turbo_read(mut b.custom, mut b.chip)
         } else {
             b.custom.write16(reg, val)
         }

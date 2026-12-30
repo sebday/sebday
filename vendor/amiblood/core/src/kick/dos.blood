@@ -267,6 +267,15 @@ priv fn dos_is_redir(tok: str) -> bool {
     tok.len() > 0u64 && (tok.byte(0u64) == 60u8 || tok.byte(0u64) == 62u8)
 }
 
+priv fn dos_command_args(line: str) -> str {
+    let i = 0u64
+    while i < line.len() && (line.byte(i) == 32u8 || line.byte(i) == 9u8) { i += 1u64 }
+    while i < line.len() && line.byte(i) != 32u8 && line.byte(i) != 9u8 && line.byte(i) != 10u8 { i += 1u64 }
+    while i < line.len() && (line.byte(i) == 32u8 || line.byte(i) == 9u8) { i += 1u64 }
+    if i >= line.len() { return "" }
+    line[i..].clone()
+}
+
 priv fn dos_token(line: str, index: u64) -> str {
     let i = 0u64
     let n = 0u64
@@ -336,8 +345,19 @@ priv fn dos_try_load(mut bus: Bus, path: str) -> u32 {
         dos_ws_w32(mut bus, DOS_W_PROGKEY, parent)
         dos_assign_set(mut bus, "PROGDIR", hit.1, parent)
         dos_ws_w32(mut bus, DOS_W_LAUNCHED, 1u32)
+        dos_bind_overlay(mut bus, seg, path, bytes.view_of())
     }
     seg
+}
+
+// Public overlay managers Seek/Read the executable through the BPTR at entry+8.
+priv fn dos_bind_overlay(mut bus: Bus, seg: u32, path: str, data: [u8]) {
+    if seg == 0u32 || !dos_bytes_have_overlay(data) { return }
+    let entry = dos_seg_entry(seg)
+    let fh = dos_open_path(mut bus, path, MODE_OLDFILE)
+    if fh != 0u32 {
+        bus.write32(entry + 8u32, fh)
+    }
 }
 
 priv fn dos_launch_name(mut bus: Bus, name: str) -> u32 {
@@ -407,6 +427,8 @@ priv fn dos_fallback_exe(mut bus: Bus) -> u32 {
         dos_ws_w32(mut bus, DOS_W_CURKEY, best_parent)
         dos_assign_set(mut bus, "PROGDIR", vol, best_parent)
         dos_ws_w32(mut bus, DOS_W_LAUNCHED, 1u32)
+        let fname = dos_entry_name(mut bus, vol, best)
+        dos_bind_overlay(mut bus, seg, fname, bytes.view_of())
     }
     seg
 }
@@ -439,6 +461,9 @@ priv fn dos_seg_is_bcpl(mut bus: Bus, seg: u32) -> bool {
 
 priv fn dos_start_seg(mut cpu: Cpu, mut bus: Bus, seg: u32) -> u32 {
     dos_ensure(mut bus)
+    // Packed CLI programs read pr_CLI then cli_Module to find the LoadSeg list.
+    bus.write32(BK_THIS_TASK + PR_SEGLIST, seg)
+    bus.write32(BK_BOOT_CLI + CLI_MODULE, seg)
     // CLI entry: A0 = argument string, D0 = length including linefeed, A1 = 0.
     cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
     cpu.d[0u64] = dos_arg_len(mut bus)
@@ -855,10 +880,22 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_DOS_EXECUTE2 => {
             let name = dos_cstr(mut bus, cpu.d[1u64])
             let cmd = dos_token(name, 0u64)
+            let args = dos_command_args(name)
             let seg = dos_launch_name(mut bus, cmd)
-            cpu.d[0u64] = if seg != 0u32 { DOS_TRUE } else { 0u32 }
-            if seg != 0u32 { let _ = dos_unloadseg(mut bus, seg) }
-            16u32
+            if seg == 0u32 {
+                cpu.d[0u64] = 0u32
+                return 16u32
+            }
+            // Run the command; RTS returns to the Execute caller already on the stack.
+            dos_set_args(mut bus, args)
+            bus.write32(BK_THIS_TASK + PR_SEGLIST, seg)
+            bus.write32(BK_BOOT_CLI + CLI_MODULE, seg)
+            cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+            cpu.d[0u64] = dos_arg_len(mut bus)
+            cpu.a[1u64] = 0u32
+            cpu.a[6u64] = BK_DOS_BASE
+            cpu.pc = dos_seg_entry(seg)
+            20u32
         },
         TRAP_DOS_GETARGSTR2 => {
             cpu.d[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)

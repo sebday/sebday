@@ -167,3 +167,36 @@ test "floppy dma wordsync reads encoded track" {
     assert w0 == 0x4489u16
     assert custom.dskpt == 8u32
 }
+
+test "floppy dma stays busy until MFM time finishes" {
+    let floppy = Floppy.new()
+    assert floppy.insert_adf(0u64, pattern_adf())
+    let cia_a = Cia.new(true)
+    let cia_b = Cia.new(false)
+    let custom = Custom.new()
+    let chip = Vec.filled<u8>(512u64, 0u8)
+
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Fu8))
+    custom.dmacon = DMA_MASTER | DMA_DISK
+    custom.adkcon = ADK_WORDSYNC
+    custom.dsksync = 0x4489u16
+    custom.dskpt = 0u32
+
+    floppy.write_dsklen(0x9F40u16, mut custom)
+    floppy.write_dsklen(0x9F40u16, mut custom)
+    assert floppy.dma_on
+    // Trackloaders clear DSKBLK immediately after starting DMA.
+    custom.intreq = custom.intreq & (INT_DSKBLK ^ 0xFFFFu16)
+    floppy.tick(64u32, floppy.prb, mut cia_a, mut cia_b, mut custom, mut chip)
+    assert floppy.dma_on
+    assert (custom.intreq & INT_DSKBLK) == 0u16
+
+    let spins: u32 = 0u32
+    while floppy.dma_on && spins < 4000000u32 {
+        floppy.tick(64u32, floppy.prb, mut cia_a, mut cia_b, mut custom, mut chip)
+        spins = spins + 64u32
+    }
+    assert !floppy.dma_on
+    assert (custom.intreq & INT_DSKBLK) != 0u16
+}

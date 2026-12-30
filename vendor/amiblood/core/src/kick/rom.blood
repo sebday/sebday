@@ -1379,7 +1379,9 @@ fn setup_idle_screen(mut bus: Bus, phase: u32) {
     bus.write32(p, 0xFFFFFFFEu32)
 
     bus.custom.cop1lc = BK_IDLE_COPPER
-    bus.custom.dmacon = DMA_MASTER | DMA_COPPER | DMA_BPL
+    // Keep DSKEN: strap and trackdisk leave disk DMA enabled for loaders.
+    let disk = bus.custom.dmacon & DMA_DISK
+    bus.custom.dmacon = DMA_MASTER | DMA_COPPER | DMA_BPL | disk
 }
 
 fn draw_idle_floppy_art(mut bus: Bus) {
@@ -1497,6 +1499,9 @@ fn try_boot_df0(mut cpu: Cpu, mut bus: Bus) -> bool {
         bus.write8(BK_BOOTBLOCK_ADDR + i.to_u32(), b)
     }
     bus.bk.booted_disk = true
+    // Kickstart strap reads the bootblock through trackdisk, which leaves
+    // DMACON DMAEN|DSKEN set. Custom trackloaders poll DSKBLK without enabling disk DMA.
+    bus.custom.dmacon = bus.custom.dmacon | DMA_MASTER | DMA_DISK
     cpu.a[1u64] = BK_TD_IOREQ
     cpu.a[6u64] = BK_EXEC_BASE
     cpu.a[7u64] = BK_SSP_INIT - 4u32

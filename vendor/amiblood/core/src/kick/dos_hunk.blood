@@ -11,6 +11,7 @@ pub const HUNK_RELOC32: u32 = 0x3ECu32
 pub const HUNK_SYMBOL: u32 = 0x3F0u32
 pub const HUNK_DEBUG: u32 = 0x3F1u32
 pub const HUNK_END: u32 = 0x3F2u32
+pub const HUNK_OVERLAY: u32 = 0x3F5u32
 pub const HUNK_RELOC32SHORT: u32 = 0x3FCu32
 pub const HUNK_MEMF_CHIP: u32 = 0x40000000u32
 pub const HUNK_MEMF_FAST: u32 = 0x80000000u32
@@ -73,6 +74,17 @@ priv fn dos_seg_forget(mut bus: Bus, seg: u32) -> (u32, u32) {
 pub fn dos_seg_entry(seg: u32) -> u32 {
     if seg == 0u32 { return 0u32 }
     (seg << 2u32) + 4u32
+}
+
+// Overlay executables keep HUNK_OVERLAY after the root hunks. The manager
+// reads overlay nodes from the file handle LoadSeg stores at entry+8.
+pub fn dos_bytes_have_overlay(data: [u8]) -> bool {
+    let at = 0u64
+    while at + 4u64 <= data.len() {
+        if hunk_u32(data, at) == HUNK_OVERLAY { return true }
+        at += 2u64
+    }
+    false
 }
 
 // Load a hunk image and return the BPTR SegList, or 0 on failure.
@@ -222,6 +234,9 @@ pub fn dos_loadseg_bytes(mut bus: Bus, data: [u8]) -> u32 {
                 at += sl.to_u64() * 4u64 + 4u64
             }
         } else if kind == HUNK_HEADER {
+            break
+        } else if kind == HUNK_OVERLAY {
+            // LoadSeg keeps the root hunks; overlay nodes stay on disk for the overlay manager.
             break
         } else {
             dos_unload_list(mut bus, addrs.view_of(), allocs.view_of(), sizes.view_of())

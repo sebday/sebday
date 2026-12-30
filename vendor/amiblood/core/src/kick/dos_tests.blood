@@ -384,3 +384,81 @@ test "BloodKick Startup-Sequence skips a BCPL command and runs the next program"
     assert m.bus.read32(0x00025000u32) == 1u32
     assert m.cpu.pc != 0x00002006u32
 }
+
+test "BloodKick LoadSeg accepts a trailing HUNK_OVERLAY table" {
+    let m = dos_boot_machine()
+    dos_ensure(mut m.bus)
+    let image = dos_build_reloc_exe()
+    dos_push32(mut image, HUNK_OVERLAY)
+    dos_push32(mut image, 2u32)
+    dos_push32(mut image, 0u32)
+    dos_push32(mut image, 0u32)
+    let seg = dos_loadseg_bytes(mut m.bus, image.view_of())
+    assert seg != 0u32
+    let entry = dos_seg_entry(seg)
+    let data_ptr = m.bus.read32(entry + 2u32)
+    assert data_ptr != 0u32
+    assert m.bus.read32(data_ptr) == 0x00C0FFEEu32
+}
+
+test "BloodKick CLI launch publishes pr_SegList and cli_Module" {
+    let seq = std.bytes.of_str("Hello\n")
+    let files: [OfsFile; 2] = [
+        OfsFile { name: "Startup-Sequence", data: seq },
+        OfsFile { name: "Hello", data: dos_build_reloc_exe() }
+    ]
+    let adf = ofs_adf("CliMod", files)
+    let m = Amiga.new_bloodkick()
+    dos_put_boot(mut adf)
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(12u64)
+    if m.bus.read32(BK_BOOT_CLI + CLI_MODULE) == 0u32 {
+        let _ = dos_boot(mut m.cpu, mut m.bus)
+    }
+    let module = m.bus.read32(BK_BOOT_CLI + CLI_MODULE)
+    assert module != 0u32
+    assert m.bus.read32(BK_THIS_TASK + PR_SEGLIST) == module
+    assert m.bus.read32(BK_THIS_TASK + PR_CLI) == (BK_BOOT_CLI >> 2u32)
+}
+
+test "BloodKick LoadSeg stores an overlay file handle at entry+8" {
+    let image = dos_build_reloc_exe()
+    dos_push32(mut image, HUNK_OVERLAY)
+    dos_push32(mut image, 2u32)
+    dos_push32(mut image, 0u32)
+    dos_push32(mut image, 0u32)
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "Over", data: image }
+    ]
+    let adf = ofs_adf("OverDos", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+    let name = 0x00024000u32
+    dos_put_str(mut m, name, "Over")
+    m.cpu.d[1u64] = name
+    dos_call(mut m, TRAP_DOS_LOADSEG2)
+    let seg = m.cpu.d[0u64]
+    assert seg != 0u32
+    let entry = dos_seg_entry(seg)
+    assert m.bus.read32(entry + 8u32) != 0u32
+}
+
+test "BloodKick Execute runs the named command" {
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "Hello", data: dos_build_reloc_exe() }
+    ]
+    let adf = ofs_adf("ExecDos", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+    let name = 0x00024000u32
+    dos_put_str(mut m, name, "Hello")
+    m.cpu.d[1u64] = name
+    m.cpu.a[7u64] = 0x00007FFCu32
+    dos_call(mut m, TRAP_DOS_EXECUTE2)
+    assert m.cpu.pc == dos_seg_entry(m.bus.read32(BK_BOOT_CLI + CLI_MODULE))
+    m.run_frames(2u64)
+    assert m.bus.read32(0x00025004u32) == 0x00C0FFEEu32
+}

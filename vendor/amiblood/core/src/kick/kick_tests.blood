@@ -683,3 +683,56 @@ test "BloodKick disk.resource OpenResource GetUnit GiveUnit GetUnitID" {
     let _ = extras_trap(TRAP_DISK_GETUNIT, mut m.cpu, mut m.bus)
     assert m.cpu.d[0u64] == unit
 }
+
+@overflow(wrap)
+priv fn kick_put_spin_boot(mut adf: Vec<u8>) {
+    // Custom bootblock: return A0=spin so strap leaves the trackloader running.
+    adf[0u64] = 0x44u8
+    adf[1u64] = 0x4Fu8
+    adf[2u64] = 0x53u8
+    adf[3u64] = 0x00u8
+    adf[12u64] = 0x41u8 // lea 8(pc), a0
+    adf[13u64] = 0xFAu8
+    adf[14u64] = 0x00u8
+    adf[15u64] = 0x08u8
+    adf[16u64] = 0x70u8 // moveq #0, d0
+    adf[17u64] = 0x00u8
+    adf[18u64] = 0x4Eu8 // rts
+    adf[19u64] = 0x75u8
+    adf[20u64] = 0x60u8 // bra.s self
+    adf[21u64] = 0xFEu8
+    adf[4u64] = 0u8
+    adf[5u64] = 0u8
+    adf[6u64] = 0u8
+    adf[7u64] = 0u8
+    let sum = 0u32
+    let i = 0u64
+    while i < 256u64 {
+        let w = (adf[i * 4u64].to_u32() << 24u32)
+            | (adf[i * 4u64 + 1u64].to_u32() << 16u32)
+            | (adf[i * 4u64 + 2u64].to_u32() << 8u32)
+            | adf[i * 4u64 + 3u64].to_u32()
+        let prev = sum
+        sum = sum + w
+        if sum < prev {
+            sum = sum + 1u32
+        }
+        i += 1u64
+    }
+    let csum = 0xFFFFFFFFu32 - sum
+    adf[4u64] = ((csum >> 24u32) & 0xFFu32).to_u8()
+    adf[5u64] = ((csum >> 16u32) & 0xFFu32).to_u8()
+    adf[6u64] = ((csum >> 8u32) & 0xFFu32).to_u8()
+    adf[7u64] = (csum & 0xFFu32).to_u8()
+}
+
+test "BloodKick bootblock strap leaves disk DMA enabled" {
+    let adf = kick_blank_adf()
+    kick_put_spin_boot(mut adf)
+    let m = Amiga.new_bloodkick()
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(2u64)
+    assert m.bus.bk.booted_disk
+    assert (m.bus.custom.dmacon & (DMA_MASTER | DMA_DISK)) == (DMA_MASTER | DMA_DISK)
+}

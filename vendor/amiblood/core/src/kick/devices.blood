@@ -221,6 +221,7 @@ priv fn td_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
         let copied = td_copy_out(mut bus, src.view_of(), off, dst, len, true)
         bus.write32(req + IO_ACTUAL, copied)
         bus.floppy.drive[unit].motor = true
+        bus.custom.dmacon = bus.custom.dmacon | DMA_MASTER | DMA_DISK
     } else if base == TD_RAWREAD {
         if !bus.floppy.drive[unit].inserted {
             td_fail(mut cpu, mut bus, req, TDERR_DiskChanged)
@@ -236,6 +237,7 @@ priv fn td_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
         let mfm = mfm_encode_track(bus.floppy.drive[unit].data.view_of(), bus.floppy.drive[unit].cyl, head)
         let copied = td_copy_out(mut bus, mfm.view_of(), 0u32, dst, len, true)
         bus.write32(req + IO_ACTUAL, copied)
+        bus.custom.dmacon = bus.custom.dmacon | DMA_MASTER | DMA_DISK
     } else if base == CMD_WRITE || base == TD_FORMAT || base == TD_RAWWRITE {
         if !bus.floppy.drive[unit].inserted {
             td_fail(mut cpu, mut bus, req, TDERR_DiskChanged)
