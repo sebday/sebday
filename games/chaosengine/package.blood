@@ -1,4 +1,0 @@
-Package {
-    name: "chaosengine",
-    ffi: Ffi { symbols: ["ce_*"] },
-}

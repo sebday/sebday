@@ -1,4 +1,0 @@
-Package {
-    name: "settlers",
-    ffi: Ffi { symbols: ["set_*"] },
-}

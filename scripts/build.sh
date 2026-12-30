@@ -3,20 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
-GAMES=(
-  skidmarks galaga zeewolf worms turrican2 syndicate speedball2 settlers
-  swos jamespond jamespond2 commando chaosengine cannonfodder a10
-)
-
-mkdir -p .build
-for g in "${GAMES[@]}"; do
-  mkdir -p "public/games/$g"
-done
+mkdir -p .build public/games/skidmarks public/games/galaga public/games/zeewolf
 
 echo "Building Blood WASM games..."
-for g in "${GAMES[@]}"; do
-  (cd "games/$g" && "$BLOOD" build "$g" --target wasm32-unknown-unknown --emit cdylib --release -o "../../public/games/$g/$g.wasm")
-done
+(cd games/skidmarks && "$BLOOD" build skidmarks --target wasm32-unknown-unknown --emit cdylib --release -o ../../public/games/skidmarks/skidmarks.wasm)
+(cd games/galaga && "$BLOOD" build galaga --target wasm32-unknown-unknown --emit cdylib --release -o ../../public/games/galaga/galaga.wasm)
+(cd games/zeewolf && "$BLOOD" build zeewolf --target wasm32-unknown-unknown --emit cdylib --release -o ../../public/games/zeewolf/zeewolf.wasm)
 
 echo "Building blood-web island (sebday-app.wasm)..."
 "$BLOOD" build sebday_app.bw_call -o .build/sebday-app.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full

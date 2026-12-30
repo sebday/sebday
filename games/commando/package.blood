@@ -1,4 +1,0 @@
-Package {
-    name: "commando",
-    ffi: Ffi { symbols: ["cmd_*"] },
-}

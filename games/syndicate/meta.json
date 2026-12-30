@@ -1,8 +1,0 @@
-{
-  "slug": "syndicate",
-  "title": "SYNDICATE",
-  "width": 640,
-  "height": 400,
-  "wasm": "/games/syndicate/syndicate.wasm",
-  "script": "/assets/syndicate.js"
-}

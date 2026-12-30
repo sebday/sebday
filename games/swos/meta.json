@@ -1,9 +1,0 @@
-{
-  "slug": "swos",
-  "title": "SWOS",
-  "description": "Top-down arcade football inspired by Sensible World of Soccer, written in Blood and compiled to WebAssembly.",
-  "wasm": "/games/swos/swos.wasm",
-  "script": "/assets/swos.js",
-  "width": 480,
-  "height": 300
-}

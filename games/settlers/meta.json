@@ -1,8 +1,0 @@
-{
-  "title": "THE SETTLERS",
-  "slug": "settlers",
-  "width": 640,
-  "height": 400,
-  "wasm": "/games/settlers/settlers.wasm",
-  "script": "/assets/settlers.js"
-}

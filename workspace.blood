@@ -8,17 +8,5 @@ Workspace {
         "games/skidmarks",
         "games/galaga",
         "games/zeewolf",
-        "games/worms",
-        "games/turrican2",
-        "games/syndicate",
-        "games/speedball2",
-        "games/settlers",
-        "games/swos",
-        "games/jamespond",
-        "games/jamespond2",
-        "games/commando",
-        "games/chaosengine",
-        "games/cannonfodder",
-        "games/a10",
     ]
 }

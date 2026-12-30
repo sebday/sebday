@@ -1,4 +1,0 @@
-Package {
-    name: "worms",
-    ffi: Ffi { symbols: ["wrm_*"] },
-}

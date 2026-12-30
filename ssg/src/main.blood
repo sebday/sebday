@@ -120,18 +120,6 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     site.add_html("/skidmarks", render_skidmarks_page(css_url, site.canonical("/skidmarks/")))
     site.add_html("/zeewolf", render_zeewolf_page(css_url, site.canonical("/zeewolf/")))
     site.add_html("/galaga", render_galaga_page(css_url, site.canonical("/galaga/")))
-    site.add_html("/worms", render_worms_page(css_url, site.canonical("/worms/")))
-    site.add_html("/turrican2", render_turrican2_page(css_url, site.canonical("/turrican2/")))
-    site.add_html("/syndicate", render_syndicate_page(css_url, site.canonical("/syndicate/")))
-    site.add_html("/speedball2", render_speedball2_page(css_url, site.canonical("/speedball2/")))
-    site.add_html("/settlers", render_settlers_page(css_url, site.canonical("/settlers/")))
-    site.add_html("/swos", render_swos_page(css_url, site.canonical("/swos/")))
-    site.add_html("/jamespond", render_jamespond_page(css_url, site.canonical("/jamespond/")))
-    site.add_html("/jamespond2", render_jamespond2_page(css_url, site.canonical("/jamespond2/")))
-    site.add_html("/commando", render_commando_page(css_url, site.canonical("/commando/")))
-    site.add_html("/chaosengine", render_chaosengine_page(css_url, site.canonical("/chaosengine/")))
-    site.add_html("/cannonfodder", render_cannonfodder_page(css_url, site.canonical("/cannonfodder/")))
-    site.add_html("/a10", render_a10_page(css_url, site.canonical("/a10/")))
     site.add_html("/404.html", render_404(css_url), in_sitemap: false)
 
     for i in 0u64..posts.len() {

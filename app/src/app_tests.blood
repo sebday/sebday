@@ -15,9 +15,6 @@ test "sebday_app SSR renders games, posts, and filter transitions" {
     assert html.contains("SKIDMARKS")
     assert html.contains("DELUXE GALAGA")
     assert html.contains("ZEEWOLF")
-    assert html.contains("WORMS")
-    assert html.contains("A-10 TANK KILLER")
-    assert html.contains("15 WASM")
     assert html.contains("New office 3D model")
     assert html.contains("PLAY SKIDMARKS")
 

@@ -1,4 +1,0 @@
-Package {
-    name: "swos",
-    ffi: Ffi { symbols: ["swos_*"] },
-}

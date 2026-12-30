@@ -1,9 +1,0 @@
-{
-  "slug": "a10",
-  "title": "A-10 TANK KILLER",
-  "description": "Arcade twin-engine attack jet combat over a desert heightfield, written in Blood and compiled to WebAssembly.",
-  "view": { "width": 480, "height": 300 },
-  "wasm": "/games/a10/a10.wasm",
-  "script": "/assets/a10.js",
-  "root": "[data-a10-root]"
-}

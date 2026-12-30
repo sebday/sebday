@@ -1,4 +1,0 @@
-Package {
-    name: "syndicate",
-    ffi: Ffi { symbols: ["syn_*"] },
-}
