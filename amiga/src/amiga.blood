@@ -92,6 +92,7 @@ pub enum Msg {
     FetchAdf2(Result<web.Reply, web.FetchErr>)
     DropAdf(Result<web.Reply, web.FetchErr>)
     SysTheme(Result<web.Reply, web.FetchErr>)
+    Wheel(Result<web.Reply, web.FetchErr>)
 }
 
 fn clone_posts(posts: Vec<PostDoc>) -> Vec<PostDoc> {
@@ -987,6 +988,25 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             }
             cmds.skip_draw()
         },
+        .Wheel(res) => {
+            if s.mode == MODE_BENCH {
+                match move res {
+                    .Ok(rep) => {
+                        if rep.body.len() >= 1u64 {
+                            let dy = if rep.body[0u64] == 1u8 { 1i32 } else { -1i32 }
+                            ensure_os(mut s)
+                            if s.os_handle != 0u64 {
+                                let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                                os.on_wheel(dy)
+                                let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                            }
+                        }
+                    },
+                    .Err(_) => {},
+                }
+            }
+            cmds.skip_draw()
+        },
     }
 }
 
@@ -1137,6 +1157,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     v.on_fetch("adf-boot-2") { move res => .FetchAdf2(move res) }
     v.on_fetch("drop-adf") { move res => .DropAdf(move res) }
     v.on_fetch("sys-theme") { move res => .SysTheme(move res) }
+    v.on_fetch("wheel") { move res => .Wheel(move res) }
 
     v.div(class: "amiga-shell") { v =>
         v.attr("data-bw-no-ctx", "1")

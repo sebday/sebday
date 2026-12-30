@@ -1599,6 +1599,39 @@ pub fn AmigaBos.on_key_ascii(mut os: AmigaBos, ch: u8) {
     }
 }
 
+/// Mouse wheel: `dy > 0` scrolls up, `dy < 0` scrolls down.
+/// Enhanced mode only; Classic 3.1 mice had no wheel.
+pub fn AmigaBos.on_wheel(mut os: AmigaBos, dy: i32) {
+    if !os.booted || dy == 0i32 || os.ui_mode == MODE_CLASSIC || os.menu_open {
+        return
+    }
+    if os.windows.len() == 0u64 { return }
+
+    // Topmost window under the pointer, else the active/top window.
+    let idx: i32 = -1i32
+    let wi = os.windows.len()
+    while wi > 0u64 {
+        wi -= 1u64
+        let win = os.windows[wi]
+        if os.mx >= win.x && os.mx < win.x + win.w && os.my >= win.y && os.my < win.y + win.h {
+            idx = wi.to_i32()
+            break
+        }
+    }
+    if idx < 0i32 {
+        idx = (os.windows.len() - 1u64).to_i32()
+    }
+    let i = idx.to_u64()
+    let kind = os.windows[i].kind
+    if kind == WIN_TEXT {
+        os.nudge_scroll(i, 0i32 - dy * 3i32)
+    } else if kind == WIN_SHELL {
+        os.nudge_scroll(i, 0i32 - dy * 2i32)
+    } else if kind == WIN_DRAWER {
+        os.nudge_scroll(i, 0i32 - dy)
+    }
+}
+
 // --- Full 640x256 PAL HiRes Authentic Workbench 3.1 Render Pass ---
 pub fn AmigaBos.render(mut os: AmigaBos) {
     let eff_pal = if os.ui_mode == MODE_CLASSIC { PAL_CLASSIC } else { os.palette_id }
@@ -1765,7 +1798,7 @@ fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
         let bx = win.x + 16i32
         let by = win.y + 18i32
         draw_text(mut os.fb, bx, by, "BloodBench release 3.1.0  (BloodKick 40.68)", pal.ink)
-        draw_text(mut os.fb, bx, by + 12i32, "Clean-room A1200 OS written in Blood", pal.ink)
+        draw_text(mut os.fb, bx, by + 12i32, "Clean-room A1200 Emu, ROM & OS in Blood", pal.ink)
         draw_text(mut os.fb, bx, by + 26i32, "Kickstart 40.68  |  2MB Chip  |  8MB Fast", pal.ink)
         draw_text(mut os.fb, bx, by + 38i32, "F9/Esc: flip  |  F5/F6: disk  |  F10: ROM", pal.ink)
         draw_gadget_btn(mut os.fb, win.x + (win.w - 84i32) / 2i32, win.y + win.h - 24i32, 84i32, 15i32, "OK", false, pal)
@@ -2123,4 +2156,66 @@ test "amigabos Classic 3.1 mode restores 1993 4-color palette and disables enhan
     assert os.shell_input == "echo classic"
     os.render()
     assert os.fb[20u64 * OS_W + 4i32.to_u64()] == make_palette(PAL_LIGHT).bg
+}
+
+test "amigabos mouse wheel scrolls MultiView, hovered windows, and drawers in Enhanced mode" {
+    let os = AmigaBos.new()
+    os.skip_boot()
+    assert os.ui_mode == MODE_ENHANCED
+
+    let body = std.bytes.Bytes.new()
+    for n in 0u64..40u64 {
+        body.push_str("Line ${n} of a long MultiView document for wheel testing.\n")
+    }
+    let text = try { body.to_str()? } catch { std.Malformed => "scroll" }
+    os.open_text("Wheel Doc", "", text)
+    let ti = os.windows.len() - 1u64
+    os.on_pointer_move(os.windows[ti].x + 40i32, os.windows[ti].y + 40i32)
+    let smax = os.scroll_max_for(ti)
+    assert smax > 3i32
+
+    os.on_wheel(-1i32)
+    assert os.windows[ti].scroll == 3i32
+    os.on_wheel(1i32)
+    assert os.windows[ti].scroll == 0i32
+
+    for _ in 0u64..80u64 { os.on_wheel(-1i32) }
+    assert os.windows[ti].scroll == smax
+    for _ in 0u64..80u64 { os.on_wheel(1i32) }
+    assert os.windows[ti].scroll == 0i32
+
+    // Hover an unfocused scrollable window: wheel targets the window under the pointer.
+    os.open_text("Wheel Doc B", "", text.clone())
+    let ia = os.windows.len() - 2u64
+    let ib = os.windows.len() - 1u64
+    os.windows[ia].x = 8i32
+    os.windows[ia].y = 28i32
+    os.windows[ia].w = 280i32
+    os.windows[ib].x = 340i32
+    os.windows[ib].y = 28i32
+    os.windows[ib].w = 280i32
+    assert os.active_win == os.windows[ib].id
+    os.on_pointer_move(os.windows[ia].x + 40i32, os.windows[ia].y + 40i32)
+    os.on_wheel(-1i32)
+    assert os.windows[ia].scroll == 3i32
+    assert os.windows[ib].scroll == 0i32
+    assert os.active_win == os.windows[ib].id
+
+    for n in 0u64..34u64 {
+        let title = "Post ${n}"
+        os.vfs.add_post(title, "/p/", "body")
+    }
+    os.open_drawer("Posts:", 80i32, 34i32, 440i32, 174i32)
+    let di = os.windows.len() - 1u64
+    assert os.scroll_max_for(di) > 0i32
+    os.on_pointer_move(os.windows[di].x + 40i32, os.windows[di].y + 40i32)
+    os.on_wheel(-1i32)
+    assert os.windows[di].scroll == 1i32
+    os.on_wheel(1i32)
+    assert os.windows[di].scroll == 0i32
+
+    os.ui_mode = MODE_CLASSIC
+    os.on_pointer_move(os.windows[di].x + 40i32, os.windows[di].y + 40i32)
+    os.on_wheel(-1i32)
+    assert os.windows[di].scroll == 0i32
 }
