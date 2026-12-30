@@ -1,18 +1,16 @@
 # Sebastien Day
 
-**Amiga A600 at 8 → Linux → Blood** · Derby, UK
-
-[sebday.dev](https://sebday.dev) · [X (@sebday_)](https://x.com/sebday_) · [Day Marketing](https://day.marketing) · [day.technology](https://day.technology)
+[sebday.dev](https://sebday.dev) · [X (@sebday_)](https://x.com/sebday_) · [day.marketing](https://day.marketing) · [day.technology](https://day.technology)
 
 Given an Amiga A600 at 8 by my Uncle Tim and never really stopped. Tinkering with Linux, hardware, sheds, and retro Amiga games rewritten in **Blood**.
 
-I'm also good at selling things online — running numerous Shopify stores and developing apps at [Day Marketing](https://day.marketing) and [day.technology](https://day.technology).
+I'm also good at selling things online — running numerous Shopify stores and developing apps at [day.marketing](https://day.marketing) and [day.technology](https://day.technology).
 
-`Arch Linux` · `Hyprland` · `Ghostty` · `Blood` · `Obsidian`
+`Arch Linux` · `Hyprland` · `Ghostty` · `Blood`
 
 ---
 
-## sebday.dev — Everything written in Blood
+## Written in Blood
 
 This repository powers **[sebday.dev](https://sebday.dev)** — built end-to-end in **Blood (`0.0.26`)** on [blood-web](https://github.com/anomalyco/blood-web) and hosted on **Cloudflare Pages**.
 
@@ -28,4 +26,4 @@ This repository powers **[sebday.dev](https://sebday.dev)** — built end-to-end
 
 ### Interactive 3D Studio
 
-- **[sebday.dev/3d/shed](https://sebday.dev/3d/shed/)** — Pure Blood 3D Office Studio & Workshop configurator (zero Three.js, custom Blood Z-buffer rasterizer + procedural brick/oak/art textures + real-time sconces, stove fire & linear LED shelf lighting).
+- **[sebday.dev/3d/shed](https://sebday.dev/3d/shed/)** — Pure Blood 3D Office Studio & Workshop configurator (zero Three.js, Blood WebGL2 PBR raytracer with bump-mapped brick, oak reflections, shadows, and bloom).
