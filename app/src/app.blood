@@ -285,6 +285,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.span { v => v.text("SEBDAY.DEV") }
                 }
                 v.span(class: "app-badge") { v => v.text("BLOOD-WEB") }
+                v.link("https://github.com/sebday/sebday-astro", class: "app-tagline") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.text("Everything you see is written in Blood")
+                }
             }
             v.nav(class: "app-nav", label: "Primary") { v =>
                 let g_cls = if s.stage_kind == 0u8 { "app-nav__btn is-active" } else { "app-nav__btn" }
@@ -358,7 +363,6 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                                     v.span(class: "game-lobby__kicker") { v => v.text(game_spec(s.game_id)) }
                                     v.h2(class: "game-lobby__title") { v => v.text(game_title(s.game_id)) }
                                     v.p(class: "game-lobby__blurb") { v => v.text(game_blurb(s.game_id)) }
-                                    v.p(class: "game-lobby__keys") { v => v.text(game_keys(s.game_id)) }
                                     v.button("btn-play", "▸ PLAY ${game_title(s.game_id)}", .StartGame, class: "play-btn")
                                 }
                             }
