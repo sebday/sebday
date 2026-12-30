@@ -14,9 +14,7 @@ if [ -d "$AMIBLOOD/core" ] && [ -d "$AMIBLOOD/os" ]; then
     rsync -a --delete "$AMIBLOOD/os/" vendor/amiblood/os/
 fi
 
-echo "Building blood-web islands (app, arcade, 3D shed, BloodBench amiga)..."
-"$BLOOD" build sebday_app.bw_call -o .build/sebday-app.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
-"$BLOOD" build sebday_arcade.bw_call -o .build/sebday-arcade.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
+echo "Building blood-web islands (3D shed, BloodBench amiga)..."
 "$BLOOD" build sebday_shed.bw_call -o .build/sebday-shed.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
 "$BLOOD" build sebday_amiga.bw_call -o .build/sebday-amiga.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
 

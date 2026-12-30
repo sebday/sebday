@@ -4,16 +4,10 @@ namespace sebday_amiga
 // 40.68 A1200 screen-flip, hosted entirely in blood-web (zero user JS).
 
 pub const APP_WEB_ABOUT: u8 = 5u8
-pub const APP_WEB_SKID: u8 = 6u8
-pub const APP_WEB_GALAGA: u8 = 7u8
-pub const APP_WEB_ZEE: u8 = 8u8
 
 pub const MODE_BENCH: u8 = 0u8
 pub const MODE_KICK: u8 = 1u8
 pub const MODE_SHED: u8 = 2u8
-pub const MODE_SKID: u8 = 3u8
-pub const MODE_GALAGA: u8 = 4u8
-pub const MODE_ZEE: u8 = 5u8
 
 const TEX_W: u32 = 640u32
 const TEX_H: u32 = 256u32
@@ -107,24 +101,12 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
         content: about_body,
     })
     os.icons.push(amigabos.DeskIcon {
-        x: 400i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
+        x: 520i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
         volume: "", app_id: APP_WEB_ABOUT, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
-        x: 400i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
+        x: 520i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
         volume: "", app_id: amigabos.APP_SHED, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 400i32, y: 112i32, kind: amigabos.ICON_GAME, label: "Skidmarks",
-        volume: "", app_id: APP_WEB_SKID, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 520i32, y: 28i32, kind: amigabos.ICON_GAME, label: "Galaga",
-        volume: "", app_id: APP_WEB_GALAGA, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 520i32, y: 70i32, kind: amigabos.ICON_GAME, label: "Zeewolf",
-        volume: "", app_id: APP_WEB_ZEE, selected: false,
     })
 }
 
@@ -195,35 +177,35 @@ fn i16_to_f32_stereo(samples: [i16]) -> Vec<f32> {
     out
 }
 
-fn map_ptr(s: State, cx: f32, cy: f32) -> (i32, i32) {
-    let w = if s.cv_w < 1.0f32 { 640.0f32 } else { s.cv_w }
-    let h = if s.cv_h < 1.0f32 { 512.0f32 } else { s.cv_h }
-    let lx = cx - s.cv_l
-    let ly = cy - s.cv_t
-    let x = (lx / w * 640.0f32).to_i32()
-    let y = (ly / h * 256.0f32).to_i32()
+fn map_ptr(s: State, nx: f32, ny: f32) -> (i32, i32) {
+    let u = nx
+    let v = ny
+    if s.shader_id == amigabos.SHADER_CRT {
+        let cx = u * 2.0f32 - 1.0f32
+        let cy = v * 2.0f32 - 1.0f32
+        let r2 = cx * cx + cy * cy
+        let k = 1.0f32 + 0.022f32 * r2 + 0.005f32 * r2 * r2
+        u = cx * k * 0.5f32 + 0.5f32
+        v = cy * k * 0.5f32 + 0.5f32
+    }
+    let x = (u * 640.0f32).to_i32()
+    let y = (v * 256.0f32).to_i32()
     let mx = if x < 0i32 { 0i32 } else if x > 639i32 { 639i32 } else { x }
     let my = if y < 0i32 { 0i32 } else if y > 255i32 { 255i32 } else { y }
     (mx, my)
 }
 
 fn overlay_mode(mode: u8) -> bool {
-    mode == MODE_SHED || mode == MODE_SKID || mode == MODE_GALAGA || mode == MODE_ZEE
+    mode == MODE_SHED
 }
 
 fn overlay_url(mode: u8) -> str {
     if mode == MODE_SHED { "/embed/shed/" }
-    else if mode == MODE_SKID { "/embed/skidmarks/" }
-    else if mode == MODE_GALAGA { "/embed/galaga/" }
-    else if mode == MODE_ZEE { "/embed/zeewolf/" }
     else { "" }
 }
 
 fn overlay_title(mode: u8) -> str {
     if mode == MODE_SHED { "3D Shed" }
-    else if mode == MODE_SKID { "Skidmarks" }
-    else if mode == MODE_GALAGA { "Deluxe Galaga" }
-    else if mode == MODE_ZEE { "Zeewolf" }
     else if mode == MODE_KICK { "BloodKick 40.68" }
     else { "BloodBench" }
 }
@@ -245,15 +227,6 @@ fn apply_web_icon(mut s: State, app_id: u8) {
         let body = if s.about.len() > 0u64 { s.about.clone() } else { amigabos.default_about_text() }
         os.open_text("About Seb", "/about/", body)
         let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
-    } else if app_id == APP_WEB_SKID {
-        s.mode = MODE_SKID
-        s.gpu_inited = false
-    } else if app_id == APP_WEB_GALAGA {
-        s.mode = MODE_GALAGA
-        s.gpu_inited = false
-    } else if app_id == APP_WEB_ZEE {
-        s.mode = MODE_ZEE
-        s.gpu_inited = false
     }
 }
 
@@ -745,33 +718,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
 
     bind_amiga_keys(mut v)
 
-    let cv_id = v.child_id("amiga-cv")
-    let nw = v.follow("cvw", cv_id.edge(.Width))
-    let nh = v.follow("cvh", cv_id.edge(.Height))
-    let nl = v.follow("cvl", cv_id.edge(.Left))
-    let nt = v.follow("cvt", cv_id.edge(.Top))
-    if !v.core.is_ssr() && !v.core.is_route() {
-        let w = v.core.store.spring_value(nw) ?? s.cv_w
-        let h = v.core.store.spring_value(nh) ?? s.cv_h
-        let l = v.core.store.spring_value(nl) ?? s.cv_l
-        let t = v.core.store.spring_value(nt) ?? s.cv_t
-        let dw = w - s.cv_w
-        let dh = h - s.cv_h
-        let dl = l - s.cv_l
-        let dt = t - s.cv_t
-        let adw = if dw < 0.0f32 { 0.0f32 - dw } else { dw }
-        let adh = if dh < 0.0f32 { 0.0f32 - dh } else { dh }
-        let adl = if dl < 0.0f32 { 0.0f32 - dl } else { dl }
-        let adt = if dt < 0.0f32 { 0.0f32 - dt } else { dt }
-        if w > 1.0f32 && h > 1.0f32 && (adw > 0.5f32 || adh > 0.5f32 || adl > 0.5f32 || adt > 0.5f32) {
-            v.after("lay", std.time.millis(0i64), .Resize(w, h, l, t))
-        }
-    }
-
     v.div(class: "amiga-shell") { v =>
         v.attr("data-bw-no-ctx", "1")
         v.div(class: "amiga-stage") { v =>
             v.attr("data-bw-no-ctx", "1")
+            v.attr("data-bw-norm-ptr", "1")
             v.on(web.POINTER_MOVE, web.Listen { prevent: true }) { ev => .Some(.PtrMove(ev.x, ev.y)) }
             v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.PtrDown(ev.x, ev.y, ev.button)) }
             v.on(web.POINTER_UP, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }

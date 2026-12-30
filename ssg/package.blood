@@ -6,8 +6,6 @@ Package {
     deps: [
         Dep { name: "web" }
         Dep { name: "web_build", caps: [.Fs, .Stdio] }
-        Dep { name: "sebday_app" }
-        Dep { name: "sebday_arcade" }
         Dep { name: "sebday_shed" }
         Dep { name: "sebday_amiga" }
     ]

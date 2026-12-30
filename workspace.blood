@@ -3,15 +3,10 @@ Workspace {
     members: [
         "vendor/blood-web/pkg/web",
         "vendor/blood-web/pkg/web_build",
-        "app",
-        "arcade",
         "shed",
         "amiga",
         "vendor/amiblood/core",
         "vendor/amiblood/os",
         "ssg",
-        "games/skidmarks",
-        "games/galaga",
-        "games/zeewolf",
     ]
 }
