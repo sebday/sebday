@@ -110,14 +110,22 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     site.emit_manifest = true
 
     let css_url = site.add_asset("minimal.css", std.path.join(root, "public/assets/minimal.css"))?
-    let app_wasm_url = site.add_asset("sebday-app.wasm", std.path.join(root, ".build/sebday-app.wasm"))?
     let arcade_wasm_url = site.add_asset("sebday-arcade.wasm", std.path.join(root, ".build/sebday-arcade.wasm"))?
     let shed_wasm_url = site.add_asset("sebday-shed.wasm", std.path.join(root, ".build/sebday-shed.wasm"))?
+    let amiga_wasm_url = site.add_asset("sebday-amiga.wasm", std.path.join(root, ".build/sebday-amiga.wasm"))?
     let gpu_js_url = site.add_asset("blood-gpu.min.js", std.path.join(root, "vendor/blood-web/js/blood-gpu.min.js"))?
     let audio_js_url = site.add_asset("blood-audio.min.js", std.path.join(root, "vendor/blood-web/js/blood-audio.min.js"))?
 
+    let about_path = std.path.join(blog_dir, "about.md")
+    let about_md = if std.sys.Fs.exists(about_path)? {
+        let raw = std.sys.Fs.read_text(about_path)?
+        parse_frontmatter(raw).body
+    } else {
+        ""
+    }
+
     // 4. Register Tier 2 Blood WASM pages (home, 3 games, 3D shed) + Tier 0 static routes (0 B JS)
-    site.add_html("/", render_home(posts.view_of(), css_url, app_wasm_url, site.canonical("/")))
+    site.add_html("/", render_home(posts.view_of(), about_md, css_url, amiga_wasm_url, gpu_js_url, audio_js_url, site.canonical("/")))
     site.add_html("/posts", render_posts_index(posts.view_of(), css_url, site.canonical("/posts/")))
     site.add_html("/about", render_about(css_url, site.canonical("/about/"), false))
     site.add_html("/embed/about", render_about(css_url, site.canonical("/about/"), true), in_sitemap: false)

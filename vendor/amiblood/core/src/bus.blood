@@ -1,0 +1,446 @@
+namespace amiga_core
+
+// A1200 24-bit memory bus:
+// - 0x000000..0x1FFFFF: 2 MB Chip RAM (Kickstart ROM overlay when CIA-A OVL=1)
+// - 0x200000..0x9FFFFF: 8 MB trapdoor Fast RAM
+// - 0xBFD000..0xBFDF00: CIA-B (even byte addresses)
+// - 0xBFE001..0xBFEF01: CIA-A (odd byte addresses)
+// - 0xDA0000..0xDAFFFF: Gayle IDE
+// - 0xDFF000..0xDFF1FF: AGA custom chips
+// - 0xE80000..0xE800FF: Autoconfig window for the trapdoor Fast RAM
+// - 0xF80000..0xFFFFFF: Kickstart ROM
+
+pub const CHIP_RAM_SIZE: u64 = 2097152u64 // 2 MB A1200 Chip RAM
+pub const CHIP_RAM_MASK: u32 = 0x001FFFFFu32
+pub const FAST_RAM_SIZE: u64 = 8388608u64 // 8 MB A1200 trapdoor Fast RAM
+pub const FAST_RAM_BASE: u32 = 0x00200000u32
+pub const FAST_RAM_END: u32 = 0x00A00000u32
+
+pub struct Bus {
+    pub chip: Vec<u8>
+    pub rom: Vec<u8>
+    pub rom_mask: u32
+    pub cia_a: Cia
+    pub cia_b: Cia
+    pub custom: Custom
+    pub e_clock_rem: u32
+    pub cia_a_writes: u64
+    pub cia_b_writes: u64
+    pub last_cia_addr: u32
+    pub cia_range_writes: u64
+    pub last_cia_range_addr: u32
+    pub last_cia_range_val: u8
+    pub floppy: Floppy
+    pub ide: Ide
+    // 8 MB trapdoor Fast RAM at $200000. Kickstart adds it through autoconfig.
+    pub fast: Vec<u8>
+    pub ac_configured: bool
+    pub ac_shut: bool
+    pub ac_base: u32
+    pub ac_lo: u8
+    // AA Gayle ID shift counter. Kickstart clocks bit 7 of $DE1000 to read ID $D1.
+    pub gayle_id_cnt: u32
+    // Games-disk launch mailbox at $DE3000. The tool writes $414D0000, then the game id.
+    pub launch_magic: u32
+    pub launch_id: u32
+    pub launch_shift: u32
+    pub launch_bytes: u32
+    // Built-in pure-Blood BloodKick 40.68 ROM state (false for external Kickstart ROMs).
+    pub bloodkick: bool
+    pub bk: BloodKickState
+}
+
+pub fn Bus.new(move rom_bytes: Vec<u8>) -> Bus {
+    let rom_len = rom_bytes.len()
+    let is_bk = rom_len == BK_ROM_SIZE
+        && rom_bytes[0x20u64] == 66u8  // 'B'
+        && rom_bytes[0x21u64] == 108u8 // 'l'
+        && rom_bytes[0x22u64] == 111u8 // 'o'
+        && rom_bytes[0x23u64] == 111u8 // 'o'
+        && rom_bytes[0x24u64] == 100u8 // 'd'
+        && rom_bytes[0x25u64] == 75u8  // 'K'
+    let rom_mask: u32 = if rom_len >= 524288u64 {
+        0x0007FFFFu32
+    } else if rom_len >= 262144u64 {
+        0x0003FFFFu32
+    } else if rom_len > 0u64 {
+        (rom_len - 1u64).to_u32()
+    } else {
+        0u32
+    }
+    Bus {
+        chip: Vec.filled<u8>(CHIP_RAM_SIZE, 0u8),
+        rom: move rom_bytes,
+        rom_mask,
+        cia_a: Cia.new(true),
+        cia_b: Cia.new(false),
+        custom: Custom.new(),
+        e_clock_rem: 0u32,
+        cia_a_writes: 0u64,
+        cia_b_writes: 0u64,
+        last_cia_addr: 0u32,
+        cia_range_writes: 0u64,
+        last_cia_range_addr: 0u32,
+        last_cia_range_val: 0u8,
+        floppy: Floppy.new(),
+        ide: Ide.new(),
+        fast: Vec.filled<u8>(FAST_RAM_SIZE, 0u8),
+        ac_configured: false,
+        ac_shut: false,
+        ac_base: 0u32,
+        ac_lo: 0u8,
+        gayle_id_cnt: 0u32,
+        launch_magic: 0u32,
+        launch_id: 0u32,
+        launch_shift: 0u32,
+        launch_bytes: 0u32,
+        bloodkick: is_bk,
+        bk: BloodKickState.new(),
+    }
+}
+
+pub fn Bus.sync_cia_irqs(mut b: Bus) {
+    if b.cia_a.irq_active() || b.ide.irq_pending() {
+        b.custom.intreq = b.custom.intreq | INT_PORTS
+    }
+    if b.cia_b.irq_active() {
+        b.custom.intreq = b.custom.intreq | INT_EXTER
+    }
+}
+
+@overflow(wrap)
+pub fn Bus.read8(mut b: Bus, raw_addr: u32) -> u8 {
+    let addr = raw_addr & 0x00FFFFFFu32
+
+    // 0x000000..0x07FFFF: Chip RAM (or Kickstart ROM while OVL=1)
+    if addr < 0x200000u32 {
+        if b.cia_a.ovl() && b.rom.len() > 0u64 && addr < 0x080000u32 {
+            return b.rom[(addr & b.rom_mask).to_u64()]
+        }
+        return b.chip[addr.to_u64()]
+    }
+
+    // 0xF80000..0xFFFFFF: Kickstart ROM
+    if addr >= 0xF80000u32 {
+        if b.rom.len() > 0u64 {
+            return b.rom[(addr & b.rom_mask).to_u64()]
+        }
+        return 0xFFu8
+    }
+
+    // 0x200000..0x9FFFFF: 8 MB trapdoor Fast RAM
+    if addr >= FAST_RAM_BASE && addr < FAST_RAM_END {
+        return b.fast[(addr - FAST_RAM_BASE).to_u64()]
+    }
+
+    // 0xBFD000..0xBFEFFF: CIA-A & CIA-B
+    if addr >= 0xBFD000u32 && addr < 0xBFF000u32 {
+        let reg = ((addr >> 8u32) & 0x0Fu32).to_u8()
+        let cia_sel = (addr >> 12u32) & 1u32
+        let cia_odd = addr & 1u32
+        if cia_sel == 1u32 {
+            if cia_odd == 0u32 {
+                // CIA-B at 0xBFD000: A12=1, even bytes
+                let v = b.cia_b.read(reg)
+                return v
+            }
+        } else {
+            if cia_odd == 1u32 {
+                // CIA-A at 0xBFE001: A12=0, odd bytes
+                // Disk status must follow the currently selected drive immediately.
+                b.floppy.apply_cia_a(mut b.cia_a)
+                let v = b.cia_a.read(reg)
+                return v
+            }
+        }
+        return 0xFFu8
+    }
+
+    // 0xDFF000..0xDFFFFF: Custom Chips
+    if addr >= 0xDFF000u32 && addr < 0xE00000u32 {
+        let reg = (addr & 0x1FEu32).to_u16()
+        let w = if reg == 0x01Au16 { b.floppy.dskbytr(b.custom) } else { b.custom.read16(reg) }
+        if (addr & 1u32) == 0u32 {
+            return ((w >> 8u16) & 0xFFu16).to_u8()
+        } else {
+            return (w & 0xFFu16).to_u8()
+        }
+    }
+
+    // A1200 Gayle IDE and interrupt registers, $DA0000-$DAFFFF.
+    if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
+        return b.ide.read8(addr)
+    }
+
+    // Gayle high bank $DD0000-$DEFFFF. ID register is $DE1000 (also $DD1000).
+    // WinUAE clocks bit 7: AA Gayle ID $D1 is reads 0,1,3,7 = $80, others $00.
+    // A write resets the shift counter. Returning a constant $D0 makes Kickstart see $FF.
+    if addr >= 0xDD0000u32 && addr < 0xDF0000u32 {
+        if (addr & 0xFFFFu32) == 0x1000u32 {
+            let cnt = b.gayle_id_cnt
+            b.gayle_id_cnt = cnt + 1u32
+            if cnt == 0u32 || cnt == 1u32 || cnt == 3u32 || cnt == 7u32 {
+                return 0x80u8
+            }
+            return 0x00u8
+        }
+        return 0x00u8
+    }
+
+    if !b.ac_configured && !b.ac_shut && addr >= 0xE80000u32 && addr < 0xE80100u32 {
+        return b.autoconfig_read(addr)
+    }
+
+    // Real-time clock (0xDC0000) / Autoconfig (0xE80000): unpopulated
+    0xFFu8
+}
+
+// Zorro II autoconfig. Config bytes sit in the high nibble of each even address.
+fn Bus.autoconfig_read(b: Bus, addr: u32) -> u8 {
+    let off = addr - 0xE80000u32
+    if (off & 1u32) != 0u32 {
+        return 0xFFu8
+    }
+    let slot = off >> 2u32
+    let low = (off & 2u32) != 0u32
+    let logical = b.autoconfig_byte(slot)
+    let stored = if slot == 0u32 { logical } else { logical ^ 0xFFu8 }
+    let nib = if low { stored & 0x0Fu8 } else { (stored >> 4u8) & 0x0Fu8 }
+    (nib << 4u8) | 0x0Fu8
+}
+
+fn Bus.autoconfig_byte(b: Bus, slot: u32) -> u8 {
+    if slot == 0u32 { return 0xE0u8 } // RAM, 8 MB
+    if slot == 1u32 { return 0x02u8 } // product
+    if slot == 2u32 { return 0xA0u8 } // shutup + add to memory list
+    // Kickstart rejects a board whose manufacturer word is 0 or $FFFF.
+    if slot == 4u32 { return 0x07u8 }
+    if slot == 5u32 { return 0xDBu8 }
+    0u8
+}
+
+@overflow(wrap)
+pub fn Bus.read16(mut b: Bus, raw_addr: u32) -> u16 {
+    let addr = raw_addr & 0x00FFFFFFu32
+    if addr < 0x200000u32 {
+        if b.cia_a.ovl() && b.rom.len() > 0u64 && addr < 0x080000u32 {
+            let a = (addr & b.rom_mask).to_u64()
+            let a1 = ((addr + 1u32) & b.rom_mask).to_u64()
+            return (b.rom[a].to_u16() << 8u16) | b.rom[a1].to_u16()
+        }
+        let a = (addr & CHIP_RAM_MASK).to_u64()
+        let a1 = ((addr + 1u32) & CHIP_RAM_MASK).to_u64()
+        return (b.chip[a].to_u16() << 8u16) | b.chip[a1].to_u16()
+    }
+    if addr >= 0xF80000u32 {
+        if b.rom.len() > 0u64 {
+            let a = (addr & b.rom_mask).to_u64()
+            let a1 = ((addr + 1u32) & b.rom_mask).to_u64()
+            return (b.rom[a].to_u16() << 8u16) | b.rom[a1].to_u16()
+        }
+        return 0xFFFFu16
+    }
+    if addr >= FAST_RAM_BASE && addr + 1u32 < FAST_RAM_END {
+        let a = (addr - FAST_RAM_BASE).to_u64()
+        return (b.fast[a].to_u16() << 8u16) | b.fast[a + 1u64].to_u16()
+    }
+    if addr >= 0xDFF000u32 && addr < 0xE00000u32 {
+        let reg = (addr & 0x1FEu32).to_u16()
+        if reg == 0x01Au16 {
+            return b.floppy.dskbytr(b.custom)
+        }
+        return b.custom.read16(reg)
+    }
+    if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
+        return b.ide.read16(addr)
+    }
+    let hi = b.read8(addr).to_u16()
+    let lo = b.read8(addr + 1u32).to_u16()
+    (hi << 8u16) | lo
+}
+
+@overflow(wrap)
+pub fn Bus.read32(mut b: Bus, raw_addr: u32) -> u32 {
+    let hi = b.read16(raw_addr).to_u32()
+    let lo = b.read16(raw_addr + 2u32).to_u32()
+    (hi << 16u32) | lo
+}
+
+@overflow(wrap)
+pub fn Bus.write8(mut b: Bus, raw_addr: u32, val: u8) {
+    let addr = raw_addr & 0x00FFFFFFu32
+
+    if addr < 0x200000u32 {
+        b.chip[addr.to_u64()] = val
+        return
+    }
+    if addr >= FAST_RAM_BASE && addr < FAST_RAM_END {
+        b.fast[(addr - FAST_RAM_BASE).to_u64()] = val
+        return
+    }
+    if addr >= 0xBF0000u32 && addr < 0xC00000u32 {
+        b.cia_range_writes = b.cia_range_writes + 1u64
+        b.last_cia_range_addr = addr
+        b.last_cia_range_val = val
+    }
+    if addr >= 0xBFD000u32 && addr < 0xBFF000u32 {
+        let reg = ((addr >> 8u32) & 0x0Fu32).to_u8()
+        b.last_cia_addr = addr
+        let cia_sel = (addr >> 12u32) & 1u32
+        let cia_odd = addr & 1u32
+        if cia_sel == 1u32 {
+            if cia_odd == 0u32 {
+                b.cia_b.write(reg, val)
+                b.cia_b_writes = b.cia_b_writes + 1u64
+                if reg == 1u8 || reg == 3u8 {
+                    b.floppy.prb_write(cia_b_prb_levels(b.cia_b))
+                    b.floppy.apply_cia_a(mut b.cia_a)
+                }
+                b.sync_cia_irqs()
+            }
+        } else {
+            if cia_odd == 1u32 {
+                b.cia_a.write(reg, val)
+                b.cia_a_writes = b.cia_a_writes + 1u64
+                if reg == 0u8 || reg == 2u8 {
+                    b.custom.audio_filter = b.cia_a.audio_filter_enabled()
+                }
+                b.sync_cia_irqs()
+            }
+        }
+        return
+    }
+    if addr >= 0xDFF000u32 && addr < 0xE00000u32 {
+        let reg = (addr & 0x1FEu32).to_u16()
+        let w = (val.to_u16() << 8u16) | val.to_u16()
+        if reg == 0x024u16 {
+            b.floppy.write_dsklen(w, mut b.custom)
+            b.floppy.turbo_read(mut b.custom, mut b.chip)
+        } else {
+            b.custom.write16(reg, w)
+        }
+        if b.custom.blt_pending {
+            b.custom.run_blitter(mut b.chip, CHIP_RAM_MASK)
+        }
+        return
+    }
+    if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
+        b.ide.write8(addr, val)
+        b.sync_cia_irqs()
+        return
+    }
+    if !b.ac_configured && !b.ac_shut && addr >= 0xE80000u32 && addr < 0xE80100u32 {
+        b.autoconfig_write(addr, val)
+        return
+    }
+    if addr >= 0xDD0000u32 && addr < 0xDF0000u32 {
+        b.gayle_id_cnt = 0u32
+        b.note_launch_byte(addr, val)
+        return
+    }
+}
+
+fn Bus.autoconfig_write(mut b: Bus, addr: u32, val: u8) {
+    let off = addr - 0xE80000u32
+    if off == 0x4Au32 || off == 0x48u32 || off == 0x4Cu32 || off == 0x4Eu32 {
+        // Address nibbles arrive in the high half of the written byte.
+    }
+    if off == 0x4Au32 {
+        b.ac_lo = (val >> 4u8) & 0x0Fu8
+        return
+    }
+    if off == 0x48u32 {
+        let hi = (val >> 4u8) & 0x0Fu8
+        b.ac_base = (((hi << 4u8) | b.ac_lo).to_u32()) << 16u32
+        b.ac_configured = true
+        return
+    }
+    if off == 0x4Cu32 {
+        b.ac_shut = true
+    }
+}
+
+// Collect a big-endian long written to the Games launch mailbox.
+@overflow(wrap)
+pub fn Bus.note_launch_byte(mut b: Bus, addr: u32, val: u8) {
+    if addr < 0xDE3000u32 || addr > 0xDE3007u32 {
+        return
+    }
+    if addr == 0xDE3000u32 {
+        b.launch_shift = 0u32
+        b.launch_bytes = 0u32
+    }
+    if addr >= 0xDE3004u32 && addr == 0xDE3004u32 {
+        b.launch_shift = 0u32
+        b.launch_bytes = 0u32
+    }
+    b.launch_shift = (b.launch_shift << 8u32) | val.to_u32()
+    b.launch_bytes = b.launch_bytes + 1u32
+    if b.launch_bytes < 4u32 {
+        return
+    }
+    if addr <= 0xDE3003u32 {
+        b.launch_magic = b.launch_shift
+    } else if b.launch_magic == 0x414D0000u32 && b.launch_shift != 0u32 {
+        b.launch_id = b.launch_shift
+    }
+    b.launch_bytes = 0u32
+    b.launch_shift = 0u32
+}
+
+@overflow(wrap)
+pub fn Bus.write16(mut b: Bus, raw_addr: u32, val: u16) {
+    let addr = raw_addr & 0x00FFFFFFu32
+    if addr < 0x200000u32 {
+        let a = (addr & CHIP_RAM_MASK).to_u64()
+        let a1 = ((addr + 1u32) & CHIP_RAM_MASK).to_u64()
+        b.chip[a] = ((val >> 8u16) & 0xFFu16).to_u8()
+        b.chip[a1] = (val & 0xFFu16).to_u8()
+        return
+    }
+    if addr >= FAST_RAM_BASE && addr + 1u32 < FAST_RAM_END {
+        let a = (addr - FAST_RAM_BASE).to_u64()
+        b.fast[a] = ((val >> 8u16) & 0xFFu16).to_u8()
+        b.fast[a + 1u64] = (val & 0xFFu16).to_u8()
+        return
+    }
+    if addr >= 0xDFF000u32 && addr < 0xE00000u32 {
+        let reg = (addr & 0x1FEu32).to_u16()
+        if reg == 0x024u16 {
+            b.floppy.write_dsklen(val, mut b.custom)
+            b.floppy.turbo_read(mut b.custom, mut b.chip)
+        } else {
+            b.custom.write16(reg, val)
+        }
+        if b.custom.blt_pending {
+            b.custom.run_blitter(mut b.chip, CHIP_RAM_MASK)
+        }
+        return
+    }
+    if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
+        b.ide.write16(addr, val)
+        b.sync_cia_irqs()
+        return
+    }
+    b.write8(addr, ((val >> 8u16) & 0xFFu16).to_u8())
+    b.write8(addr + 1u32, (val & 0xFFu16).to_u8())
+}
+
+@overflow(wrap)
+pub fn Bus.write32(mut b: Bus, raw_addr: u32, val: u32) {
+    b.write16(raw_addr, ((val >> 16u32) & 0xFFFFu32).to_u16())
+    b.write16(raw_addr + 2u32, (val & 0xFFFFu32).to_u16())
+}
+
+// Tick CIA timers given `cpu_cycles` (7.09379 MHz -> E-clock = cpu_cycles / 10).
+@overflow(wrap)
+pub fn Bus.tick_cycles(mut b: Bus, cpu_cycles: u32) {
+    let total = b.e_clock_rem + cpu_cycles
+    let e_clocks = total / 10u32
+    b.e_clock_rem = total % 10u32
+    if e_clocks > 0u32 {
+        b.cia_a.tick(e_clocks)
+        b.cia_b.tick(e_clocks)
+        b.sync_cia_irqs()
+    }
+}

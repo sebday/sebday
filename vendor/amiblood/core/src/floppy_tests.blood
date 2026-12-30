@@ -1,0 +1,169 @@
+namespace amiga_core
+
+fn blank_adf() -> Vec<u8> {
+    Vec.filled<u8>(ADF_SIZE, 0u8)
+}
+
+fn pattern_adf() -> Vec<u8> {
+    let adf = Vec.filled<u8>(ADF_SIZE, 0u8)
+    for i in 0u64..512u64 {
+        adf[i] = ((i * 3u64) + 7u64).to_u8()
+    }
+    adf
+}
+
+fn select_df0(prb: u8) -> u8 {
+    prb & 0xF7u8
+}
+
+test "floppy adf size validation" {
+    assert adf_size_ok(ADF_SIZE)
+    assert !adf_size_ok(0u64)
+    assert !adf_size_ok(ADF_SIZE - 1u64)
+    assert !adf_size_ok(ADF_SIZE + 1u64)
+    assert !adf_size_ok(901120u64 - 512u64)
+
+    let floppy = Floppy.new()
+    assert !floppy.insert_adf(0u64, Vec.filled<u8>(100u64, 0u8))
+    assert !floppy.drive[0u64].inserted
+    assert floppy.insert_adf(0u64, blank_adf())
+    assert floppy.drive[0u64].inserted
+    assert floppy.drive[0u64].data.len() == ADF_SIZE
+}
+
+test "floppy mfm sync words present after encode" {
+    let track = mfm_encode_track(pattern_adf().view_of(), 0u32, 0u32)
+    assert track.len() == MFM_TRACK
+    for s in 0u64..11u64 {
+        let at = s * MFM_SECTOR
+        let sync0 = (track[at + 4u64].to_u16() << 8u16) | track[at + 5u64].to_u16()
+        let sync1 = (track[at + 6u64].to_u16() << 8u16) | track[at + 7u64].to_u16()
+        assert sync0 == 0x4489u16
+        assert sync1 == 0x4489u16
+    }
+}
+
+test "floppy sector checksum roundtrip" {
+    let adf = pattern_adf()
+    let track = mfm_encode_track(adf.view_of(), 0u32, 0u32)
+    let decoded = mfm_decode_sector(track.view_of(), 0u64)
+    assert decoded is .Some(_)
+    let .Some(payload) = decoded else {
+        assert false
+        return
+    }
+    assert payload.len() == 512u64
+    for i in 0u64..512u64 {
+        assert payload[i] == adf[i]
+    }
+
+    // A flipped data bit must fail the checksum.
+    track[64u64] = track[64u64] ^ 0x01u8
+    let bad = mfm_decode_sector(track.view_of(), 0u64)
+    assert bad is .None
+}
+
+test "floppy step moves cylinder and tk0" {
+    let floppy = Floppy.new()
+    assert floppy.insert_adf(0u64, blank_adf())
+    let cia_a = Cia.new(true)
+
+    // Idle lines high, then select DF0 with motor on and DIR toward the spindle.
+    // 0x7D: MTR low, DIR low (inward), STEP high.
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Du8))
+    floppy.apply_cia_a(mut cia_a)
+    assert floppy.drive[0u64].cyl == 0u32
+    assert cia_a.disk_track0
+    let pra0 = cia_a.read(0u8)
+    assert (pra0 & 0x10u8) == 0u8
+
+    // STEP falling edge, DIR = 0: step inward to cylinder 1.
+    floppy.prb_write(select_df0(0x7Du8) & 0xFEu8)
+    floppy.prb_write(select_df0(0x7Du8))
+    floppy.apply_cia_a(mut cia_a)
+    assert floppy.drive[0u64].cyl == 1u32
+    assert !cia_a.disk_track0
+    let pra1 = cia_a.read(0u8)
+    assert (pra1 & 0x10u8) != 0u8
+
+    // DIR = 1: step back out to cylinder 0. TK0 returns.
+    let outward = select_df0(0x7Fu8)
+    floppy.prb_write(outward & 0xFEu8)
+    floppy.prb_write(outward)
+    floppy.apply_cia_a(mut cia_a)
+    assert floppy.drive[0u64].cyl == 0u32
+    assert cia_a.disk_track0
+}
+
+test "floppy motor latch on select falling edge" {
+    let floppy = Floppy.new()
+    let cia_a = Cia.new(true)
+    assert floppy.insert_adf(0u64, blank_adf())
+
+    // Motor line low while deselected must not start the motor.
+    floppy.prb_write(0x7Fu8)
+    assert !floppy.drive[0u64].motor
+
+    // Select falling edge latches the current motor line (low = on).
+    floppy.prb_write(select_df0(0x7Fu8))
+    assert floppy.drive[0u64].motor
+
+    // Motor off, drive selected: standard ID bit pulls RDY low.
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0xFFu8))
+    floppy.apply_cia_a(mut cia_a)
+    assert !floppy.drive[0u64].motor
+    assert cia_a.disk_ready
+
+    // Raising MTR while still selected does not unlatch the motor.
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Fu8))
+    floppy.prb_write(select_df0(0xFFu8))
+    assert floppy.drive[0u64].motor
+
+    // Deselect, set MTR high, select again: motor latches off.
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0xFFu8))
+    assert !floppy.drive[0u64].motor
+
+    // Select with MTR low latches on again.
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Fu8))
+    assert floppy.drive[0u64].motor
+}
+
+test "floppy dma wordsync reads encoded track" {
+    let floppy = Floppy.new()
+    assert floppy.insert_adf(0u64, pattern_adf())
+    let cia_a = Cia.new(true)
+    let cia_b = Cia.new(false)
+    let custom = Custom.new()
+    let chip = Vec.filled<u8>(512u64, 0u8)
+
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Fu8))
+    custom.dmacon = DMA_MASTER | DMA_DISK
+    custom.adkcon = ADK_WORDSYNC
+    custom.dsksync = 0x4489u16
+    custom.dskpt = 0u32
+
+    // Arm, then start a 4-word read. WORDSYNC swallows the first 0x4489.
+    floppy.write_dsklen(0x8004u16, mut custom)
+    floppy.write_dsklen(0x8004u16, mut custom)
+    assert floppy.dma_on
+
+    // One revolution is 101344 bits * 14 cycles. Give the head time to find sync.
+    let spins: u32 = 0u32
+    while floppy.dma_on && spins < 2000000u32 {
+        floppy.tick(64u32, floppy.prb, mut cia_a, mut cia_b, mut custom, mut chip)
+        spins = spins + 64u32
+    }
+    assert !floppy.dma_on
+    assert (custom.intreq & INT_DSKBLK) != 0u16
+    assert (custom.intreq & INT_DSKSYN) != 0u16
+    // First stored word is the second sync mark.
+    let w0 = (chip[0u64].to_u16() << 8u16) | chip[1u64].to_u16()
+    assert w0 == 0x4489u16
+    assert custom.dskpt == 8u32
+}

@@ -1,0 +1,139 @@
+namespace amiga_core
+
+// Clean-room utility.library for BloodKick 40.68.
+// Public NDK 3.1 utility/tagitem.h, utility_lib.fd, and autodocs only.
+
+pub const TAG_DONE: u32 = 0u32
+pub const TAG_IGNORE: u32 = 1u32
+pub const TAG_MORE: u32 = 2u32
+pub const TAG_SKIP: u32 = 3u32
+pub const TAG_USER: u32 = 0x80000000u32
+pub const TI_TAG: u32 = 0u32
+pub const TI_DATA: u32 = 4u32
+pub const TAGITEM_SIZE: u32 = 8u32
+
+@overflow(wrap)
+priv fn tag_is_control(ti_tag: u32) -> bool {
+    // TAG_USER marks an application tag; those are never control tags.
+    (ti_tag & TAG_USER) == 0u32 && ti_tag <= TAG_SKIP
+}
+
+@overflow(wrap)
+pub fn find_tag_item(mut bus: Bus, tag_value: u32, tag_list: u32) -> u32 {
+    let cur = tag_list
+    let steps = 0u32
+    while cur != 0u32 && steps < 65536u32 {
+        let ti_tag = bus.read32(cur + TI_TAG)
+        let ti_data = bus.read32(cur + TI_DATA)
+        if tag_is_control(ti_tag) {
+            if ti_tag == TAG_DONE {
+                return 0u32
+            }
+            if ti_tag == TAG_IGNORE {
+                cur = cur + TAGITEM_SIZE
+            } else if ti_tag == TAG_MORE {
+                cur = ti_data
+            } else {
+                // TAG_SKIP: skip this item and the next ti_Data items.
+                cur = cur + TAGITEM_SIZE + (ti_data * TAGITEM_SIZE)
+            }
+        } else if ti_tag == tag_value {
+            return cur
+        } else {
+            cur = cur + TAGITEM_SIZE
+        }
+        steps += 1u32
+    }
+    0u32
+}
+
+@overflow(wrap)
+priv fn next_tag_item(mut bus: Bus, tag_list_ptr: u32) -> u32 {
+    if tag_list_ptr == 0u32 { return 0u32 }
+    let cur = bus.read32(tag_list_ptr)
+    let steps = 0u32
+    while cur != 0u32 && steps < 65536u32 {
+        let ti_tag = bus.read32(cur + TI_TAG)
+        let ti_data = bus.read32(cur + TI_DATA)
+        if tag_is_control(ti_tag) {
+            if ti_tag == TAG_DONE {
+                bus.write32(tag_list_ptr, 0u32)
+                return 0u32
+            }
+            if ti_tag == TAG_IGNORE {
+                cur = cur + TAGITEM_SIZE
+            } else if ti_tag == TAG_MORE {
+                cur = ti_data
+            } else {
+                // TAG_SKIP: skip this item and the next ti_Data items.
+                cur = cur + TAGITEM_SIZE + (ti_data * TAGITEM_SIZE)
+            }
+        } else {
+            bus.write32(tag_list_ptr, cur + TAGITEM_SIZE)
+            return cur
+        }
+        steps += 1u32
+    }
+    bus.write32(tag_list_ptr, 0u32)
+    0u32
+}
+
+@overflow(wrap)
+pub fn utility_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    match trap_id {
+        TRAP_UTIL_FINDTAG => {
+            cpu.d[0u64] = find_tag_item(mut bus, cpu.d[0u64], cpu.a[0u64])
+            16u32
+        },
+        TRAP_UTIL_GETTAGDATA => {
+            let found = find_tag_item(mut bus, cpu.d[0u64], cpu.a[0u64])
+            if found == 0u32 {
+                cpu.d[0u64] = cpu.d[1u64]
+            } else {
+                cpu.d[0u64] = bus.read32(found + TI_DATA)
+            }
+            16u32
+        },
+        TRAP_UTIL_NEXTTAG => {
+            cpu.d[0u64] = next_tag_item(mut bus, cpu.a[0u64])
+            16u32
+        },
+        TRAP_UTIL_SMULT32 => {
+            // Signed and unsigned 32x32 products share the same low 32 bits.
+            cpu.d[0u64] = cpu.d[0u64] * cpu.d[1u64]
+            8u32
+        },
+        TRAP_UTIL_UMULT32 => {
+            cpu.d[0u64] = cpu.d[0u64] * cpu.d[1u64]
+            8u32
+        },
+        TRAP_UTIL_SDIVMOD32 => {
+            let dividend = cpu.d[0u64].to_i32()
+            let divisor = cpu.d[1u64].to_i32()
+            if divisor == 0i32 {
+                cpu.d[0u64] = 0u32
+                cpu.d[1u64] = 0u32
+            } else if dividend == -2147483648i32 && divisor == -1i32 {
+                cpu.d[0u64] = 0x80000000u32
+                cpu.d[1u64] = 0u32
+            } else {
+                cpu.d[0u64] = (dividend / divisor).to_u32()
+                cpu.d[1u64] = (dividend % divisor).to_u32()
+            }
+            8u32
+        },
+        TRAP_UTIL_UDIVMOD32 => {
+            let dividend = cpu.d[0u64]
+            let divisor = cpu.d[1u64]
+            if divisor == 0u32 {
+                cpu.d[0u64] = 0u32
+                cpu.d[1u64] = 0u32
+            } else {
+                cpu.d[0u64] = dividend / divisor
+                cpu.d[1u64] = dividend % divisor
+            }
+            8u32
+        },
+        _ => { 0u32 },
+    }
+}

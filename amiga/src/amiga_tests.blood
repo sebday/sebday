@@ -1,0 +1,48 @@
+namespace sebday_amiga
+
+test "sebday_amiga SSR renders BloodBench canvas and mobile reader fallback" {
+    let props = Props {
+        posts: [
+            PostDoc { title: "I love AI", url: "/2026/12/26-ai/", body: "Notes on coding with agents." },
+        ],
+        about: "About Seb from the site.",
+    }
+    let s = init(move props)
+    assert s.shader_id == amigabos.SHADER_CRT
+    assert s.mode == MODE_BENCH
+    let v = web.View.from_core<Msg>(web.ViewCore.new_ssr(4096u64))
+    draw(s, mut v)
+    let web.View { core, routed: _ } = v
+    let html = core.into_ssr_html()
+    assert html.contains("amiga-cv")
+    assert html.contains("amiga-canvas")
+    assert html.contains("Touch / Mobile Reader")
+    assert html.contains("/posts/")
+}
+
+test "web desktop injects posts and personal icons into BloodBench" {
+    let os = make_os(
+        [PostDoc { title: "Palettes", url: "/2026/11/02-palettes/", body: "Gradient palettes." }],
+        "Sebastien Day",
+    )
+    let found_post = false
+    for i in 0u64..os.vfs.entries.len() {
+        if os.vfs.entries[i].volume == "Posts:" && os.vfs.entries[i].name == "Palettes" {
+            found_post = true
+            assert os.vfs.entries[i].slug == "/2026/11/02-palettes/"
+        }
+    }
+    assert found_post
+    let found_about = false
+    let found_shed = false
+    let found_skid = false
+    for i in 0u64..os.icons.len() {
+        if os.icons[i].label == "About Seb" { found_about = true }
+        if os.icons[i].label == "3D Shed" { found_shed = true }
+        if os.icons[i].label == "Skidmarks" { found_skid = true }
+    }
+    assert found_about
+    assert found_shed
+    assert found_skid
+    assert os.shader_id == amigabos.SHADER_CRT
+}

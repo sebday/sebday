@@ -9,5 +9,6 @@ Package {
         Dep { name: "sebday_app" }
         Dep { name: "sebday_arcade" }
         Dep { name: "sebday_shed" }
+        Dep { name: "sebday_amiga" }
     ]
 }

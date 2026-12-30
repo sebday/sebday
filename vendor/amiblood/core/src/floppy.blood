@@ -1,0 +1,843 @@
+namespace amiga_core
+
+// Amiga floppy subsystem (DF0: / DF1:).
+//
+// Loads a standard 880 KiB ADF (80 cylinders * 2 heads * 11 sectors * 512 =
+// 901120 bytes), tracks CIA-B PRB drive lines, encodes AmigaDOS MFM tracks,
+// and models Paula disk DMA into Chip RAM.
+//
+// MFM track layout used by this encoder (DD, 12668 bytes = 6334 words):
+//
+//   11 sectors * 1088 bytes, then a 700-byte gap of MFM-encoded zeros.
+//
+//   Each 1088-byte sector, offsets in bytes:
+//     0x000  4   preamble: two decoded 0x00 bytes, MFM clocks filled
+//                (0xAAAAAAAA when the previous data bit was 0)
+//     0x004  4   sync 0x4489 0x4489, written raw (missing-clock mark)
+//     0x008  8   info long 0xFF TT SS SG, odd bits then even bits
+//                TT = cylinder*2 + head, SS = sector 0..10,
+//                SG = sectors remaining until the gap, including this one
+//     0x010 32   sector label, 16 zero bytes, odd then even
+//     0x030  8   header checksum long, odd then even
+//     0x038  8   data checksum long, odd then even
+//     0x040 1024 data, odd bits then even bits
+//     0x440      end of sector
+//
+//   Odd/even split: odd data bits (7,5,3,1 of each byte) are packed into
+//   the even bit positions of the first half; even data bits (6,4,2,0) into
+//   the second half. Checksums are the XOR of the covered MFM longs, masked
+//   with 0x55555555, then stored with the same odd/even encoding.
+//   Header checksum covers offsets 0x008..0x02F (10 longs).
+//   Data checksum covers offsets 0x040..0x43F (256 longs).
+//
+//   Sectors are written in order 0..10. A freshly encoded track therefore
+//   has SG = 11,10,...,1.
+//
+// Parent hooks (this file does not edit bus/cia/custom/amiga):
+//   1. Hold a Floppy on the machine.
+//   2. On every CIA-B PRB or DDRB write, call Floppy.prb_write.
+//      Step and select are edge-triggered and are missed if sampled only
+//      once per scanline.
+//   3. On every DSKLEN write (custom register 0x024), call Floppy.write_dsklen.
+//      DMA starts on the second consecutive write with bit 15 set.
+//   4. DSKBYTR reads (custom register 0x01A) should return Floppy.dskbytr.
+//   5. From the machine loop, call Floppy.tick with elapsed CPU cycles.
+//      Tick updates CIA-A disk status, CIA-B FLAG index pulses, Paula
+//      INT_DSKSYN / INT_DSKBLK, DSKPT, and Chip RAM.
+//   6. Insert media with Floppy.insert_adf before boot.
+
+pub const ADF_SIZE: u64 = 901120u64
+pub const ADF_CYLS: u32 = 80u32
+pub const ADF_HEADS: u32 = 2u32
+pub const ADF_SPT: u32 = 11u32
+pub const ADF_SSIZE: u64 = 512u64
+pub const MFM_SECTOR: u64 = 1088u64
+pub const MFM_TRACK: u64 = 12668u64
+pub const MFM_GAP: u64 = 700u64
+pub const MFM_SYNC: u16 = 0x4489u16
+
+// CIA-B PRB bits (active-low select, motor, step).
+pub const PRB_STEP: u8 = 0x01u8
+pub const PRB_DIR: u8 = 0x02u8
+pub const PRB_SIDE: u8 = 0x04u8
+pub const PRB_SEL0: u8 = 0x08u8
+pub const PRB_SEL1: u8 = 0x10u8
+pub const PRB_SEL2: u8 = 0x20u8
+pub const PRB_SEL3: u8 = 0x40u8
+pub const PRB_MTR: u8 = 0x80u8
+
+// ADKCON WORDSYNC is bit 10.
+pub const ADK_WORDSYNC: u16 = 0x0400u16
+
+// CIA-B ICR FLAG, disk index pulse.
+pub const CIA_FLAG: u8 = 0x10u8
+
+// One MFM bit cell is 2 us. PAL CPU clock 7.09379 MHz is ~14.19 cycles.
+// 14 cycles * 101344 bits/track = 1,418,816 cycles, about 200 ms.
+pub const CYCLES_PER_MFM_BIT: u32 = 14u32
+
+pub struct Drive {
+    pub inserted: bool
+    pub wprot: bool
+    pub change: bool
+    pub motor: bool
+    pub cyl: u32
+    pub sel_prev: bool
+    pub step_prev: bool
+    pub bit_pos: u32
+    pub data: Vec<u8>
+    pub mfm: Vec<u8>
+    pub mfm_cyl: u32
+    pub mfm_head: u32
+    pub mfm_valid: bool
+}
+
+pub struct Floppy {
+    pub drive: Vec<Drive>
+    pub prb: u8
+    pub head: u32
+    pub cycle_acc: u32
+    pub dsklen_armed: bool
+    pub dma_on: bool
+    pub dma_write: bool
+    pub dma_left: u32
+    pub dma_wait_sync: bool
+    pub shift: u16
+    pub bits_in_word: u32
+    pub byte_shift: u8
+    pub bits_in_byte: u32
+    pub dsk_byte: u8
+    pub dskbyt: bool
+    pub word_equal: bool
+    pub index_pulse: bool
+    pub write_buf: Vec<u8>
+    pub dma_starts: u32
+    pub dma_done: u32
+}
+
+fn Drive.empty() -> Drive {
+    Drive {
+        inserted: false,
+        wprot: false,
+        change: true,
+        motor: false,
+        cyl: 0u32,
+        sel_prev: false,
+        step_prev: true,
+        bit_pos: 0u32,
+        data: Vec.new<u8>(),
+        mfm: Vec.filled<u8>(MFM_TRACK, 0xAAu8),
+        mfm_cyl: 0u32,
+        mfm_head: 0u32,
+        mfm_valid: false,
+    }
+}
+
+pub fn Floppy.new() -> Floppy {
+    let drives = Vec.new<Drive>()
+    drives.push(Drive.empty())
+    drives.push(Drive.empty())
+    Floppy {
+        drive: move drives,
+        prb: 0xFFu8,
+        head: 0u32,
+        cycle_acc: 0u32,
+        dsklen_armed: false,
+        dma_on: false,
+        dma_write: false,
+        dma_left: 0u32,
+        dma_wait_sync: false,
+        shift: 0u16,
+        bits_in_word: 0u32,
+        byte_shift: 0u8,
+        bits_in_byte: 0u32,
+        dsk_byte: 0u8,
+        dskbyt: false,
+        word_equal: false,
+        index_pulse: false,
+        write_buf: Vec.new<u8>(),
+        dma_starts: 0u32,
+        dma_done: 0u32,
+    }
+}
+
+pub fn adf_size_ok(n: u64) -> bool {
+    n == ADF_SIZE
+}
+
+// Effective CIA-B PRB levels: input pins float high.
+@overflow(wrap)
+pub fn cia_b_prb_levels(cia_b: Cia) -> u8 {
+    (cia_b.prb & cia_b.ddrb) | (0xFFu8 ^ cia_b.ddrb)
+}
+
+@overflow(wrap)
+fn be32(buf: [u8], at: u64) -> u32 {
+    (buf[at].to_u32() << 24u32)
+        | (buf[at + 1u64].to_u32() << 16u32)
+        | (buf[at + 2u64].to_u32() << 8u32)
+        | buf[at + 3u64].to_u32()
+}
+
+@overflow(wrap)
+fn put_be32(mut buf: Vec<u8>, at: u64, val: u32) {
+    buf[at] = ((val >> 24u32) & 0xFFu32).to_u8()
+    buf[at + 1u64] = ((val >> 16u32) & 0xFFu32).to_u8()
+    buf[at + 2u64] = ((val >> 8u32) & 0xFFu32).to_u8()
+    buf[at + 3u64] = (val & 0xFFu32).to_u8()
+}
+
+@overflow(wrap)
+fn put_be16(mut buf: Vec<u8>, at: u64, val: u16) {
+    buf[at] = ((val >> 8u16) & 0xFFu16).to_u8()
+    buf[at + 1u64] = (val & 0xFFu16).to_u8()
+}
+
+// Fill MFM clock bits. Data bits already sit in the even positions.
+// Clock is 1 when the previous data bit and the current data bit are both 0.
+@overflow(wrap)
+fn mfm_clock_byte(packed: u8, prev_in: u8) -> (u8, u8) {
+    let prev = prev_in
+    let out: u8 = 0u8
+    // Data bits sit in packed bits 6,4,2,0. Walk them from the MSB.
+    let bp: u32 = 6u32
+    while bp <= 6u32 {
+        let data = (packed >> bp.to_u8()) & 1u8
+        let clock: u8 = if prev == 0u8 && data == 0u8 { 1u8 } else { 0u8 }
+        out = out | (clock << (bp.to_u8() + 1u8)) | (data << bp.to_u8())
+        prev = data
+        if bp == 0u32 {
+            break
+        }
+        bp = bp - 2u32
+    }
+    (out, prev)
+}
+
+// Encode `n` data bytes at src_off into 2*n MFM bytes at dst_off.
+// First half is odd bits, second half is even bits. Returns the last data bit.
+@overflow(wrap)
+fn mfm_encode_block(mut dst: Vec<u8>, dst_off: u64, src: [u8], src_off: u64, n: u64, prev_in: u8) -> u8 {
+    let prev = prev_in
+    for i in 0u64..n {
+        let packed = (src[src_off + i] >> 1u8) & 0x55u8
+        let (coded, next) = mfm_clock_byte(packed, prev)
+        dst[dst_off + i] = coded
+        prev = next
+    }
+    for i in 0u64..n {
+        let packed = src[src_off + i] & 0x55u8
+        let (coded, next) = mfm_clock_byte(packed, prev)
+        dst[dst_off + n + i] = coded
+        prev = next
+    }
+    prev
+}
+
+@overflow(wrap)
+fn mfm_checksum(buf: [u8], at: u64, longs: u64) -> u32 {
+    let chk: u32 = 0u32
+    for i in 0u64..longs {
+        chk = chk ^ be32(buf, at + i * 4u64)
+    }
+    chk & 0x55555555u32
+}
+
+@overflow(wrap)
+fn mfm_decode_block(src: [u8], at: u64, n: u64) -> Vec<u8> {
+    let out = Vec.filled<u8>(n, 0u8)
+    for i in 0u64..n {
+        let odd = src[at + i] & 0x55u8
+        let even = src[at + n + i] & 0x55u8
+        out[i] = even | (odd << 1u8)
+    }
+    out
+}
+
+// Encode one 512-byte sector into a 1088-byte MFM sector at dst_off.
+// `prev_in` is the data bit preceding the preamble. Returns the last data bit.
+@overflow(wrap)
+pub fn mfm_encode_sector(mut dst: Vec<u8>, dst_off: u64, src: [u8], src_off: u64, track: u8, sector: u8, to_gap: u8, prev_in: u8) -> u8 {
+    let zeros = Vec.filled<u8>(2u64, 0u8)
+    let prev = mfm_encode_block(mut dst, dst_off, zeros.view_of(), 0u64, 2u64, prev_in)
+    put_be16(mut dst, dst_off + 4u64, MFM_SYNC)
+    put_be16(mut dst, dst_off + 6u64, MFM_SYNC)
+    // 0x4489 ends on data bit 1.
+    prev = 1u8
+
+    let info = Vec.filled<u8>(4u64, 0u8)
+    info[0u64] = 0xFFu8
+    info[1u64] = track
+    info[2u64] = sector
+    info[3u64] = to_gap
+    prev = mfm_encode_block(mut dst, dst_off + 8u64, info.view_of(), 0u64, 4u64, prev)
+
+    let label = Vec.filled<u8>(16u64, 0u8)
+    prev = mfm_encode_block(mut dst, dst_off + 16u64, label.view_of(), 0u64, 16u64, prev)
+
+    let hdr = mfm_checksum(dst.view_of(), dst_off + 8u64, 10u64)
+    let hdr_bytes = Vec.filled<u8>(4u64, 0u8)
+    put_be32(mut hdr_bytes, 0u64, hdr)
+    prev = mfm_encode_block(mut dst, dst_off + 48u64, hdr_bytes.view_of(), 0u64, 4u64, prev)
+
+    // Data checksum is the XOR of the encoded data longs. Encode the payload
+    // once so those longs exist, then write the checksum and re-encode the
+    // payload so its clock bits follow the checksum's last data bit.
+    prev = mfm_encode_block(mut dst, dst_off + 64u64, src, src_off, 512u64, prev)
+    let data_sum = mfm_checksum(dst.view_of(), dst_off + 64u64, 256u64)
+    let sum_bytes = Vec.filled<u8>(4u64, 0u8)
+    put_be32(mut sum_bytes, 0u64, data_sum)
+    let prev_hdr = dst[dst_off + 55u64] & 1u8
+    let prev_sum = mfm_encode_block(mut dst, dst_off + 56u64, sum_bytes.view_of(), 0u64, 4u64, prev_hdr)
+    mfm_encode_block(mut dst, dst_off + 64u64, src, src_off, 512u64, prev_sum)
+}
+
+@overflow(wrap)
+pub fn mfm_encode_track(adf: [u8], cyl: u32, head: u32) -> Vec<u8> {
+    let dst = Vec.filled<u8>(MFM_TRACK, 0u8)
+    let track = ((cyl * 2u32) + head).to_u8()
+    let base = ((cyl * 2u32 + head) * ADF_SPT).to_u64() * ADF_SSIZE
+    let prev: u8 = 0u8
+    for s in 0u32..ADF_SPT {
+        let src_off = base + s.to_u64() * ADF_SSIZE
+        let to_gap = (ADF_SPT - s).to_u8()
+        prev = mfm_encode_sector(mut dst, s.to_u64() * MFM_SECTOR, adf, src_off, track, s.to_u8(), to_gap, prev)
+    }
+    // 700 MFM gap bytes are 350 decoded zero bytes.
+    let gap_zeros = Vec.filled<u8>(MFM_GAP / 2u64, 0u8)
+    let _ = mfm_encode_block(mut dst, ADF_SPT.to_u64() * MFM_SECTOR, gap_zeros.view_of(), 0u64, MFM_GAP / 2u64, prev)
+    dst
+}
+
+// Decode the 512-byte payload of one MFM sector. `at` points at the preamble.
+// Returns .None if the sync words or either checksum do not match.
+@overflow(wrap)
+pub fn mfm_decode_sector(mfm: [u8], at: u64) -> Option<Vec<u8>> {
+    if at + MFM_SECTOR > mfm.len() {
+        return Option.None
+    }
+    let sync0 = (mfm[at + 4u64].to_u16() << 8u16) | mfm[at + 5u64].to_u16()
+    let sync1 = (mfm[at + 6u64].to_u16() << 8u16) | mfm[at + 7u64].to_u16()
+    if sync0 != MFM_SYNC || sync1 != MFM_SYNC {
+        return Option.None
+    }
+    let hdr_got = mfm_decode_block(mfm, at + 48u64, 4u64)
+    let hdr_sum = mfm_checksum(mfm, at + 8u64, 10u64)
+    let hdr_val = be32(hdr_got.view_of(), 0u64)
+    if hdr_val != hdr_sum {
+        return Option.None
+    }
+    let data_got = mfm_decode_block(mfm, at + 56u64, 4u64)
+    let data_sum = mfm_checksum(mfm, at + 64u64, 256u64)
+    if be32(data_got.view_of(), 0u64) != data_sum {
+        return Option.None
+    }
+    Option.Some(mfm_decode_block(mfm, at + 64u64, 512u64))
+}
+
+pub fn Floppy.insert_adf(mut f: Floppy, unit: u64, move data: Vec<u8>) -> bool {
+    if unit >= f.drive.len() {
+        return false
+    }
+    if !adf_size_ok(data.len()) {
+        return false
+    }
+    f.drive[unit].data = move data
+    f.drive[unit].inserted = true
+    f.drive[unit].change = true
+    f.drive[unit].mfm_valid = false
+    f.drive[unit].bit_pos = 0u32
+    true
+}
+
+pub fn Floppy.eject(mut f: Floppy, unit: u64) {
+    if unit >= f.drive.len() {
+        return
+    }
+    f.drive[unit].inserted = false
+    f.drive[unit].change = true
+    f.drive[unit].mfm_valid = false
+    f.drive[unit].data = Vec.new<u8>()
+}
+
+pub fn Floppy.set_write_protect(mut f: Floppy, unit: u64, wprot: bool) {
+    if unit < f.drive.len() {
+        f.drive[unit].wprot = wprot
+    }
+}
+
+// Stored (method 0) ZIP only. Deflate members are left for later.
+@overflow(wrap)
+fn zip_u16(buf: [u8], at: u64) -> u16 {
+    buf[at].to_u16() | (buf[at + 1u64].to_u16() << 8u16)
+}
+
+@overflow(wrap)
+fn zip_u32(buf: [u8], at: u64) -> u32 {
+    buf[at].to_u32()
+        | (buf[at + 1u64].to_u32() << 8u32)
+        | (buf[at + 2u64].to_u32() << 16u32)
+        | (buf[at + 3u64].to_u32() << 24u32)
+}
+
+fn name_is_adf(buf: [u8], at: u64, n: u64) -> bool {
+    if n < 4u64 {
+        return false
+    }
+    let a = buf[at + n - 4u64]
+    let b = buf[at + n - 3u64]
+    let c = buf[at + n - 2u64]
+    let d = buf[at + n - 1u64]
+    let dot = a == 0x2Eu8
+    let adf = (b == 0x61u8 || b == 0x41u8) && (c == 0x64u8 || c == 0x44u8) && (d == 0x66u8 || d == 0x46u8)
+    dot && adf
+}
+
+// Extract the first stored .adf of ADF_SIZE from a ZIP buffer.
+@overflow(wrap)
+pub fn zip_stored_adf(buf: [u8]) -> Option<Vec<u8>> {
+    let at: u64 = 0u64
+    while at + 30u64 <= buf.len() {
+        if buf[at] != 0x50u8 || buf[at + 1u64] != 0x4Bu8 || buf[at + 2u64] != 0x03u8 || buf[at + 3u64] != 0x04u8 {
+            at = at + 1u64
+            continue
+        }
+        let method = zip_u16(buf, at + 8u64)
+        let comp = zip_u32(buf, at + 18u64).to_u64()
+        let uncomp = zip_u32(buf, at + 22u64).to_u64()
+        let namelen = zip_u16(buf, at + 26u64).to_u64()
+        let extralen = zip_u16(buf, at + 28u64).to_u64()
+        let data_at = at + 30u64 + namelen + extralen
+        if data_at + comp > buf.len() {
+            return Option.None
+        }
+        if method == 0u16 && uncomp == ADF_SIZE && comp == ADF_SIZE && name_is_adf(buf, at + 30u64, namelen) {
+            let out = Vec.filled<u8>(ADF_SIZE, 0u8)
+            for i in 0u64..ADF_SIZE {
+                out[i] = buf[data_at + i]
+            }
+            return Option.Some(move out)
+        }
+        at = data_at + comp
+    }
+    Option.None
+}
+
+pub fn Floppy.insert_zip(mut f: Floppy, unit: u64, zip: [u8]) -> bool {
+    let extracted = zip_stored_adf(zip)
+    if extracted is .Some(data) {
+        return f.insert_adf(unit, move data)
+    }
+    false
+}
+
+@overflow(wrap)
+fn selected_unit(prb: u8) -> Option<u64> {
+    if (prb & PRB_SEL0) == 0u8 {
+        return Option.Some(0u64)
+    }
+    if (prb & PRB_SEL1) == 0u8 {
+        return Option.Some(1u64)
+    }
+    Option.None
+}
+
+@overflow(wrap)
+fn Drive.refresh_mfm(mut d: Drive, head: u32) {
+    if !d.inserted {
+        d.mfm_valid = false
+        return
+    }
+    if d.mfm_valid && d.mfm_cyl == d.cyl && d.mfm_head == head {
+        return
+    }
+    d.mfm = mfm_encode_track(d.data.view_of(), d.cyl, head)
+    d.mfm_cyl = d.cyl
+    d.mfm_head = head
+    d.mfm_valid = true
+}
+
+// Apply one CIA-B PRB sample. Call on every PRB/DDRB write so edges are seen.
+@overflow(wrap)
+pub fn Floppy.prb_write(mut f: Floppy, prb: u8) {
+    // /SIDE is active low: PRB bit 2 high selects head 0.
+    let side_bit = (prb & PRB_SIDE) != 0u8
+    f.head = if side_bit { 0u32 } else { 1u32 }
+    let dir_out = (prb & PRB_DIR) != 0u8
+    let step_now = (prb & PRB_STEP) != 0u8
+    let mtr_on = (prb & PRB_MTR) == 0u8
+
+    for u in 0u64..f.drive.len() {
+        let sel_mask: u8 = if u == 0u64 { PRB_SEL0 } else { PRB_SEL1 }
+        let selected = (prb & sel_mask) == 0u8
+        // Motor latch on select falling edge.
+        if selected && !f.drive[u].sel_prev {
+            f.drive[u].motor = mtr_on
+        }
+        // Step on STEP falling edge while selected.
+        if selected && f.drive[u].step_prev && !step_now {
+            if dir_out {
+                if f.drive[u].cyl > 0u32 {
+                    f.drive[u].cyl = f.drive[u].cyl - 1u32
+                }
+            } else {
+                if f.drive[u].cyl < 79u32 {
+                    f.drive[u].cyl = f.drive[u].cyl + 1u32
+                }
+            }
+            if f.drive[u].inserted {
+                f.drive[u].change = false
+            }
+            f.drive[u].mfm_valid = false
+        }
+        f.drive[u].sel_prev = selected
+        f.drive[u].step_prev = step_now
+    }
+    f.prb = prb
+}
+
+pub fn Floppy.apply_cia_a(f: Floppy, mut cia_a: Cia) {
+    let unit = selected_unit(f.prb)
+    if unit is .Some(u) {
+        let d = f.drive[u]
+        // Motor off: a connected standard drive shifts ID 0 by pulling RDY low.
+        // Kickstart records that as drive ID 0. RDY high for all 32 bits means no drive.
+        if d.motor {
+            cia_a.disk_ready = d.inserted
+        } else {
+            cia_a.disk_ready = true
+        }
+        cia_a.disk_track0 = d.cyl == 0u32
+        cia_a.disk_wprot = d.inserted && d.wprot
+        cia_a.disk_change = d.change
+    } else {
+        cia_a.disk_ready = false
+        cia_a.disk_track0 = false
+        cia_a.disk_wprot = false
+        cia_a.disk_change = false
+    }
+}
+
+// DSKLEN write hook. First write with DMAEN arms; second starts DMA.
+// A write with DMAEN clear stops DMA and disarms.
+@overflow(wrap)
+pub fn Floppy.write_dsklen(mut f: Floppy, val: u16, mut custom: Custom) {
+    custom.dsklen = val
+    if (val & 0x8000u16) == 0u16 {
+        f.dma_on = false
+        f.dsklen_armed = false
+        f.dma_wait_sync = false
+        f.dma_left = 0u32
+        return
+    }
+    if f.dsklen_armed {
+        f.dma_on = true
+        f.dma_starts = f.dma_starts + 1u32
+        f.dma_write = (val & 0x4000u16) != 0u16
+        f.dma_left = (val & 0x3FFFu16).to_u32()
+        f.dma_wait_sync = (custom.adkcon & ADK_WORDSYNC) != 0u16 && !f.dma_write
+        f.write_buf.clear()
+        if f.dma_left == 0u32 {
+            f.dma_on = false
+            custom.intreq = custom.intreq | INT_DSKBLK
+        }
+    } else {
+        f.dsklen_armed = true
+    }
+}
+
+@overflow(wrap)
+pub fn Floppy.dskbytr(mut f: Floppy, custom: Custom) -> u16 {
+    let dmaon = f.dma_on
+        && (custom.dmacon & DMA_MASTER) != 0u16
+        && (custom.dmacon & DMA_DISK) != 0u16
+    let v: u16 = 0u16
+    if f.dskbyt { v = v | 0x8000u16 }
+    if dmaon { v = v | 0x4000u16 }
+    if f.dma_write { v = v | 0x2000u16 }
+    if f.word_equal { v = v | 0x1000u16 }
+    v = v | f.dsk_byte.to_u16()
+    f.dskbyt = false
+    f.word_equal = false
+    v
+}
+
+@overflow(wrap)
+fn chip_write_word(mut chip: Vec<u8>, addr: u32, val: u16) {
+    if chip.len() < 2u64 {
+        return
+    }
+    let mask = (chip.len() - 1u64).to_u32()
+    let a = (addr & mask & 0xFFFFFFFEu32).to_u64()
+    let b = ((addr + 1u32) & mask).to_u64()
+    chip[a] = ((val >> 8u16) & 0xFFu16).to_u8()
+    chip[b] = (val & 0xFFu16).to_u8()
+}
+
+@overflow(wrap)
+fn chip_read_word(chip: [u8], addr: u32) -> u16 {
+    if chip.len() < 2u64 {
+        return 0u16
+    }
+    let mask = (chip.len() - 1u64).to_u32()
+    let a = (addr & mask & 0xFFFFFFFEu32).to_u64()
+    let b = ((addr + 1u32) & mask).to_u64()
+    (chip[a].to_u16() << 8u16) | chip[b].to_u16()
+}
+
+@overflow(wrap)
+fn mfm_bit(track: [u8], bit_pos: u32) -> u8 {
+    let nbits = track.len().to_u32() * 8u32
+    if nbits == 0u32 {
+        return 0u8
+    }
+    let b = bit_pos % nbits
+    let byte = track[(b / 8u32).to_u64()]
+    let shift = 7u32 - (b % 8u32)
+    (byte >> shift.to_u8()) & 1u8
+}
+
+@overflow(wrap)
+fn Floppy.finish_dma(mut f: Floppy, mut custom: Custom) {
+    f.dma_on = false
+    f.dsklen_armed = false
+    f.dma_wait_sync = false
+    f.dma_left = 0u32
+    f.dma_done = f.dma_done + 1u32
+    custom.intreq = custom.intreq | INT_DSKBLK
+}
+
+@overflow(wrap)
+fn Floppy.commit_write(mut f: Floppy, unit: u64) {
+    if unit >= f.drive.len() {
+        return
+    }
+    if !f.drive[unit].inserted || f.drive[unit].wprot {
+        return
+    }
+    // Scan the captured MFM stream for sectors and write decoded payloads
+    // back into the ADF. The stream is the raw words Paula wrote.
+    let stream = f.write_buf.view_of()
+    if stream.len() < MFM_SECTOR {
+        return
+    }
+    let head = f.head
+    let cyl = f.drive[unit].cyl
+    let track_base = ((cyl * 2u32 + head) * ADF_SPT).to_u64() * ADF_SSIZE
+    let at: u64 = 0u64
+    while at + MFM_SECTOR <= stream.len() {
+        let sync0 = (stream[at + 4u64].to_u16() << 8u16) | stream[at + 5u64].to_u16()
+        if sync0 == MFM_SYNC {
+            let decoded = mfm_decode_sector(stream, at)
+            if decoded is .Some(payload) {
+                let info = mfm_decode_block(stream, at + 8u64, 4u64)
+                let sec = info[2u64]
+                if sec < 11u8 {
+                    let dst = track_base + sec.to_u64() * ADF_SSIZE
+                    for i in 0u64..512u64 {
+                        f.drive[unit].data[dst + i] = payload[i]
+                    }
+                }
+                at = at + MFM_SECTOR
+                continue
+            }
+        }
+        at = at + 1u64
+    }
+    f.drive[unit].mfm_valid = false
+}
+
+@overflow(wrap)
+fn Floppy.on_word(mut f: Floppy, word: u16, unit: u64, mut custom: Custom, mut chip: Vec<u8>) {
+    if word == custom.dsksync {
+        custom.intreq = custom.intreq | INT_DSKSYN
+        f.word_equal = true
+    }
+    if !f.dma_on {
+        return
+    }
+    if (custom.dmacon & (DMA_MASTER | DMA_DISK)) != (DMA_MASTER | DMA_DISK) {
+        return
+    }
+    if f.dma_wait_sync {
+        if word == custom.dsksync {
+            // First matching sync is swallowed; the next word is stored.
+            f.dma_wait_sync = false
+        }
+        return
+    }
+    if f.dma_write {
+        let src = chip_read_word(chip.view_of(), custom.dskpt)
+        f.write_buf.push(((src >> 8u16) & 0xFFu16).to_u8())
+        f.write_buf.push((src & 0xFFu16).to_u8())
+    } else {
+        chip_write_word(mut chip, custom.dskpt, word)
+    }
+    custom.dskpt = custom.dskpt + 2u32
+    if f.dma_left > 0u32 {
+        f.dma_left = f.dma_left - 1u32
+    }
+    if f.dma_left == 0u32 {
+        if f.dma_write {
+            f.commit_write(unit)
+        }
+        f.finish_dma(mut custom)
+    }
+}
+
+@overflow(wrap)
+fn Floppy.feed_bit(mut f: Floppy, bit: u8, unit: u64, mut custom: Custom, mut chip: Vec<u8>) {
+    f.shift = (f.shift << 1u16) | bit.to_u16()
+    f.byte_shift = (f.byte_shift << 1u8) | bit
+    f.bits_in_byte = f.bits_in_byte + 1u32
+    if f.bits_in_byte >= 8u32 {
+        f.bits_in_byte = 0u32
+        f.dsk_byte = f.byte_shift
+        f.dskbyt = true
+    }
+
+    let wordsync = (custom.adkcon & ADK_WORDSYNC) != 0u16
+    if f.dma_wait_sync && wordsync {
+        // Hunt for DSKSYNC on every bit boundary.
+        if f.shift == custom.dsksync {
+            custom.intreq = custom.intreq | INT_DSKSYN
+            f.word_equal = true
+            f.dma_wait_sync = false
+            f.bits_in_word = 0u32
+            // Trackdisk expects the matching sync word as the first DMA word.
+            if f.dma_on && (custom.dmacon & (DMA_MASTER | DMA_DISK)) == (DMA_MASTER | DMA_DISK) && !f.dma_write {
+                chip_write_word(mut chip, custom.dskpt, f.shift)
+                custom.dskpt = custom.dskpt + 2u32
+                if f.dma_left > 0u32 {
+                    f.dma_left = f.dma_left - 1u32
+                }
+                if f.dma_left == 0u32 {
+                    f.finish_dma(mut custom)
+                }
+            }
+        }
+        return
+    }
+
+    f.bits_in_word = f.bits_in_word + 1u32
+    if f.bits_in_word >= 16u32 {
+        f.bits_in_word = 0u32
+        let word = f.shift
+        f.on_word(word, unit, mut custom, mut chip)
+    } else if f.shift == custom.dsksync {
+        // Sync interrupt is independent of WORDSYNC, including mid-transfer.
+        custom.intreq = custom.intreq | INT_DSKSYN
+        f.word_equal = true
+    }
+}
+
+// Advance the selected drive by `cpu_cycles` and run Paula disk DMA.
+// Call prb_write separately on CIA-B edges; tick also refreshes status from
+// the last sampled PRB.
+@overflow(wrap)
+pub fn Floppy.tick(mut f: Floppy, cpu_cycles: u32, cia_b_prb: u8, mut cia_a: Cia, mut cia_b: Cia, mut custom: Custom, mut chip: Vec<u8>) {
+    if cia_b_prb != f.prb {
+        f.prb_write(cia_b_prb)
+    } else {
+        let side_bit = (cia_b_prb & PRB_SIDE) != 0u8
+        f.head = if side_bit { 0u32 } else { 1u32 }
+    }
+    f.apply_cia_a(mut cia_a)
+    f.index_pulse = false
+
+    let unit_opt = selected_unit(f.prb)
+    if unit_opt is .None {
+        return
+    }
+    let unit = unit_opt ?? 0u64
+    if !f.drive[unit].motor || !f.drive[unit].inserted {
+        return
+    }
+
+    f.drive[unit].refresh_mfm(f.head)
+    let nbits = MFM_TRACK.to_u32() * 8u32
+
+    f.cycle_acc = f.cycle_acc + cpu_cycles
+    while f.cycle_acc >= CYCLES_PER_MFM_BIT {
+        f.cycle_acc = f.cycle_acc - CYCLES_PER_MFM_BIT
+        let bit = mfm_bit(f.drive[unit].mfm.view_of(), f.drive[unit].bit_pos)
+        f.drive[unit].bit_pos = f.drive[unit].bit_pos + 1u32
+        if f.drive[unit].bit_pos >= nbits {
+            f.drive[unit].bit_pos = 0u32
+            cia_b.set_irq(CIA_FLAG)
+            f.index_pulse = true
+        }
+        f.feed_bit(bit, unit, mut custom, mut chip)
+    }
+}
+
+// Finish a pending read immediately. Trackdisk waits for DSKBLK, not for the
+// real drive rotation, so the boot does not have to sit through every bit cell.
+@overflow(wrap)
+pub fn Floppy.turbo_read(mut f: Floppy, mut custom: Custom, mut chip: Vec<u8>) {
+    if !f.dma_on || f.dma_write {
+        return
+    }
+    if (custom.dmacon & (DMA_MASTER | DMA_DISK)) != (DMA_MASTER | DMA_DISK) {
+        return
+    }
+    let unit_opt = selected_unit(f.prb)
+    if unit_opt is .None {
+        return
+    }
+    let unit = unit_opt ?? 0u64
+    if !f.drive[unit].motor || !f.drive[unit].inserted {
+        return
+    }
+    f.drive[unit].refresh_mfm(f.head)
+    let nbits = MFM_TRACK.to_u32() * 8u32
+    let guard = 0u32
+    if f.dma_wait_sync {
+        let found = false
+        while guard < nbits && !found {
+            let bit = mfm_bit(f.drive[unit].mfm.view_of(), f.drive[unit].bit_pos)
+            f.drive[unit].bit_pos = f.drive[unit].bit_pos + 1u32
+            if f.drive[unit].bit_pos >= nbits {
+                f.drive[unit].bit_pos = 0u32
+            }
+            f.shift = (f.shift << 1u16) | bit.to_u16()
+            if f.shift == custom.dsksync {
+                found = true
+            }
+            guard = guard + 1u32
+        }
+        if !found {
+            return
+        }
+        custom.intreq = custom.intreq | INT_DSKSYN
+        f.dma_wait_sync = false
+        chip_write_word(mut chip, custom.dskpt, f.shift)
+        custom.dskpt = custom.dskpt + 2u32
+        if f.dma_left > 0u32 {
+            f.dma_left = f.dma_left - 1u32
+        }
+    }
+    while f.dma_left > 0u32 {
+        let word = 0u16
+        let b = 0u32
+        while b < 16u32 {
+            let bit = mfm_bit(f.drive[unit].mfm.view_of(), f.drive[unit].bit_pos)
+            f.drive[unit].bit_pos = f.drive[unit].bit_pos + 1u32
+            if f.drive[unit].bit_pos >= nbits {
+                f.drive[unit].bit_pos = 0u32
+            }
+            word = (word << 1u16) | bit.to_u16()
+            b = b + 1u32
+        }
+        chip_write_word(mut chip, custom.dskpt, word)
+        custom.dskpt = custom.dskpt + 2u32
+        f.dma_left = f.dma_left - 1u32
+    }
+    f.finish_dma(mut custom)
+}
+
+// One PAL scanline of disk time (454 CPU cycles), matching Amiga.run_line.
+@overflow(wrap)
+pub fn Floppy.tick_line(mut f: Floppy, cia_b_prb: u8, mut cia_a: Cia, mut cia_b: Cia, mut custom: Custom, mut chip: Vec<u8>) {
+    f.tick(454u32, cia_b_prb, mut cia_a, mut cia_b, mut custom, mut chip)
+}

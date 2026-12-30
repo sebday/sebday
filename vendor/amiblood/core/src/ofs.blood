@@ -1,0 +1,435 @@
+namespace amiga_core
+
+// Build a small OFS floppy (DOS\0) that Workbench can mount.
+// Root is block 880, bitmap is block 881. Data blocks hold 488 payload bytes.
+
+pub const OFS_ROOT: u64 = 880u64
+pub const OFS_BITMAP: u64 = 881u64
+pub const OFS_DATA: u64 = 488u64
+
+pub struct OfsFile {
+    pub name: str
+    pub data: Vec<u8>
+}
+
+@overflow(wrap)
+priv fn ofs_put32(mut adf: Vec<u8>, at: u64, val: u32) {
+    adf[at] = ((val >> 24u32) & 0xFFu32).to_u8()
+    adf[at + 1u64] = ((val >> 16u32) & 0xFFu32).to_u8()
+    adf[at + 2u64] = ((val >> 8u32) & 0xFFu32).to_u8()
+    adf[at + 3u64] = (val & 0xFFu32).to_u8()
+}
+
+@overflow(wrap)
+priv fn ofs_get32(adf: [u8], at: u64) -> u32 {
+    (adf[at].to_u32() << 24u32)
+        | (adf[at + 1u64].to_u32() << 16u32)
+        | (adf[at + 2u64].to_u32() << 8u32)
+        | adf[at + 3u64].to_u32()
+}
+
+@overflow(wrap)
+priv fn ofs_checksum(mut adf: Vec<u8>, block: u64, sum_at: u64) {
+    let base = block * 512u64
+    ofs_put32(mut adf, base + sum_at, 0u32)
+    let sum = 0u32
+    let i = 0u64
+    while i < 128u64 {
+        sum = sum + ofs_get32(adf.view_of(), base + i * 4u64)
+        i = i + 1u64
+    }
+    ofs_put32(mut adf, base + sum_at, 0u32 - sum)
+}
+
+@overflow(wrap)
+priv fn ofs_hash(name: str) -> u64 {
+    let h = name.len().to_u32()
+    let i = 0u64
+    while i < name.len() {
+        let c = name.byte(i)
+        let u = if c >= 97u8 && c <= 122u8 { c - 32u8 } else { c }
+        h = (h * 13u32 + u.to_u32()) & 0x7FFu32
+        i = i + 1u64
+    }
+    (h % 72u32).to_u64()
+}
+
+priv fn ofs_bcpl(mut adf: Vec<u8>, at: u64, name: str) {
+    let n = if name.len() > 30u64 { 30u64 } else { name.len() }
+    adf[at] = n.to_u8()
+    let i = 0u64
+    while i < n {
+        adf[at + 1u64 + i] = name.byte(i)
+        i = i + 1u64
+    }
+}
+
+@overflow(wrap)
+priv fn ofs_mark_used(mut adf: Vec<u8>, block: u64) {
+    if block < 2u64 || block >= 1760u64 {
+        return
+    }
+    let idx = block - 2u64
+    let long_at = OFS_BITMAP * 512u64 + 4u64 + (idx / 32u64) * 4u64
+    let bit = (idx % 32u64).to_u32()
+    let word = ofs_get32(adf.view_of(), long_at)
+    ofs_put32(mut adf, long_at, word & (0xFFFFFFFFu32 ^ (1u32 << bit)))
+}
+
+priv fn ofs_alloc(mut next: u64) -> u64 {
+    if next == OFS_ROOT || next == OFS_BITMAP {
+        next = 882u64
+    }
+    let block = next
+    next = next + 1u64
+    block
+}
+
+@overflow(wrap)
+priv fn ofs_link(mut adf: Vec<u8>, parent: u64, block: u64, name: str) {
+    let slot = ofs_hash(name)
+    let head_at = parent * 512u64 + 24u64 + slot * 4u64
+    let head = ofs_get32(adf.view_of(), head_at)
+    if head == 0u32 {
+        ofs_put32(mut adf, head_at, block.to_u32())
+        ofs_checksum(mut adf, parent, 20u64)
+        return
+    }
+    let cur = head.to_u64()
+    loop {
+        let next_at = cur * 512u64 + 496u64
+        let nxt = ofs_get32(adf.view_of(), next_at)
+        if nxt == 0u32 {
+            ofs_put32(mut adf, next_at, block.to_u32())
+            // The previous header checksum covered a zero next pointer.
+            ofs_checksum(mut adf, cur, 20u64)
+            return
+        }
+        cur = nxt.to_u64()
+    }
+}
+
+@overflow(wrap)
+priv fn ofs_write_file(mut adf: Vec<u8>, mut next: u64, parent: u64, file: OfsFile) -> u64 {
+    let header = ofs_alloc(mut next)
+    ofs_mark_used(mut adf, header)
+    let nbytes = file.data.len()
+    let nblocks = if nbytes == 0u64 { 0u64 } else { (nbytes + OFS_DATA - 1u64) / OFS_DATA }
+    let blocks = Vec.new<u64>()
+    let written = 0u64
+    let seq = 1u64
+    while seq <= nblocks {
+        let block = ofs_alloc(mut next)
+        ofs_mark_used(mut adf, block)
+        blocks.push(block)
+        let base = block * 512u64
+        let chunk = if nbytes - written > OFS_DATA { OFS_DATA } else { nbytes - written }
+        ofs_put32(mut adf, base, 8u32)
+        ofs_put32(mut adf, base + 4u64, header.to_u32())
+        ofs_put32(mut adf, base + 8u64, seq.to_u32())
+        ofs_put32(mut adf, base + 12u64, chunk.to_u32())
+        let i = 0u64
+        while i < chunk {
+            adf[base + 24u64 + i] = file.data[written + i]
+            i = i + 1u64
+        }
+        written = written + chunk
+        seq = seq + 1u64
+    }
+    let i = 0u64
+    while i < blocks.len() {
+        let base = blocks[i] * 512u64
+        if i + 1u64 < blocks.len() {
+            ofs_put32(mut adf, base + 16u64, blocks[i + 1u64].to_u32())
+        }
+        ofs_checksum(mut adf, blocks[i], 20u64)
+        i = i + 1u64
+    }
+
+    let base = header * 512u64
+    ofs_put32(mut adf, base, 2u32)
+    ofs_put32(mut adf, base + 4u64, header.to_u32())
+    ofs_put32(mut adf, base + 8u64, nblocks.to_u32())
+    if blocks.len() > 0u64 {
+        ofs_put32(mut adf, base + 12u64, blocks[0u64].to_u32())
+    }
+    // Data pointers are stored from the end of the 72-slot table.
+    let p = 0u64
+    while p < blocks.len() && p < 72u64 {
+        let slot = 71u64 - p
+        ofs_put32(mut adf, base + 24u64 + slot * 4u64, blocks[p].to_u32())
+        p = p + 1u64
+    }
+    ofs_put32(mut adf, base + 324u64, nbytes.to_u32())
+    ofs_bcpl(mut adf, base + 432u64, file.name)
+    ofs_put32(mut adf, base + 500u64, parent.to_u32())
+    ofs_put32(mut adf, base + 508u64, 0xFFFFFFFDu32)
+    ofs_link(mut adf, parent, header, file.name)
+    ofs_checksum(mut adf, header, 20u64)
+    next
+}
+
+@overflow(wrap)
+priv fn ofs_write_dir(mut adf: Vec<u8>, mut next: u64, parent: u64, name: str) -> u64 {
+    let block = ofs_alloc(mut next)
+    ofs_mark_used(mut adf, block)
+    let base = block * 512u64
+    ofs_put32(mut adf, base, 2u32)
+    ofs_put32(mut adf, base + 4u64, block.to_u32())
+    ofs_bcpl(mut adf, base + 432u64, name)
+    ofs_put32(mut adf, base + 500u64, parent.to_u32())
+    ofs_put32(mut adf, base + 508u64, 2u32)
+    ofs_link(mut adf, parent, block, name)
+    ofs_checksum(mut adf, block, 20u64)
+    block
+}
+
+// Return a mountable 880 KiB OFS image named `volume`.
+pub fn ofs_adf(volume: str, files: [OfsFile]) -> Vec<u8> {
+    let adf = Vec.filled<u8>(ADF_SIZE, 0u8)
+    adf[0u64] = 0x44u8
+    adf[1u64] = 0x4Fu8
+    adf[2u64] = 0x53u8
+    adf[3u64] = 0x00u8
+    ofs_put32(mut adf, 8u64, OFS_ROOT.to_u32())
+
+    // Bitmap: 1 means free. Mark every data block free, then reserve root and bitmap.
+    let i = 0u64
+    while i < 55u64 {
+        ofs_put32(mut adf, OFS_BITMAP * 512u64 + 4u64 + i * 4u64, 0xFFFFFFFFu32)
+        i = i + 1u64
+    }
+    ofs_mark_used(mut adf, OFS_ROOT)
+    ofs_mark_used(mut adf, OFS_BITMAP)
+
+    let root = OFS_ROOT * 512u64
+    ofs_put32(mut adf, root, 2u32)
+    ofs_put32(mut adf, root + 12u64, 72u32)
+    ofs_put32(mut adf, root + 312u64, 0xFFFFFFFFu32)
+    ofs_put32(mut adf, root + 316u64, OFS_BITMAP.to_u32())
+    ofs_bcpl(mut adf, root + 432u64, volume)
+    ofs_put32(mut adf, root + 508u64, 1u32)
+
+    let next = 2u64
+    for file in files {
+        next = ofs_write_file(mut adf, mut next, OFS_ROOT, file)
+    }
+    ofs_checksum(mut adf, OFS_ROOT, 20u64)
+    ofs_checksum(mut adf, OFS_BITMAP, 0u64)
+    adf
+}
+
+// Same floppy, with every file stored in one drawer.
+pub fn ofs_adf_drawer(volume: str, drawer: str, files: [OfsFile]) -> Vec<u8> {
+    let adf = Vec.filled<u8>(ADF_SIZE, 0u8)
+    adf[0u64] = 0x44u8
+    adf[1u64] = 0x4Fu8
+    adf[2u64] = 0x53u8
+    adf[3u64] = 0x00u8
+    ofs_put32(mut adf, 8u64, OFS_ROOT.to_u32())
+
+    let i = 0u64
+    while i < 55u64 {
+        ofs_put32(mut adf, OFS_BITMAP * 512u64 + 4u64 + i * 4u64, 0xFFFFFFFFu32)
+        i = i + 1u64
+    }
+    ofs_mark_used(mut adf, OFS_ROOT)
+    ofs_mark_used(mut adf, OFS_BITMAP)
+
+    let root = OFS_ROOT * 512u64
+    ofs_put32(mut adf, root, 2u32)
+    ofs_put32(mut adf, root + 12u64, 72u32)
+    ofs_put32(mut adf, root + 312u64, 0xFFFFFFFFu32)
+    ofs_put32(mut adf, root + 316u64, OFS_BITMAP.to_u32())
+    ofs_bcpl(mut adf, root + 432u64, volume)
+    ofs_put32(mut adf, root + 508u64, 1u32)
+
+    let next = 2u64
+    let dir = ofs_write_dir(mut adf, mut next, OFS_ROOT, drawer)
+    next = dir + 1u64
+    let icon_name = drawer.clone()
+    icon_name.push(".info")
+    next = ofs_write_file(mut adf, mut next, OFS_ROOT, OfsFile { name: icon_name, data: ofs_drawer_icon(24i32, 18i32) })
+    for file in files {
+        next = ofs_write_file(mut adf, mut next, dir, file)
+    }
+    ofs_checksum(mut adf, OFS_ROOT, 20u64)
+    ofs_checksum(mut adf, dir, 20u64)
+    ofs_checksum(mut adf, OFS_BITMAP, 0u64)
+    adf
+}
+
+// 48x24 two-plane gadget image. Workbench will not draw an icon unless
+// GADGIMAGE is set and GadgetRender points at this Image plus bitplanes.
+priv fn ofs_append_icon_image(mut icon: Vec<u8>, drawer: bool) {
+    // Gadget fields sit at DiskObject+4: Flags +12, Activation +14, Type +16, Render +18.
+    icon[16u64] = 0u8
+    icon[17u64] = 4u8
+    icon[18u64] = 0u8
+    icon[19u64] = 3u8
+    icon[20u64] = 0u8
+    icon[21u64] = 1u8
+    // Non-zero GadgetRender tells icon.library that an Image follows.
+    ofs_put32(mut icon, 22u64, 1u32)
+    // Image: 48x24, depth 2, plane pick 3.
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(48u8)
+    icon.push(0u8)
+    icon.push(24u8)
+    icon.push(0u8)
+    icon.push(2u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(1u8)
+    icon.push(3u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    icon.push(0u8)
+    // Image bitplanes are stored plane-major: all rows of plane 0, then plane 1.
+    let plane = 0u64
+    while plane < 2u64 {
+        let row = 0u64
+        while row < 24u64 {
+            let word = 0u64
+            while word < 3u64 {
+                let bits = 0u16
+                let bit = 0u16
+                while bit < 16u16 {
+                    let x = word * 16u64 + bit.to_u64()
+                    let edge = row == 0u64 || row == 23u64 || x == 0u64 || x == 47u64
+                    let tab = drawer && row < 5u64 && x < 16u64
+                    let on = if plane == 0u64 { edge || tab } else { !edge && !tab }
+                    if on {
+                        bits = bits | (1u16 << (15u16 - bit))
+                    }
+                    bit = bit + 1u16
+                }
+                icon.push(((bits >> 8u16) & 0xFFu16).to_u8())
+                icon.push((bits & 0xFFu16).to_u8())
+                word = word + 1u64
+            }
+            row = row + 1u64
+        }
+        plane = plane + 1u64
+    }
+}
+
+// Minimal Workbench tool icon. Double-click runs the executable of the same name.
+pub fn ofs_tool_icon(x: i32, y: i32) -> Vec<u8> {
+    let icon = Vec.filled<u8>(78u64, 0u8)
+    icon[0u64] = 0xE3u8
+    icon[1u64] = 0x10u8
+    icon[3u64] = 0x01u8
+    // Gadget width / height.
+    icon[12u64] = 0u8
+    icon[13u64] = 48u8
+    icon[14u64] = 0u8
+    icon[15u64] = 24u8
+    icon[48u64] = 3u8
+    ofs_put32(mut icon, 58u64, x.to_u32())
+    ofs_put32(mut icon, 62u64, y.to_u32())
+    ofs_put32(mut icon, 74u64, 8192u32)
+    ofs_append_icon_image(mut icon, false)
+    icon
+}
+
+// Workbench drawer icon, including the DrawerData Workbench expects.
+pub fn ofs_drawer_icon(x: i32, y: i32) -> Vec<u8> {
+    let icon = Vec.filled<u8>(134u64, 0u8)
+    icon[0u64] = 0xE3u8
+    icon[1u64] = 0x10u8
+    icon[3u64] = 0x01u8
+    icon[12u64] = 0u8
+    icon[13u64] = 48u8
+    icon[14u64] = 0u8
+    icon[15u64] = 24u8
+    icon[48u64] = 2u8
+    ofs_put32(mut icon, 58u64, x.to_u32())
+    ofs_put32(mut icon, 62u64, y.to_u32())
+    ofs_put32(mut icon, 66u64, 1u32)
+    // NewWindow at DrawerData+0. Pens are single bytes; IDCMP and Flags follow them.
+    icon[78u64] = 0u8
+    icon[79u64] = 40u8
+    icon[80u64] = 0u8
+    icon[81u64] = 24u8
+    icon[82u64] = 2u8
+    icon[83u64] = 8u8
+    icon[84u64] = 0u8
+    icon[85u64] = 180u8
+    icon[86u64] = 0xFFu8
+    icon[87u64] = 0xFFu8
+    // IDCMPFlags left clear; Workbench fills them when the drawer opens.
+    // Flags: SIZEGADGET|DRAGBAR|DEPTHGADGET|CLOSEGADGET|SIZEBRIGHT|ACTIVATE|SMART_REFRESH
+    ofs_put32(mut icon, 92u64, 0x0200127Fu32)
+    // Min/max window size, then WBENCHSCREEN.
+    icon[116u64] = 0u8
+    icon[117u64] = 90u8
+    icon[118u64] = 0u8
+    icon[119u64] = 40u8
+    icon[120u64] = 0xFFu8
+    icon[121u64] = 0xFFu8
+    icon[122u64] = 0xFFu8
+    icon[123u64] = 0xFFu8
+    icon[124u64] = 0u8
+    icon[125u64] = 1u8
+    ofs_append_icon_image(mut icon, true)
+    icon
+}
+
+// 68k hunk that asks the emulator to boot game `id` (1-based).
+pub fn ofs_launch_exe(id: u32) -> Vec<u8> {
+    let exe = Vec.new<u8>()
+    // HUNK_HEADER, one code hunk of 6 longs.
+    ofs_push32(mut exe, 0x000003F3u32)
+    ofs_push32(mut exe, 0u32)
+    ofs_push32(mut exe, 1u32)
+    ofs_push32(mut exe, 0u32)
+    ofs_push32(mut exe, 0u32)
+    ofs_push32(mut exe, 6u32)
+    ofs_push32(mut exe, 0x000003E9u32)
+    ofs_push32(mut exe, 6u32)
+    // move.l #$414D0000, $00DE3000
+    exe.push(0x23u8)
+    exe.push(0xFCu8)
+    exe.push(0x41u8)
+    exe.push(0x4Du8)
+    exe.push(0x00u8)
+    exe.push(0x00u8)
+    exe.push(0x00u8)
+    exe.push(0xDEu8)
+    exe.push(0x30u8)
+    exe.push(0x00u8)
+    // move.l #id, $00DE3004
+    exe.push(0x23u8)
+    exe.push(0xFCu8)
+    exe.push(((id >> 24u32) & 0xFFu32).to_u8())
+    exe.push(((id >> 16u32) & 0xFFu32).to_u8())
+    exe.push(((id >> 8u32) & 0xFFu32).to_u8())
+    exe.push((id & 0xFFu32).to_u8())
+    exe.push(0x00u8)
+    exe.push(0xDEu8)
+    exe.push(0x30u8)
+    exe.push(0x04u8)
+    // moveq #0,d0 ; rts
+    exe.push(0x70u8)
+    exe.push(0x00u8)
+    exe.push(0x4Eu8)
+    exe.push(0x75u8)
+    ofs_push32(mut exe, 0x000003F2u32)
+    exe
+}
+
+@overflow(wrap)
+priv fn ofs_push32(mut out: Vec<u8>, val: u32) {
+    out.push(((val >> 24u32) & 0xFFu32).to_u8())
+    out.push(((val >> 16u32) & 0xFFu32).to_u8())
+    out.push(((val >> 8u32) & 0xFFu32).to_u8())
+    out.push((val & 0xFFu32).to_u8())
+}

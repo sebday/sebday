@@ -1,0 +1,232 @@
+namespace amigabos
+
+// Virtual Filesystem for amigabos:
+// - SYS:   System utilities (Shell, Prefs, ReadMe, About AmiBench)
+// - Posts: Blog posts injected from sebday.dev (or default welcome notes)
+// - Games: Real Amiga ADF games scanned from disk
+// - RAM:   Live writable in-memory RAM Disk (makedir, echo, copy, delete, type, dir)
+
+pub const ENTRY_FILE: u8 = 0u8
+pub const ENTRY_DIR: u8 = 1u8
+pub const ENTRY_APP: u8 = 2u8
+
+// App action IDs for ENTRY_APP
+pub const APP_NONE: u8 = 0u8
+pub const APP_SHELL: u8 = 1u8
+pub const APP_PREFS: u8 = 2u8
+pub const APP_SHED: u8 = 3u8
+pub const APP_ABOUT: u8 = 4u8
+pub const APP_ADF_BASE: u8 = 20u8
+
+pub struct VfsEntry {
+    pub volume: str,     // "SYS:", "Posts:", "Games:", "RAM:"
+    pub name: str,
+    pub kind: u8,
+    pub icon: u8,
+    pub app_id: u8,
+    pub slug: str,       // Optional web reader URL (e.g. "/2026/12/26-ai/")
+    pub content: str,    // Plain text content for MultiView / `type`
+}
+
+pub struct Vfs {
+    pub entries: Vec<VfsEntry>,
+}
+
+pub fn default_about_text() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("SEBASTIEN DAY\n")
+    b.push_str("Derby, UK  |  sebday.dev  |  github.com/sebday  |  @sebday_\n")
+    b.push_str("====================================================================\n\n")
+    b.push_str("Given an Amiga A600 at 8 by my Uncle Tim and never really stopped.\n")
+    b.push_str("Tinkering with Linux, hardware, sheds, and retro Amiga software\n")
+    b.push_str("rewritten from scratch in Blood (0.0.26).\n\n")
+    b.push_str("I'm also good at selling things online - running numerous Shopify\n")
+    b.push_str("stores and developing apps at day.marketing and day.technology.\n\n")
+    b.push_str("SYSTEM SPECS (amigabos 3.1)\n")
+    b.push_str("--------------------------------------------------------------------\n")
+    b.push_str("  Machine : Amiga A1200 (amiblood 68EC020 + AGA + Paula)\n")
+    b.push_str("  OS      : amigabos 3.1 written in pure Blood\n")
+    b.push_str("  Memory  : 2 MB Chip RAM + 8 MB Trapdoor Fast RAM\n")
+    b.push_str("  Display : 640x512 HiRes Interlaced / Commodore 1084S CRT\n")
+    b.push_str("  Stack   : Arch Linux · Hyprland · Ghostty · Blood\n\n")
+    b.push_str("HISTORY (08 -> 42)\n")
+    b.push_str("--------------------------------------------------------------------\n")
+    b.push_str("  08  Gifted an Amiga A600 after my father's death. Became obsessed.\n")
+    b.push_str("  10  Gifted a Psion 3a.\n")
+    b.push_str("  12  Bought an HTML book on holiday in Wales.\n")
+    b.push_str("  13  Bought my first PC.\n")
+    b.push_str("  42  Rebuilding the Amiga A1200 & BloodBench 3.1b in Blood.\n")
+    try { b.to_str()? } catch { std.Malformed => "" }
+}
+
+pub fn default_amibench_text() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("ABOUT AMIBENCH / BLOODBENCH RELEASE 3.1b\n")
+    b.push_str("====================================================================\n\n")
+    b.push_str("AmiBench (BloodBench release 3.1b) is a clean-room Amiga A1200\n")
+    b.push_str("desktop environment and full hardware emulator written from scratch\n")
+    b.push_str("in Blood.\n\n")
+    b.push_str("THE STACK\n")
+    b.push_str("--------------------------------------------------------------------\n")
+    b.push_str("  amiblood      : Pure Blood Amiga A1200 emulator (MC68EC020 CPU,\n")
+    b.push_str("                  AGA/ECS video, sub-line Copper, Blitter, Paula\n")
+    b.push_str("                  stereo audio + LED filter, CIA-A/B, floppy, IDE).\n")
+    b.push_str("  BloodKick     : Clean-room 512 KB Kickstart 40.68 ROM written in\n")
+    b.push_str("                  Blood (exec, dos, graphics, layers, intuition,\n")
+    b.push_str("                  trackdisk, timer, scsi, gadtools, icon, keymap).\n")
+    b.push_str("  BloodBench    : 640x256 PAL HiRes desktop with Intuition windows,\n")
+    b.push_str("                  Topaz 8 font, MultiView, AmigaShell, RAM Disk,\n")
+    b.push_str("                  and instant screen-flip into live A1200 software.\n\n")
+    b.push_str("QUICK CONTROLS\n")
+    b.push_str("--------------------------------------------------------------------\n")
+    b.push_str("  - Double-click any title bar (or zoom gadget) to maximize.\n")
+    b.push_str("  - Hold RIGHT MOUSE BUTTON for the top menu bar.\n")
+    b.push_str("  - Double-click any game to boot it on the emulated A1200.\n")
+    b.push_str("  - In-game: Esc/F9 flip back, F5/F6 swap disks, Tab fast-forward,\n")
+    b.push_str("    F10 toggle BloodKick 40.68 / Kickstart 3.1.\n")
+    try { b.to_str()? } catch { std.Malformed => "" }
+}
+
+pub fn default_readme_text() -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("WELCOME TO BLOODBENCH RELEASE 3.1b\n")
+    b.push_str("====================================================================\n\n")
+    b.push_str("Everything you are looking at is written in pure Blood.\n\n")
+    b.push_str("CONTROLS\n")
+    b.push_str("  - Double-click any real game in Games: to boot on A1200.\n")
+    b.push_str("  - Hold RIGHT MOUSE BUTTON for the classic BloodBench menu bar.\n")
+    b.push_str("  - While running a game: Esc/F9 returns, F5/F6 swaps disks,\n")
+    b.push_str("    Tab fast-forwards, F10 switches BloodKick / Kickstart 3.1.\n\n")
+    b.push_str("TRY THE AMIGADOS SHELL\n")
+    b.push_str("  Open 'Shell' and try: dir Games:, run skidmarks, run zeewolf,\n")
+    b.push_str("  rom bloodkick, rom kick31, avail, cpu, version, reboot.\n")
+    try { b.to_str()? } catch { std.Malformed => "" }
+}
+
+pub fn Vfs.new() -> Vfs {
+    let entries: Vec<VfsEntry> = []
+
+    // SYS: utilities
+    entries.push(VfsEntry {
+        volume: "SYS:", name: "Shell", kind: ENTRY_APP, icon: ICON_SHELL,
+        app_id: APP_SHELL, slug: "", content: "",
+    })
+    entries.push(VfsEntry {
+        volume: "SYS:", name: "Prefs", kind: ENTRY_APP, icon: ICON_PREFS,
+        app_id: APP_PREFS, slug: "", content: "",
+    })
+    entries.push(VfsEntry {
+        volume: "SYS:", name: "ReadMe", kind: ENTRY_FILE, icon: ICON_DOC,
+        app_id: APP_NONE, slug: "", content: default_readme_text(),
+    })
+    entries.push(VfsEntry {
+        volume: "SYS:", name: "About AmiBench", kind: ENTRY_FILE, icon: ICON_DOC,
+        app_id: APP_NONE, slug: "", content: default_amibench_text(),
+    })
+
+    Vfs { entries: move entries }
+}
+
+pub fn Vfs.add_post(mut vfs: Vfs, title: str, slug: str, body: str) {
+    vfs.entries.push(VfsEntry {
+        volume: "Posts:",
+        name: title.clone(),
+        kind: ENTRY_FILE,
+        icon: ICON_DOC,
+        app_id: APP_NONE,
+        slug: slug.clone(),
+        content: body.clone(),
+    })
+}
+
+pub fn Vfs.add_adf_game(mut vfs: Vfs, title: str, adf_index: u8) {
+    vfs.entries.push(VfsEntry {
+        volume: "Games:",
+        name: title.clone(),
+        kind: ENTRY_APP,
+        icon: ICON_GAME,
+        app_id: APP_ADF_BASE + adf_index,
+        slug: "",
+        content: "",
+    })
+}
+
+pub fn Vfs.write_ram_file(mut vfs: Vfs, name: str, content: str) {
+    for i in 0u64..vfs.entries.len() {
+        if vfs.entries[i].volume == "RAM:" && vfs.entries[i].name == name {
+            vfs.entries[i].content = content.clone()
+            vfs.entries[i].kind = ENTRY_FILE
+            vfs.entries[i].icon = ICON_DOC
+            return
+        }
+    }
+    vfs.entries.push(VfsEntry {
+        volume: "RAM:",
+        name: name.clone(),
+        kind: ENTRY_FILE,
+        icon: ICON_DOC,
+        app_id: APP_NONE,
+        slug: "",
+        content: content.clone(),
+    })
+}
+
+pub fn Vfs.make_ram_dir(mut vfs: Vfs, name: str) -> bool {
+    for i in 0u64..vfs.entries.len() {
+        if vfs.entries[i].volume == "RAM:" && vfs.entries[i].name == name {
+            return false
+        }
+    }
+    vfs.entries.push(VfsEntry {
+        volume: "RAM:",
+        name: name.clone(),
+        kind: ENTRY_DIR,
+        icon: ICON_DRAWER,
+        app_id: APP_NONE,
+        slug: "",
+        content: "",
+    })
+    true
+}
+
+pub fn Vfs.delete_ram(mut vfs: Vfs, name: str) -> bool {
+    let out: Vec<VfsEntry> = []
+    let found = false
+    for i in 0u64..vfs.entries.len() {
+        let e = vfs.entries[i]
+        if e.volume == "RAM:" && e.name == name {
+            found = true
+        } else {
+            out.push(VfsEntry {
+                volume: e.volume.clone(),
+                name: e.name.clone(),
+                kind: e.kind,
+                icon: e.icon,
+                app_id: e.app_id,
+                slug: e.slug.clone(),
+                content: e.content.clone(),
+            })
+        }
+    }
+    vfs.entries = move out
+    found
+}
+
+pub fn Vfs.find(vfs: Vfs, volume: str, name: str) -> Option<u64> {
+    for i in 0u64..vfs.entries.len() {
+        if vfs.entries[i].volume == volume && vfs.entries[i].name == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn Vfs.ram_used_bytes(vfs: Vfs) -> u64 {
+    let total: u64 = 4096u64
+    for i in 0u64..vfs.entries.len() {
+        if vfs.entries[i].volume == "RAM:" {
+            total += 512u64 + vfs.entries[i].content.len()
+        }
+    }
+    total
+}

@@ -1,0 +1,454 @@
+namespace amiga_core
+
+// Clean-room planar BitMap / RastPort drawing for BloodKick graphics.library.
+// Public NDK 3.1 graphics/gfx.h and graphics/rastport.h layouts only.
+
+pub const BM_BYTESPERROW: u32 = 0u32
+pub const BM_ROWS: u32 = 2u32
+pub const BM_FLAGS: u32 = 4u32
+pub const BM_DEPTH: u32 = 5u32
+pub const BM_PLANES: u32 = 8u32
+pub const BITMAP_SIZE: u32 = 40u32
+
+pub const RP_LAYER: u32 = 0u32
+pub const RP_BITMAP: u32 = 4u32
+pub const RP_MASK: u32 = 24u32
+pub const RP_FGPEN: u32 = 25u32
+pub const RP_BGPEN: u32 = 26u32
+pub const RP_AOLPEN: u32 = 27u32
+pub const RP_DRAWMODE: u32 = 28u32
+pub const RP_FLAGS: u32 = 32u32
+pub const RP_LINEPTRN: u32 = 34u32
+pub const RP_CPX: u32 = 36u32
+pub const RP_CPY: u32 = 38u32
+pub const RP_FONT: u32 = 52u32
+pub const RP_TXHEIGHT: u32 = 58u32
+pub const RP_TXWIDTH: u32 = 60u32
+pub const RP_TXBASELINE: u32 = 62u32
+pub const RASTPORT_SIZE: u32 = 100u32
+
+pub const JAM1: u8 = 0u8
+pub const JAM2: u8 = 1u8
+pub const COMPLEMENT: u8 = 2u8
+pub const INVERSVID: u8 = 4u8
+
+pub const BK_AREA_BUF: u32 = 0x0000D400u32
+pub const AREA_MAX: u32 = 64u32
+
+@overflow(wrap)
+pub fn gfx_d16(cpu: Cpu, n: u64) -> i32 {
+    (cpu.d[n] & 0xFFFFu32).to_u16().to_i16().to_i32()
+}
+
+@overflow(wrap)
+pub fn gfx_rword(mut bus: Bus, addr: u32) -> i32 {
+    bus.read16(addr).to_i16().to_i32()
+}
+
+@overflow(wrap)
+pub fn gfx_wword(mut bus: Bus, addr: u32, v: i32) {
+    bus.write16(addr, (v & 0xFFFFi32).to_u16())
+}
+
+@overflow(wrap)
+pub fn bm_bpr(mut bus: Bus, bm: u32) -> u32 {
+    if bm == 0u32 { return 0u32 }
+    bus.read16(bm + BM_BYTESPERROW).to_u32()
+}
+
+@overflow(wrap)
+pub fn bm_rows(mut bus: Bus, bm: u32) -> u32 {
+    if bm == 0u32 { return 0u32 }
+    bus.read16(bm + BM_ROWS).to_u32()
+}
+
+@overflow(wrap)
+pub fn bm_depth(mut bus: Bus, bm: u32) -> u32 {
+    if bm == 0u32 { return 0u32 }
+    let d = bus.read8(bm + BM_DEPTH).to_u32()
+    if d > 8u32 { 8u32 } else { d }
+}
+
+@overflow(wrap)
+pub fn bm_width(mut bus: Bus, bm: u32) -> u32 {
+    bm_bpr(mut bus, bm) * 8u32
+}
+
+@overflow(wrap)
+pub fn bm_plane(mut bus: Bus, bm: u32, p: u32) -> u32 {
+    if bm == 0u32 || p >= 8u32 { return 0u32 }
+    bus.read32(bm + BM_PLANES + p * 4u32)
+}
+
+@overflow(wrap)
+pub fn rp_bitmap(mut bus: Bus, rp: u32) -> u32 {
+    if rp == 0u32 { return 0u32 }
+    bus.read32(rp + RP_BITMAP)
+}
+
+@overflow(wrap)
+pub fn bm_get_pixel(mut bus: Bus, bm: u32, x: i32, y: i32) -> i32 {
+    if bm == 0u32 { return -1i32 }
+    let w = bm_width(mut bus, bm).to_i32()
+    let h = bm_rows(mut bus, bm).to_i32()
+    if x < 0i32 || y < 0i32 || x >= w || y >= h { return -1i32 }
+    let bpr = bm_bpr(mut bus, bm)
+    let depth = bm_depth(mut bus, bm)
+    let byte_off = y.to_u32() * bpr + (x.to_u32() >> 3u32)
+    let bit = (1u8 << (7u32 - (x.to_u32() & 7u32)).to_u8())
+    let pen = 0u32
+    let p = 0u32
+    while p < depth {
+        let plane = bm_plane(mut bus, bm, p)
+        if plane != 0u32 {
+            let v = bus.read8(plane + byte_off)
+            if (v & bit) != 0u8 {
+                pen = pen | (1u32 << p)
+            }
+        }
+        p += 1u32
+    }
+    pen.to_i32()
+}
+
+@overflow(wrap)
+pub fn bm_put_pixel(mut bus: Bus, bm: u32, x: i32, y: i32, pen: u32, drmd: u8, mask: u8) {
+    if bm == 0u32 { return }
+    let w = bm_width(mut bus, bm).to_i32()
+    let h = bm_rows(mut bus, bm).to_i32()
+    if x < 0i32 || y < 0i32 || x >= w || y >= h { return }
+    let bpr = bm_bpr(mut bus, bm)
+    let depth = bm_depth(mut bus, bm)
+    let byte_off = y.to_u32() * bpr + (x.to_u32() >> 3u32)
+    let bit = (1u8 << (7u32 - (x.to_u32() & 7u32)).to_u8())
+    let p = 0u32
+    while p < depth {
+        if ((mask >> p.to_u8()) & 1u8) != 0u8 {
+            let plane = bm_plane(mut bus, bm, p)
+            if plane != 0u32 {
+                let addr = plane + byte_off
+                let v = bus.read8(addr)
+                let want = ((pen >> p) & 1u32) != 0u32
+                if (drmd & COMPLEMENT) != 0u8 {
+                    if want {
+                        bus.write8(addr, v ^ bit)
+                    }
+                } else if want {
+                    bus.write8(addr, v | bit)
+                } else {
+                    bus.write8(addr, v & (0xFFu8 ^ bit))
+                }
+            }
+        }
+        p += 1u32
+    }
+}
+
+@overflow(wrap)
+pub fn rp_write_pixel(mut bus: Bus, rp: u32, x: i32, y: i32) -> i32 {
+    let bm = rp_bitmap(mut bus, rp)
+    if bm == 0u32 { return -1i32 }
+    let fg = bus.read8(rp + RP_FGPEN).to_u32()
+    let drmd = bus.read8(rp + RP_DRAWMODE)
+    let mask = bus.read8(rp + RP_MASK)
+    bm_put_pixel(mut bus, bm, x, y, fg, drmd, mask)
+    0i32
+}
+
+@overflow(wrap)
+pub fn rp_read_pixel(mut bus: Bus, rp: u32, x: i32, y: i32) -> i32 {
+    bm_get_pixel(mut bus, rp_bitmap(mut bus, rp), x, y)
+}
+
+@overflow(wrap)
+pub fn rp_set_rast(mut bus: Bus, rp: u32, pen: u32) {
+    let bm = rp_bitmap(mut bus, rp)
+    if bm == 0u32 { return }
+    let w = bm_width(mut bus, bm).to_i32()
+    let h = bm_rows(mut bus, bm).to_i32()
+    let mask = bus.read8(rp + RP_MASK)
+    let y = 0i32
+    while y < h {
+        let x = 0i32
+        while x < w {
+            bm_put_pixel(mut bus, bm, x, y, pen, JAM2, mask)
+            x += 1i32
+        }
+        y += 1i32
+    }
+}
+
+@overflow(wrap)
+pub fn rp_rect_fill(mut bus: Bus, rp: u32, x0: i32, y0: i32, x1: i32, y1: i32) {
+    let bm = rp_bitmap(mut bus, rp)
+    if bm == 0u32 { return }
+    let xa = if x0 < x1 { x0 } else { x1 }
+    let xb = if x0 < x1 { x1 } else { x0 }
+    let ya = if y0 < y1 { y0 } else { y1 }
+    let yb = if y0 < y1 { y1 } else { y0 }
+    let fg = bus.read8(rp + RP_FGPEN).to_u32()
+    let bg = bus.read8(rp + RP_BGPEN).to_u32()
+    let drmd = bus.read8(rp + RP_DRAWMODE)
+    let mask = bus.read8(rp + RP_MASK)
+    let pen = if (drmd & INVERSVID) != 0u8 { bg } else { fg }
+    let y = ya
+    while y <= yb {
+        let x = xa
+        while x <= xb {
+            if (drmd & COMPLEMENT) != 0u8 {
+                let cur = bm_get_pixel(mut bus, bm, x, y)
+                if cur >= 0i32 {
+                    bm_put_pixel(mut bus, bm, x, y, (cur.to_u32() ^ 0xFFu32), JAM2, mask)
+                }
+            } else {
+                bm_put_pixel(mut bus, bm, x, y, pen, JAM2, mask)
+            }
+            x += 1i32
+        }
+        y += 1i32
+    }
+}
+
+@overflow(wrap)
+priv fn abs_i32(v: i32) -> i32 {
+    if v < 0i32 { 0i32 - v } else { v }
+}
+
+@overflow(wrap)
+pub fn rp_draw_line(mut bus: Bus, rp: u32, x0: i32, y0: i32, x1: i32, y1: i32) {
+    let dx = abs_i32(x1 - x0)
+    let sx = if x0 < x1 { 1i32 } else { -1i32 }
+    let dy = 0i32 - abs_i32(y1 - y0)
+    let sy = if y0 < y1 { 1i32 } else { -1i32 }
+    let err = dx + dy
+    let x = x0
+    let y = y0
+    let guard = 0u32
+    while guard < 4096u32 {
+        let _ = rp_write_pixel(mut bus, rp, x, y)
+        if x == x1 && y == y1 { break }
+        let e2 = err + err
+        if e2 >= dy {
+            err = err + dy
+            x = x + sx
+        }
+        if e2 <= dx {
+            err = err + dx
+            y = y + sy
+        }
+        guard += 1u32
+    }
+}
+
+@overflow(wrap)
+pub fn gfx_init_bitmap(mut bus: Bus, bm: u32, depth: u32, width: u32, height: u32) {
+    if bm == 0u32 { return }
+    let bpr = ((width + 15u32) >> 4u32) * 2u32
+    bus.write16(bm + BM_BYTESPERROW, bpr.to_u16())
+    bus.write16(bm + BM_ROWS, height.to_u16())
+    bus.write8(bm + BM_FLAGS, 0u8)
+    bus.write8(bm + BM_DEPTH, depth.to_u8())
+    bus.write16(bm + 6u32, 0u16)
+    let p = 0u32
+    while p < 8u32 {
+        bus.write32(bm + BM_PLANES + p * 4u32, 0u32)
+        p += 1u32
+    }
+}
+
+@overflow(wrap)
+pub fn gfx_rassize(width: u32, height: u32) -> u32 {
+    (((width + 15u32) >> 4u32) * 2u32) * height
+}
+
+@overflow(wrap)
+pub fn gfx_init_rastport(mut bus: Bus, rp: u32) {
+    if rp == 0u32 { return }
+    let i = 0u32
+    while i < RASTPORT_SIZE {
+        bus.write8(rp + i, 0u8)
+        i += 1u32
+    }
+    bus.write8(rp + RP_MASK, 0xFFu8)
+    bus.write8(rp + RP_FGPEN, 1u8)
+    bus.write8(rp + RP_BGPEN, 0u8)
+    bus.write8(rp + RP_AOLPEN, 1u8)
+    bus.write8(rp + RP_DRAWMODE, JAM2)
+    bus.write16(rp + RP_LINEPTRN, 0xFFFFu16)
+    let font = gfx_install_topaz(mut bus)
+    bus.write32(rp + RP_FONT, font)
+    bus.write16(rp + RP_TXHEIGHT, 8u16)
+    bus.write16(rp + RP_TXWIDTH, 8u16)
+    bus.write16(rp + RP_TXBASELINE, 6u16)
+}
+
+@overflow(wrap)
+priv fn glyph_index(font: u32, mut bus: Bus, ch: u8) -> u32 {
+    let lo = bus.read8(font + TF_LOCHAR)
+    let hi = bus.read8(font + TF_HICHAR)
+    if ch < lo || ch > hi { return 0xFFFFFFFFu32 }
+    (ch - lo).to_u32()
+}
+
+@overflow(wrap)
+pub fn rp_text(mut bus: Bus, rp: u32, str_addr: u32, count: u32) {
+    if rp == 0u32 || str_addr == 0u32 || count == 0u32 { return }
+    let bm = rp_bitmap(mut bus, rp)
+    if bm == 0u32 { return }
+    let font = if bus.read32(rp + RP_FONT) != 0u32 { bus.read32(rp + RP_FONT) } else { gfx_install_topaz(mut bus) }
+    let ysize = bus.read16(font + TF_YSIZE).to_u32()
+    let baseline = bus.read16(font + TF_BASELINE).to_i32()
+    let xsize = bus.read16(font + TF_XSIZE).to_i32()
+    let chardata = bus.read32(font + TF_CHARDATA)
+    let charloc = bus.read32(font + TF_CHARLOC)
+    let modulo = bus.read16(font + TF_MODULO).to_u32()
+    let fg = bus.read8(rp + RP_FGPEN).to_u32()
+    let bg = bus.read8(rp + RP_BGPEN).to_u32()
+    let drmd = bus.read8(rp + RP_DRAWMODE)
+    let mask = bus.read8(rp + RP_MASK)
+    let jam2 = (drmd & JAM2) != 0u8
+    let invers = (drmd & INVERSVID) != 0u8
+    let complement = (drmd & COMPLEMENT) != 0u8
+    let cx = gfx_rword(mut bus, rp + RP_CPX)
+    let cy = gfx_rword(mut bus, rp + RP_CPY)
+    let top = cy - baseline
+    let n = 0u32
+    while n < count {
+        let ch = bus.read8(str_addr + n)
+        let idx = glyph_index(font, mut bus, ch)
+        let gw = if idx == 0xFFFFFFFFu32 { xsize } else { bus.read16(charloc + idx * 4u32 + 2u32).to_i32() }
+        let bitoff = if idx == 0xFFFFFFFFu32 { 0u32 } else { bus.read16(charloc + idx * 4u32).to_u32() }
+        let row = 0u32
+        while row < ysize {
+            let col = 0i32
+            while col < gw {
+                let bitpos = bitoff + col.to_u32()
+                let byte = bus.read8(chardata + row * modulo + (bitpos >> 3u32))
+                let on = ((byte >> (7u32 - (bitpos & 7u32)).to_u8()) & 1u8) != 0u8
+                let ink = if invers { !on } else { on }
+                let px = cx + col
+                let py = top + row.to_i32()
+                if complement {
+                    if ink {
+                        let cur = bm_get_pixel(mut bus, bm, px, py)
+                        if cur >= 0i32 {
+                            bm_put_pixel(mut bus, bm, px, py, cur.to_u32() ^ 0xFFu32, JAM2, mask)
+                        }
+                    }
+                } else if ink {
+                    bm_put_pixel(mut bus, bm, px, py, fg, JAM2, mask)
+                } else if jam2 {
+                    bm_put_pixel(mut bus, bm, px, py, bg, JAM2, mask)
+                }
+                col += 1i32
+            }
+            row += 1u32
+        }
+        gfx_wword(mut bus, rp + RP_CPX, gfx_rword(mut bus, rp + RP_CPX) + gw)
+        n += 1u32
+    }
+}
+
+@overflow(wrap)
+pub fn rp_text_length(mut bus: Bus, rp: u32, str_addr: u32, count: u32) -> u32 {
+    if rp == 0u32 || str_addr == 0u32 { return 0u32 }
+    let font = if bus.read32(rp + RP_FONT) != 0u32 { bus.read32(rp + RP_FONT) } else { gfx_install_topaz(mut bus) }
+    let charloc = bus.read32(font + TF_CHARLOC)
+    let xsize = bus.read16(font + TF_XSIZE).to_u32()
+    let total = 0u32
+    let n = 0u32
+    while n < count {
+        let ch = bus.read8(str_addr + n)
+        let idx = glyph_index(font, mut bus, ch)
+        if idx == 0xFFFFFFFFu32 {
+            total = total + xsize
+        } else {
+            total = total + bus.read16(charloc + idx * 4u32 + 2u32).to_u32()
+        }
+        n += 1u32
+    }
+    total
+}
+
+@overflow(wrap)
+pub fn bm_blit_copy(mut bus: Bus, src: u32, sx: i32, sy: i32, dst: u32, dx: i32, dy: i32, w: i32, h: i32, minterm: u8, mask: u8) {
+    if src == 0u32 || dst == 0u32 || w <= 0i32 || h <= 0i32 { return }
+    let y = 0i32
+    while y < h {
+        let x = 0i32
+        while x < w {
+            let sp = bm_get_pixel(mut bus, src, sx + x, sy + y)
+            if sp >= 0i32 {
+                if minterm == 0xC0u8 || minterm == 0u8 {
+                    bm_put_pixel(mut bus, dst, dx + x, dy + y, sp.to_u32(), JAM2, mask)
+                } else if minterm == 0x30u8 {
+                    let dp = bm_get_pixel(mut bus, dst, dx + x, dy + y)
+                    if dp >= 0i32 {
+                        bm_put_pixel(mut bus, dst, dx + x, dy + y, dp.to_u32() ^ sp.to_u32(), JAM2, mask)
+                    }
+                } else {
+                    bm_put_pixel(mut bus, dst, dx + x, dy + y, sp.to_u32(), JAM2, mask)
+                }
+            }
+            x += 1i32
+        }
+        y += 1i32
+    }
+}
+
+@overflow(wrap)
+pub fn gfx_blt_clear(mut bus: Bus, mem: u32, byte_count: u32, flags: u32) {
+    if mem == 0u32 { return }
+    let bytes = if (flags & 1u32) != 0u32 {
+        let rows = byte_count >> 16u32
+        let bpr = byte_count & 0xFFFFu32
+        rows * bpr
+    } else {
+        byte_count
+    }
+    let i = 0u32
+    while i < bytes {
+        bus.write8(mem + i, 0u8)
+        i += 1u32
+    }
+}
+
+@overflow(wrap)
+pub fn area_reset(mut bus: Bus) {
+    bus.write32(BK_AREA_BUF, 0u32)
+}
+
+@overflow(wrap)
+pub fn area_add(mut bus: Bus, x: i32, y: i32) {
+    let n = bus.read32(BK_AREA_BUF)
+    if n >= AREA_MAX { return }
+    let slot = BK_AREA_BUF + 4u32 + n * 8u32
+    gfx_wword(mut bus, slot, x)
+    gfx_wword(mut bus, slot + 2u32, y)
+    bus.write32(BK_AREA_BUF, n + 1u32)
+}
+
+@overflow(wrap)
+pub fn area_end_fill(mut bus: Bus, rp: u32) {
+    let n = bus.read32(BK_AREA_BUF)
+    if n < 2u32 { 
+        area_reset(mut bus)
+        return
+    }
+    let minx = gfx_rword(mut bus, BK_AREA_BUF + 4u32)
+    let miny = gfx_rword(mut bus, BK_AREA_BUF + 6u32)
+    let maxx = minx
+    let maxy = miny
+    let i = 1u32
+    while i < n {
+        let x = gfx_rword(mut bus, BK_AREA_BUF + 4u32 + i * 8u32)
+        let y = gfx_rword(mut bus, BK_AREA_BUF + 6u32 + i * 8u32)
+        if x < minx { minx = x }
+        if y < miny { miny = y }
+        if x > maxx { maxx = x }
+        if y > maxy { maxy = y }
+        i += 1u32
+    }
+    rp_rect_fill(mut bus, rp, minx, miny, maxx, maxy)
+    area_reset(mut bus)
+}

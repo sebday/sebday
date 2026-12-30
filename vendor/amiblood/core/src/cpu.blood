@@ -1,0 +1,2046 @@
+namespace amiga_core
+
+// Motorola 68000 CPU Core (written in pure Blood with @overflow(wrap)).
+// Implements full 68000 instruction set, Supervisor/User stack switching,
+// exact CCR/SR condition codes, exceptions, and Levels 1-7 autovector interrupts.
+
+pub const SR_C: u16 = 0x0001u16
+pub const SR_V: u16 = 0x0002u16
+pub const SR_Z: u16 = 0x0004u16
+pub const SR_N: u16 = 0x0008u16
+pub const SR_X: u16 = 0x0010u16
+pub const SR_S: u16 = 0x2000u16
+pub const SR_M: u16 = 0x1000u16
+pub const SR_T: u16 = 0x8000u16
+pub const SR_MASK: u16 = 0xA71Fu16
+pub const SR_MASK_020: u16 = 0xB71Fu16
+
+// Operand sizes in bytes: 1 (Byte), 2 (Word), 4 (Long)
+pub const SZ_B: u8 = 1u8
+pub const SZ_W: u8 = 2u8
+pub const SZ_L: u8 = 4u8
+
+@derive(Copy, Eq)
+pub enum EaKind {
+    RegD(u64)
+    RegA(u64)
+    Mem(u32)
+    Imm(u32)
+}
+
+pub struct Cpu {
+    pub d: [u32; 8]
+    pub a: [u32; 8]
+    pub usp: u32
+    pub ssp: u32
+    pub msp: u32
+    pub pc: u32
+    pub sr: u16
+    pub stopped: bool
+    pub cycles: u64
+    pub insn_count: u64
+    pub illegal_count: u64
+    pub last_illegal_op: u16
+    pub last_illegal_pc: u32
+    pub linef_count: u64
+    pub linef_op: u16
+    pub linef_pc: u32
+    pub cpu020: bool
+    pub last_exc: u32
+    pub last_exc_pc: u32
+    pub exc_count: u64
+    pub exc_vec: Vec<u32>
+    pub exc_pc: Vec<u32>
+    pub exc_op: Vec<u16>
+    pub exc_sr: Vec<u16>
+    pub exc_a7: Vec<u32>
+    pub exc_stack_pc: Vec<u32>
+    pub exc_a5: Vec<u32>
+    pub exc_handler: Vec<u32>
+    pub vbr: u32
+    pub cacr: u32
+    pub caar: u32
+    pub sfc: u32
+    pub dfc: u32
+    // Off by default so interactive runs pay only a predictable false branch.
+    pub trace_pcs: bool
+    pub pc_ring: [u32; 32]
+    pub pc_ring_i: u64
+}
+
+pub fn Cpu.new() -> Cpu {
+    Cpu {
+        d: [0u32; 8],
+        a: [0u32; 8],
+        usp: 0u32,
+        ssp: 0u32,
+        msp: 0u32,
+        pc: 0u32,
+        sr: 0x2700u16, // Supervisor mode, IPL mask = 7
+        stopped: false,
+        cycles: 0u64,
+        insn_count: 0u64,
+        illegal_count: 0u64,
+        last_illegal_op: 0u16,
+        last_illegal_pc: 0u32,
+        linef_count: 0u64,
+        linef_op: 0u16,
+        linef_pc: 0u32,
+        cpu020: false,
+        last_exc: 0u32,
+        last_exc_pc: 0u32,
+        exc_count: 0u64,
+        exc_vec: Vec.new<u32>(),
+        exc_pc: Vec.new<u32>(),
+        exc_op: Vec.new<u16>(),
+        exc_sr: Vec.new<u16>(),
+        exc_a7: Vec.new<u32>(),
+        exc_stack_pc: Vec.new<u32>(),
+        exc_a5: Vec.new<u32>(),
+        exc_handler: Vec.new<u32>(),
+        vbr: 0u32,
+        cacr: 0u32,
+        caar: 0u32,
+        sfc: 0u32,
+        dfc: 0u32,
+        trace_pcs: false,
+        pc_ring: [0u32; 32],
+        pc_ring_i: 0u64,
+    }
+}
+
+@overflow(wrap)
+fn Cpu.note_pc(mut c: Cpu, pc: u32) {
+    if !c.trace_pcs {
+        return
+    }
+    c.pc_ring[c.pc_ring_i % 32u64] = pc
+    c.pc_ring_i = c.pc_ring_i + 1u64
+}
+
+pub fn Cpu.recent_pcs(c: Cpu) -> Vec<u32> {
+    let out = Vec.new<u32>()
+    let n = if c.pc_ring_i < 32u64 { c.pc_ring_i } else { 32u64 }
+    let start = if c.pc_ring_i < 32u64 { 0u64 } else { c.pc_ring_i % 32u64 }
+    let i = 0u64
+    while i < n {
+        out.push(c.pc_ring[(start + i) % 32u64])
+        i = i + 1u64
+    }
+    out
+}
+
+@overflow(wrap)
+pub fn Cpu.reset(mut c: Cpu, mut bus: Bus) {
+    c.sr = 0x2700u16
+    c.stopped = false
+    c.ssp = bus.read32(0u32)
+    c.a[7u64] = c.ssp
+    c.pc = bus.read32(4u32)
+}
+
+// 0 = user stack, 1 = interrupt stack, 2 = 68020 master stack.
+fn Cpu.stack_kind(c: Cpu, sr: u16) -> u8 {
+    if (sr & SR_S) == 0u16 {
+        return 0u8
+    }
+    if c.cpu020 && (sr & SR_M) != 0u16 {
+        return 2u8
+    }
+    1u8
+}
+
+fn Cpu.save_active_stack(mut c: Cpu) {
+    let kind = Cpu.stack_kind(c, c.sr)
+    if kind == 0u8 {
+        c.usp = c.a[7u64]
+    } else if kind == 2u8 {
+        c.msp = c.a[7u64]
+    } else {
+        c.ssp = c.a[7u64]
+    }
+}
+
+fn Cpu.load_active_stack(mut c: Cpu) {
+    let kind = Cpu.stack_kind(c, c.sr)
+    if kind == 0u8 {
+        c.a[7u64] = c.usp
+    } else if kind == 2u8 {
+        c.a[7u64] = c.msp
+    } else {
+        c.a[7u64] = c.ssp
+    }
+}
+
+@overflow(wrap)
+pub fn Cpu.set_sr(mut c: Cpu, new_sr: u16) {
+    let mask = if c.cpu020 { SR_MASK_020 } else { SR_MASK }
+    let masked = new_sr & mask
+    if Cpu.stack_kind(c, c.sr) != Cpu.stack_kind(c, masked) {
+        Cpu.save_active_stack(mut c)
+        c.sr = masked
+        Cpu.load_active_stack(mut c)
+    } else {
+        c.sr = masked
+    }
+}
+
+@overflow(wrap)
+fn sign_ext8(v: u32) -> u32 {
+    let b = v & 0xFFu32
+    if (b & 0x80u32) != 0u32 { b | 0xFFFFFF00u32 } else { b }
+}
+
+@overflow(wrap)
+fn sign_ext16(v: u32) -> u32 {
+    let w = v & 0xFFFFu32
+    if (w & 0x8000u32) != 0u32 { w | 0xFFFF0000u32 } else { w }
+}
+
+@overflow(wrap)
+fn size_mask(sz: u8) -> u32 {
+    if sz == SZ_B { 0x000000FFu32 } else if sz == SZ_W { 0x0000FFFFu32 } else { 0xFFFFFFFFu32 }
+}
+
+@overflow(wrap)
+fn size_msb(sz: u8) -> u32 {
+    if sz == SZ_B { 0x00000080u32 } else if sz == SZ_W { 0x00008000u32 } else { 0x80000000u32 }
+}
+
+@overflow(wrap)
+fn size_bits(sz: u8) -> u32 {
+    if sz == SZ_B { 8u32 } else if sz == SZ_W { 16u32 } else { 32u32 }
+}
+
+@overflow(wrap)
+fn Cpu.fetch16(mut c: Cpu, mut bus: Bus) -> u16 {
+    let w = bus.read16(c.pc)
+    c.pc = c.pc + 2u32
+    w
+}
+
+@overflow(wrap)
+fn Cpu.fetch32(mut c: Cpu, mut bus: Bus) -> u32 {
+    let v = bus.read32(c.pc)
+    c.pc = c.pc + 4u32
+    v
+}
+
+@overflow(wrap)
+fn Cpu.push16(mut c: Cpu, mut bus: Bus, val: u16) {
+    c.a[7u64] = c.a[7u64] - 2u32
+    bus.write16(c.a[7u64], val)
+}
+
+@overflow(wrap)
+fn Cpu.push32(mut c: Cpu, mut bus: Bus, val: u32) {
+    c.a[7u64] = c.a[7u64] - 4u32
+    bus.write32(c.a[7u64], val)
+}
+
+@overflow(wrap)
+fn Cpu.pop16(mut c: Cpu, mut bus: Bus) -> u16 {
+    let v = bus.read16(c.a[7u64])
+    c.a[7u64] = c.a[7u64] + 2u32
+    v
+}
+
+@overflow(wrap)
+fn Cpu.pop32(mut c: Cpu, mut bus: Bus) -> u32 {
+    let v = bus.read32(c.a[7u64])
+    c.a[7u64] = c.a[7u64] + 4u32
+    v
+}
+
+@overflow(wrap)
+fn Cpu.set_nz_clr_vc(mut c: Cpu, val: u32, sz: u8) {
+    let m = size_mask(sz)
+    let msb = size_msb(sz)
+    let v = val & m
+    let sr = c.sr & 0xFFF0u16 // preserve X and upper bits, clear N,Z,V,C
+    if v == 0u32 { sr = sr | SR_Z }
+    if (v & msb) != 0u32 { sr = sr | SR_N }
+    c.sr = sr
+}
+
+@overflow(wrap)
+fn Cpu.cond(c: Cpu, cc: u16) -> bool {
+    let cf = (c.sr & SR_C) != 0u16
+    let vf = (c.sr & SR_V) != 0u16
+    let zf = (c.sr & SR_Z) != 0u16
+    let nf = (c.sr & SR_N) != 0u16
+    match cc & 0x0Fu16 {
+        0u16  => true,               // T
+        1u16  => false,              // F
+        2u16  => !cf && !zf,         // HI
+        3u16  => cf || zf,           // LS
+        4u16  => !cf,                // CC
+        5u16  => cf,                 // CS
+        6u16  => !zf,                // NE
+        7u16  => zf,                 // EQ
+        8u16  => !vf,                // VC
+        9u16  => vf,                 // VS
+        10u16 => !nf,                // PL
+        11u16 => nf,                 // MI
+        12u16 => nf == vf,           // GE
+        13u16 => nf != vf,           // LT
+        14u16 => !zf && (nf == vf),  // GT
+        _     => zf || (nf != vf),   // LE
+    }
+}
+
+@overflow(wrap)
+pub fn Cpu.exception(mut c: Cpu, mut bus: Bus, vector: u32, new_ipl: Option<u8>) {
+    let old_sr = c.sr
+    // Autovector interrupts 24-31 skip debug logging and the extra bus peeks.
+    let log_priv = (vector < 24u32 || vector > 31u32) && c.exc_vec.len() < 40u64
+    if vector < 24u32 || vector > 31u32 {
+        if c.last_exc == 0u32 {
+            c.last_exc = vector
+            c.last_exc_pc = c.pc
+        }
+        if vector == 5u32 && c.last_illegal_pc == 0u32 {
+            c.last_illegal_op = old_sr
+            c.last_illegal_pc = c.pc
+        }
+        if log_priv {
+            c.exc_vec.push(vector)
+            c.exc_pc.push(c.pc)
+            c.exc_op.push(bus.read16(c.pc))
+        }
+    }
+    c.stopped = false
+    c.exc_count = c.exc_count + 1u64
+    // A 68020 exception always continues on the interrupt stack.
+    if c.cpu020 && (old_sr & SR_S) != 0u16 && (old_sr & SR_M) != 0u16 {
+        c.msp = c.a[7u64]
+        c.a[7u64] = c.ssp
+        c.sr = old_sr & (0xFFFFu16 ^ SR_M)
+    }
+    let next_sr = (old_sr | SR_S) & (0xFFFFu16 ^ SR_T) & (0xFFFFu16 ^ SR_M)
+    if new_ipl is .Some(ipl) {
+        next_sr = (next_sr & 0xF8FFu16) | ((ipl.to_u16() & 7u16) << 8u16)
+    }
+    c.set_sr(next_sr)
+    if c.cpu020 {
+        c.push16(mut bus, (vector.to_u16() & 0x0FFFu16) << 2u16)
+    }
+    c.push32(mut bus, c.pc)
+    c.push16(mut bus, old_sr)
+    c.pc = bus.read32(c.vbr + vector * 4u32)
+    if log_priv {
+        c.exc_sr.push(old_sr)
+        c.exc_a7.push(c.a[7u64])
+        c.exc_stack_pc.push(bus.read32(c.a[7u64] + 2u32))
+        c.exc_a5.push(c.a[5u64])
+        c.exc_handler.push(c.pc)
+    }
+    c.cycles = c.cycles + 34u64
+}
+
+@overflow(wrap)
+pub fn Cpu.check_interrupt(mut c: Cpu, mut bus: Bus, ipl: u8) -> bool {
+    if ipl == 0u8 {
+        return false
+    }
+    let mask = ((c.sr >> 8u16) & 7u16).to_u8()
+    if ipl == 7u8 || ipl > mask {
+        c.exception(mut bus, 24u32 + ipl.to_u32(), .Some(ipl))
+        return true
+    }
+    false
+}
+
+// Indexed EA: 68000 brief format, or 68020 brief scale / full extension word.
+@overflow(wrap)
+fn Cpu.index_ea(mut c: Cpu, mut bus: Bus, base: u32, ext: u16) -> u32 {
+    let xreg = ((ext >> 12u16) & 7u16).to_u64()
+    let is_addr = (ext & 0x8000u16) != 0u16
+    let is_long = (ext & 0x0800u16) != 0u16
+    let raw_idx = if is_addr { c.a[xreg] } else { c.d[xreg] }
+    let idx0 = if is_long { raw_idx } else { sign_ext16(raw_idx) }
+    let scale = if c.cpu020 { ((ext >> 9u16) & 3u16).to_u32() } else { 0u32 }
+    let idx = idx0 << scale
+
+    if !c.cpu020 || (ext & 0x0100u16) == 0u16 {
+        let disp = sign_ext8((ext & 0xFFu16).to_u32())
+        return base + disp + idx
+    }
+
+    let base_suppressed = (ext & 0x0080u16) != 0u16
+    let index_suppressed = (ext & 0x0040u16) != 0u16
+    let bd_size = (ext >> 4u16) & 3u16
+    let iis = ext & 7u16
+    let bd = if bd_size == 2u16 {
+        sign_ext16(c.fetch16(mut bus).to_u32())
+    } else if bd_size == 3u16 {
+        c.fetch32(mut bus)
+    } else {
+        0u32
+    }
+    let base_val = if base_suppressed { 0u32 } else { base }
+    let index_val = if index_suppressed { 0u32 } else { idx }
+
+    // I/IS 000 and 100: no memory indirect. 001-011 preindexed, 101-111 postindexed.
+    // With IS set, 001-011 are plain memory indirect and 100-111 are reserved.
+    let indirect = if index_suppressed {
+        iis >= 1u16 && iis <= 3u16
+    } else {
+        (iis & 3u16) != 0u16
+    }
+    if !indirect {
+        return base_val + bd + index_val
+    }
+
+    let postindexed = !index_suppressed && (iis & 4u16) != 0u16
+    let mid = if postindexed { base_val + bd } else { base_val + bd + index_val }
+    let ptr = bus.read32(mid)
+    let od_kind = iis & 3u16
+    let od = if od_kind == 2u16 {
+        sign_ext16(c.fetch16(mut bus).to_u32())
+    } else if od_kind == 3u16 {
+        c.fetch32(mut bus)
+    } else {
+        0u32
+    }
+    if postindexed { ptr + index_val + od } else { ptr + od }
+}
+
+@overflow(wrap)
+fn Cpu.resolve_ea(mut c: Cpu, mut bus: Bus, mode: u16, reg: u16, sz: u8) -> EaKind {
+    let r = (reg & 7u16).to_u64()
+    let step: u32 = if sz == SZ_B && r == 7u64 { 2u32 } else { sz.to_u32() }
+    match mode & 7u16 {
+        0u16 => .RegD(r),
+        1u16 => .RegA(r),
+        2u16 => .Mem(c.a[r]),
+        3u16 => {
+            let addr = c.a[r]
+            c.a[r] = c.a[r] + step
+            .Mem(addr)
+        },
+        4u16 => {
+            c.a[r] = c.a[r] - step
+            .Mem(c.a[r])
+        },
+        5u16 => {
+            let d16 = sign_ext16(c.fetch16(mut bus).to_u32())
+            .Mem(c.a[r] + d16)
+        },
+        6u16 => {
+            let ext = c.fetch16(mut bus)
+            .Mem(c.index_ea(mut bus, c.a[r], ext))
+        },
+        _ => {
+            match reg & 7u16 {
+                0u16 => {
+                    let w = sign_ext16(c.fetch16(mut bus).to_u32())
+                    .Mem(w)
+                },
+                1u16 => {
+                    let l = c.fetch32(mut bus)
+                    .Mem(l)
+                },
+                2u16 => {
+                    let base = c.pc
+                    let d16 = sign_ext16(c.fetch16(mut bus).to_u32())
+                    .Mem(base + d16)
+                },
+                3u16 => {
+                    let base = c.pc
+                    let ext = c.fetch16(mut bus)
+                    .Mem(c.index_ea(mut bus, base, ext))
+                },
+                4u16 => {
+                    if sz == SZ_L {
+                        .Imm(c.fetch32(mut bus))
+                    } else if sz == SZ_W {
+                        .Imm(c.fetch16(mut bus).to_u32())
+                    } else {
+                        .Imm((c.fetch16(mut bus) & 0xFFu16).to_u32())
+                    }
+                },
+                _ => .Imm(0u32),
+            }
+        },
+    }
+}
+
+@overflow(wrap)
+fn Cpu.read_ea(c: Cpu, mut bus: Bus, ea: EaKind, sz: u8) -> u32 {
+    let m = size_mask(sz)
+    match ea {
+        .RegD(r) => c.d[r] & m,
+        .RegA(r) => c.a[r] & m,
+        .Imm(v) => v & m,
+        .Mem(addr) => {
+            match sz {
+                1u8 => bus.read8(addr).to_u32(),
+                2u8 => bus.read16(addr).to_u32(),
+                _ => bus.read32(addr),
+            }
+        },
+    }
+}
+
+@overflow(wrap)
+fn Cpu.write_ea(mut c: Cpu, mut bus: Bus, ea: EaKind, sz: u8, val: u32) {
+    match ea {
+        .RegD(r) => {
+            let m = size_mask(sz)
+            c.d[r] = (c.d[r] & (0xFFFFFFFFu32 ^ m)) | (val & m)
+        },
+        .RegA(r) => {
+            if sz == SZ_W {
+                c.a[r] = sign_ext16(val)
+            } else {
+                c.a[r] = val
+            }
+        },
+        .Mem(addr) => {
+            match sz {
+                1u8 => bus.write8(addr, (val & 0xFFu32).to_u8()),
+                2u8 => bus.write16(addr, (val & 0xFFFFu32).to_u16()),
+                _ => bus.write32(addr, val),
+            }
+        },
+        .Imm(_) => {},
+    }
+}
+
+@overflow(wrap)
+fn Cpu.ea_addr(ea: EaKind) -> u32 {
+    match ea {
+        .Mem(addr) => addr,
+        _ => 0u32,
+    }
+}
+
+// Exact 68000 ADD with flags
+@overflow(wrap)
+fn Cpu.alu_add(mut c: Cpu, src: u32, dst: u32, sz: u8, set_x: bool) -> u32 {
+    let m = size_mask(sz)
+    let msb = size_msb(sz)
+    let s = src & m
+    let d = dst & m
+    let r64 = s.to_u64() + d.to_u64()
+    let r = r64.to_u32() & m
+    let carry = (r64 > m.to_u64())
+    let ovf = (((s ^ r) & (d ^ r)) & msb) != 0u32
+    let sr = if set_x { c.sr & 0xFFE0u16 } else { c.sr & 0xFFF0u16 }
+    if r == 0u32 { sr = sr | SR_Z }
+    if (r & msb) != 0u32 { sr = sr | SR_N }
+    if ovf { sr = sr | SR_V }
+    if carry {
+        sr = sr | SR_C
+        if set_x { sr = sr | SR_X }
+    }
+    c.sr = sr
+    r
+}
+
+// Exact 68000 SUB / CMP with flags (dst - src)
+@overflow(wrap)
+fn Cpu.alu_sub(mut c: Cpu, src: u32, dst: u32, sz: u8, set_x: bool) -> u32 {
+    let m = size_mask(sz)
+    let msb = size_msb(sz)
+    let s = src & m
+    let d = dst & m
+    let r = (d - s) & m
+    let borrow = s > d
+    let ovf = (((s ^ d) & (r ^ d)) & msb) != 0u32
+    let sr = if set_x { c.sr & 0xFFE0u16 } else { c.sr & 0xFFF0u16 }
+    if r == 0u32 { sr = sr | SR_Z }
+    if (r & msb) != 0u32 { sr = sr | SR_N }
+    if ovf { sr = sr | SR_V }
+    if borrow {
+        sr = sr | SR_C
+        if set_x { sr = sr | SR_X }
+    }
+    c.sr = sr
+    r
+}
+
+@overflow(wrap)
+fn Cpu.alu_addx(mut c: Cpu, src: u32, dst: u32, sz: u8) -> u32 {
+    let m = size_mask(sz)
+    let msb = size_msb(sz)
+    let s = src & m
+    let d = dst & m
+    let x: u64 = if (c.sr & SR_X) != 0u16 { 1u64 } else { 0u64 }
+    let r64 = s.to_u64() + d.to_u64() + x
+    let r = r64.to_u32() & m
+    let carry = r64 > m.to_u64()
+    let ovf = (((s ^ r) & (d ^ r)) & msb) != 0u32
+    let old_z = (c.sr & SR_Z) != 0u16
+    let sr = c.sr & 0xFFE0u16
+    if r == 0u32 && old_z { sr = sr | SR_Z }
+    if (r & msb) != 0u32 { sr = sr | SR_N }
+    if ovf { sr = sr | SR_V }
+    if carry { sr = sr | SR_C | SR_X }
+    c.sr = sr
+    r
+}
+
+@overflow(wrap)
+fn Cpu.alu_subx(mut c: Cpu, src: u32, dst: u32, sz: u8) -> u32 {
+    let m = size_mask(sz)
+    let msb = size_msb(sz)
+    let s = src & m
+    let d = dst & m
+    let x: u64 = if (c.sr & SR_X) != 0u16 { 1u64 } else { 0u64 }
+    let sub_val = s.to_u64() + x
+    let r = (d.to_u64() - sub_val).to_u32() & m
+    let borrow = sub_val > d.to_u64()
+    let ovf = (((s ^ d) & (r ^ d)) & msb) != 0u32
+    let old_z = (c.sr & SR_Z) != 0u16
+    let sr = c.sr & 0xFFE0u16
+    if r == 0u32 && old_z { sr = sr | SR_Z }
+    if (r & msb) != 0u32 { sr = sr | SR_N }
+    if ovf { sr = sr | SR_V }
+    if borrow { sr = sr | SR_C | SR_X }
+    c.sr = sr
+    r
+}
+
+@overflow(wrap)
+fn Cpu.alu_abcd(mut c: Cpu, src: u32, dst: u32) -> u32 {
+    let x: u32 = if (c.sr & SR_X) != 0u16 { 1u32 } else { 0u32 }
+    let lo = (src & 0x0Fu32) + (dst & 0x0Fu32) + x
+    let carry: u32 = 0u32
+    if lo > 9u32 { lo = lo + 6u32 }
+    let hi = (src & 0xF0u32) + (dst & 0xF0u32) + (lo & 0xF0u32)
+    if hi > 0x90u32 { hi = hi + 0x60u32; carry = 1u32 }
+    let res = (hi & 0xF0u32) | (lo & 0x0Fu32)
+    let old_z = (c.sr & SR_Z) != 0u16
+    let sr = c.sr & 0xFFE0u16
+    if res == 0u32 && old_z { sr = sr | SR_Z }
+    if carry != 0u32 { sr = sr | SR_C | SR_X }
+    c.sr = sr
+    res
+}
+
+@overflow(wrap)
+fn Cpu.alu_sbcd(mut c: Cpu, src: u32, dst: u32) -> u32 {
+    let x: i32 = if (c.sr & SR_X) != 0u16 { 1i32 } else { 0i32 }
+    let lo: i32 = (dst & 0x0Fu32).to_i32() - (src & 0x0Fu32).to_i32() - x
+    let borrow: i32 = 0i32
+    if lo < 0i32 { lo = lo + 10i32; borrow = 1i32 }
+    let hi: i32 = ((dst >> 4u32) & 0x0Fu32).to_i32() - ((src >> 4u32) & 0x0Fu32).to_i32() - borrow
+    let c_out = false
+    if hi < 0i32 { hi = hi + 10i32; c_out = true }
+    let res = (((hi & 0x0Fi32) << 4i32) | (lo & 0x0Fi32)).to_u32()
+    let old_z = (c.sr & SR_Z) != 0u16
+    let sr = c.sr & 0xFFE0u16
+    if res == 0u32 && old_z { sr = sr | SR_Z }
+    if c_out { sr = sr | SR_C | SR_X }
+    c.sr = sr
+    res
+}
+
+@overflow(wrap)
+fn Cpu.do_shift(mut c: Cpu, kind: u16, dir_left: bool, val: u32, count: u32, sz: u8) -> u32 {
+    let m = size_mask(sz)
+    let msb = size_msb(sz)
+    let bits = size_bits(sz)
+    let v = val & m
+
+    if count == 0u32 {
+        let sr = c.sr & 0xFFF0u16 // preserve X, clear V and C
+        if v == 0u32 { sr = sr | SR_Z }
+        if (v & msb) != 0u32 { sr = sr | SR_N }
+        if kind == 2u16 && (c.sr & SR_X) != 0u16 { sr = sr | SR_C }
+        c.sr = sr
+        return v
+    }
+
+    let last_c = false
+    let ovf = false
+    let cur = v
+    let k = kind & 3u16
+
+    if k == 0u16 {
+        if dir_left {
+            // ASL
+            if count >= bits {
+                cur = 0u32
+                last_c = count == bits && (v & 1u32) != 0u32
+                ovf = v != 0u32
+            } else {
+                last_c = (v & (1u32 << (bits - count))) != 0u32
+                cur = (v << count) & m
+                let nbits = count + 1u32
+                let top = v >> (bits - nbits)
+                let all1 = if nbits == 32u32 { 0xFFFFFFFFu32 } else { (1u32 << nbits) - 1u32 }
+                ovf = top != 0u32 && top != all1
+            }
+        } else {
+            // ASR
+            if count >= bits {
+                last_c = (v & msb) != 0u32
+                cur = if last_c { m } else { 0u32 }
+            } else {
+                last_c = (v & (1u32 << (count - 1u32))) != 0u32
+                cur = v >> count
+                if (v & msb) != 0u32 {
+                    cur = cur | (m ^ (m >> count))
+                }
+            }
+        }
+    } else if k == 1u16 {
+        if dir_left {
+            // LSL
+            if count >= bits {
+                cur = 0u32
+                last_c = count == bits && (v & 1u32) != 0u32
+            } else {
+                last_c = (v & (1u32 << (bits - count))) != 0u32
+                cur = (v << count) & m
+            }
+        } else {
+            // LSR
+            if count >= bits {
+                cur = 0u32
+                last_c = count == bits && (v & msb) != 0u32
+            } else {
+                last_c = (v & (1u32 << (count - 1u32))) != 0u32
+                cur = v >> count
+            }
+        }
+    } else if k == 2u16 {
+        // ROXL / ROXR: rotate the (bits+1)-wide value [X:operand]
+        let period = bits + 1u32
+        let n = count % period
+        let packed = v.to_u64() | (if (c.sr & SR_X) != 0u16 { 1u64 << bits } else { 0u64 })
+        let width_mask = (1u64 << period) - 1u64
+        let rot = packed
+        if n != 0u32 {
+            if dir_left {
+                rot = ((packed << n) | (packed >> (period - n))) & width_mask
+            } else {
+                rot = ((packed >> n) | (packed << (period - n))) & width_mask
+            }
+        }
+        cur = (rot & m.to_u64()).to_u32()
+        last_c = ((rot >> bits) & 1u64) != 0u64
+    } else {
+        // ROL / ROR (does NOT affect X!)
+        let n = count % bits
+        if n == 0u32 {
+            cur = v
+        } else if dir_left {
+            cur = ((v << n) | (v >> (bits - n))) & m
+        } else {
+            cur = ((v >> n) | (v << (bits - n))) & m
+        }
+        last_c = if dir_left { (cur & 1u32) != 0u32 } else { (cur & msb) != 0u32 }
+    }
+
+    let sr = c.sr & 0xFFF0u16
+    if k != 3u16 {
+        // ASL/ASR/LSL/LSR/ROXL/ROXR update X = last_c
+        sr = sr & 0xFFE0u16
+        if last_c { sr = sr | SR_X }
+    }
+    if cur == 0u32 { sr = sr | SR_Z }
+    if (cur & msb) != 0u32 { sr = sr | SR_N }
+    if ovf { sr = sr | SR_V }
+    if last_c { sr = sr | SR_C }
+    c.sr = sr
+    cur
+}
+
+// 68020 control registers only. A 68EC020 has no MMU and no 68030 data cache.
+fn Cpu.movec_known(cr: u16) -> bool {
+    cr == 0x000u16 || cr == 0x001u16 || cr == 0x002u16 || cr == 0x800u16 || cr == 0x801u16 || cr == 0x802u16 || cr == 0x803u16 || cr == 0x804u16
+}
+
+@overflow(wrap)
+fn Cpu.movec_read(c: Cpu, cr: u16) -> u32 {
+    match cr {
+        0x000u16 => c.sfc,
+        0x001u16 => c.dfc,
+        // CEI and CI are write-only. Unimplemented bits, including the 68030
+        // data-cache bits, read back as 0 so Kickstart reports a 68020.
+        0x002u16 => c.cacr & 0x00000013u32,
+        0x800u16 => c.usp,
+        0x801u16 => c.vbr,
+        0x802u16 => c.caar,
+        0x803u16 => if Cpu.stack_kind(c, c.sr) == 2u8 { c.a[7u64] } else { c.msp },
+        0x804u16 => if Cpu.stack_kind(c, c.sr) == 1u8 { c.a[7u64] } else { c.ssp },
+        _ => 0u32,
+    }
+}
+
+@overflow(wrap)
+fn Cpu.movec_write(mut c: Cpu, cr: u16, v: u32) {
+    match cr {
+        0x000u16 => { c.sfc = v & 7u32 },
+        0x001u16 => { c.dfc = v & 7u32 },
+        0x002u16 => { c.cacr = v },
+        0x800u16 => { c.usp = v },
+        0x801u16 => { c.vbr = v },
+        0x802u16 => { c.caar = v },
+        0x803u16 => {
+            c.msp = v
+            if Cpu.stack_kind(c, c.sr) == 2u8 { c.a[7u64] = v }
+        },
+        0x804u16 => {
+            c.ssp = v
+            if Cpu.stack_kind(c, c.sr) == 1u8 { c.a[7u64] = v }
+        },
+        _ => {},
+    }
+}
+
+// 68020 bitfield offset/width from the extension word.
+@overflow(wrap)
+fn Cpu.bf_offset(c: Cpu, ext: u16) -> i32 {
+    if (ext & 0x0800u16) != 0u16 {
+        c.d[((ext >> 6u16) & 7u16).to_u64()].to_i32()
+    } else {
+        ((ext >> 6u16) & 31u16).to_i32()
+    }
+}
+
+@overflow(wrap)
+fn Cpu.bf_width(c: Cpu, ext: u16) -> u32 {
+    let raw = if (ext & 0x0020u16) != 0u16 {
+        c.d[(ext & 7u16).to_u64()] & 31u32
+    } else {
+        (ext & 31u16).to_u32()
+    }
+    if raw == 0u32 { 32u32 } else { raw }
+}
+
+// Register bit 0 is the MSB. The field wraps within the 32-bit register.
+@overflow(wrap)
+fn bf_reg_get(val: u32, offset: i32, width: u32) -> u32 {
+    let start = (offset.to_u32()) & 31u32
+    let out = 0u32
+    let i = 0u32
+    while i < width {
+        let bit = (start + i) & 31u32
+        let src = 31u32 - bit
+        out = (out << 1u32) | ((val >> src) & 1u32)
+        i = i + 1u32
+    }
+    out
+}
+
+@overflow(wrap)
+fn bf_reg_put(val: u32, offset: i32, width: u32, field: u32) -> u32 {
+    let start = (offset.to_u32()) & 31u32
+    let out = val
+    let i = 0u32
+    while i < width {
+        let bit = (start + i) & 31u32
+        let dst = 31u32 - bit
+        let src = width - 1u32 - i
+        if ((field >> src) & 1u32) != 0u32 {
+            out = out | (1u32 << dst)
+        } else {
+            out = out & (0xFFFFFFFFu32 ^ (1u32 << dst))
+        }
+        i = i + 1u32
+    }
+    out
+}
+
+// Memory bit 0 is the MSB of the byte at the effective address.
+@overflow(wrap)
+fn bf_mem_get(mut bus: Bus, base: u32, offset: i32, width: u32) -> u32 {
+    let out = 0u32
+    let i = 0u32
+    while i < width {
+        let bit_index = offset + i.to_i32()
+        let addr = base + (bit_index >> 3i32).to_u32()
+        let bit = 7u32 - ((bit_index.to_u32()) & 7u32)
+        let byte = bus.read8(addr).to_u32()
+        out = (out << 1u32) | ((byte >> bit) & 1u32)
+        i = i + 1u32
+    }
+    out
+}
+
+@overflow(wrap)
+fn bf_mem_put(mut bus: Bus, base: u32, offset: i32, width: u32, field: u32) {
+    let i = 0u32
+    while i < width {
+        let bit_index = offset + i.to_i32()
+        let addr = base + (bit_index >> 3i32).to_u32()
+        let bit = 7u32 - ((bit_index.to_u32()) & 7u32)
+        let src = width - 1u32 - i
+        let byte = bus.read8(addr)
+        let next = if ((field >> src) & 1u32) != 0u32 {
+            byte | (1u8 << bit.to_u8())
+        } else {
+            byte & (0xFFu8 ^ (1u8 << bit.to_u8()))
+        }
+        bus.write8(addr, next)
+        i = i + 1u32
+    }
+}
+
+@overflow(wrap)
+fn Cpu.set_bf_flags(mut c: Cpu, field: u32, width: u32) {
+    let sr = (c.sr & 0xFFF0u16)
+    let top = if width == 32u32 { 0x80000000u32 } else { 1u32 << (width - 1u32) }
+    if (field & top) != 0u32 { sr = sr | SR_N }
+    if field == 0u32 { sr = sr | SR_Z }
+    c.sr = sr
+}
+
+@overflow(wrap)
+fn Cpu.bitfield(mut c: Cpu, mut bus: Bus, op: u16) -> u32 {
+    let ext = c.fetch16(mut bus)
+    let kind = (op >> 8u16) & 7u16
+    let dn = ((ext >> 12u16) & 7u16).to_u64()
+    let offset = c.bf_offset(ext)
+    let width = c.bf_width(ext)
+    let mode = (op >> 3u16) & 7u16
+    let reg = op & 7u16
+    let ea = if mode == 0u16 { EaKind.RegD(reg.to_u64()) } else { c.resolve_ea(mut bus, mode, reg, SZ_B) }
+    let field = if mode == 0u16 {
+        bf_reg_get(c.d[reg.to_u64()], offset, width)
+    } else {
+        bf_mem_get(mut bus, Cpu.ea_addr(ea), offset, width)
+    }
+    let mask = if width == 32u32 { 0xFFFFFFFFu32 } else { (1u32 << width) - 1u32 }
+    if kind == 1u16 {
+        c.d[dn] = field
+        c.set_bf_flags(field, width)
+    } else if kind == 3u16 {
+        let signed = if width < 32u32 && (field & (1u32 << (width - 1u32))) != 0u32 {
+            field | (0xFFFFFFFFu32 ^ mask)
+        } else {
+            field
+        }
+        c.d[dn] = signed
+        c.set_bf_flags(field, width)
+    } else if kind == 5u16 {
+        let found = offset.to_u32() + width
+        let i = 0u32
+        while i < width {
+            let bit = width - 1u32 - i
+            if ((field >> bit) & 1u32) != 0u32 {
+                found = offset.to_u32() + i
+                i = width
+            } else {
+                i = i + 1u32
+            }
+        }
+        c.d[dn] = found
+        c.set_bf_flags(field, width)
+    } else if kind == 7u16 {
+        let ins = c.d[dn] & mask
+        if mode == 0u16 {
+            c.d[reg.to_u64()] = bf_reg_put(c.d[reg.to_u64()], offset, width, ins)
+        } else {
+            bf_mem_put(mut bus, Cpu.ea_addr(ea), offset, width, ins)
+        }
+        c.set_bf_flags(ins, width)
+    } else {
+        let next = if kind == 0u16 {
+            field
+        } else if kind == 2u16 {
+            field ^ mask
+        } else if kind == 4u16 {
+            0u32
+        } else {
+            mask
+        }
+        if kind != 0u16 {
+            if mode == 0u16 {
+                c.d[reg.to_u64()] = bf_reg_put(c.d[reg.to_u64()], offset, width, next)
+            } else {
+                bf_mem_put(mut bus, Cpu.ea_addr(ea), offset, width, next)
+            }
+        }
+        c.set_bf_flags(field, width)
+    }
+    12u32
+}
+
+// 68020 MULU.L/MULS.L (div=false) and DIVU.L/DIVS.L (div=true).
+@overflow(wrap)
+fn Cpu.mul_div_020(mut c: Cpu, mut bus: Bus, op: u16, div: bool) -> u32 {
+    let mode = (op >> 3u16) & 7u16
+    let reg = op & 7u16
+    let ext = c.fetch16(mut bus)
+    let ea = c.resolve_ea(mut bus, mode, reg, SZ_L)
+    let src = c.read_ea(mut bus, ea, SZ_L)
+    let dl = ((ext >> 12u16) & 7u16).to_u64()
+    // Extension word: bit 11 = signed, bit 10 = 64-bit result/dividend.
+    let signed = (ext & 0x0800u16) != 0u16
+    let wide = (ext & 0x0400u16) != 0u16
+    let dh = (ext & 7u16).to_u64()
+    if !div {
+        if signed {
+            let prod = src.to_i32().to_i64() * c.d[dl].to_i32().to_i64()
+            let bits = prod.to_u64()
+            let lo = (bits & 0xFFFFFFFFu64).to_u32()
+            let hi = (bits >> 32u64).to_u32()
+            if wide {
+                c.d[dh] = hi
+                c.d[dl] = lo
+                let sr = c.sr & 0xFFF0u16
+                if bits == 0u64 { sr = sr | SR_Z }
+                if (hi & 0x80000000u32) != 0u32 { sr = sr | SR_N }
+                c.sr = sr
+            } else {
+                c.d[dl] = lo
+                c.set_nz_clr_vc(lo, SZ_L)
+                let sext = if (lo & 0x80000000u32) != 0u32 { 0xFFFFFFFFu32 } else { 0u32 }
+                if hi != sext { c.sr = c.sr | SR_V }
+            }
+        } else {
+            let prod = src.to_u64() * c.d[dl].to_u64()
+            let lo = (prod & 0xFFFFFFFFu64).to_u32()
+            let hi = (prod >> 32u64).to_u32()
+            if wide {
+                c.d[dh] = hi
+                c.d[dl] = lo
+                let sr = c.sr & 0xFFF0u16
+                if prod == 0u64 { sr = sr | SR_Z }
+                if (hi & 0x80000000u32) != 0u32 { sr = sr | SR_N }
+                c.sr = sr
+            } else {
+                c.d[dl] = lo
+                c.set_nz_clr_vc(lo, SZ_L)
+                if hi != 0u32 { c.sr = c.sr | SR_V }
+            }
+        }
+        return 44u32
+    }
+    if src == 0u32 {
+        c.exception(mut bus, 5u32, .None)
+        return 40u32
+    }
+    // DIV extension: bits 14-12 = quotient Dq, bits 2-0 = remainder Dr.
+    // 32-bit dividend lives in Dq. 64-bit dividend is Dr:Dq.
+    let dq = dl
+    let dr = dh
+    if signed {
+        let dividend = if wide {
+            ((c.d[dr].to_u64() << 32u64) | c.d[dq].to_u64()).to_i64()
+        } else {
+            c.d[dq].to_i32().to_i64()
+        }
+        let divisor = src.to_i32().to_i64()
+        if dividend == -9223372036854775808i64 && divisor == -1i64 {
+            c.sr = (c.sr & (0xFFFFu16 ^ SR_C)) | SR_V
+            return 40u32
+        }
+        let quot = dividend / divisor
+        let rem = dividend % divisor
+        if quot < -2147483648i64 || quot > 2147483647i64 {
+            c.sr = (c.sr & (0xFFFFu16 ^ SR_C)) | SR_V
+        } else {
+            if dr != dq { c.d[dr] = rem.to_u32() }
+            c.d[dq] = quot.to_u32()
+            c.set_nz_clr_vc(c.d[dq], SZ_L)
+        }
+    } else {
+        let dividend = if wide {
+            (c.d[dr].to_u64() << 32u64) | c.d[dq].to_u64()
+        } else {
+            c.d[dq].to_u64()
+        }
+        let quot = dividend / src.to_u64()
+        let rem = dividend % src.to_u64()
+        if quot > 0xFFFFFFFFu64 {
+            c.sr = (c.sr & (0xFFFFu16 ^ SR_C)) | SR_V
+        } else {
+            if dr != dq { c.d[dr] = rem.to_u32() }
+            c.d[dq] = quot.to_u32()
+            c.set_nz_clr_vc(c.d[dq], SZ_L)
+        }
+    }
+    40u32
+}
+
+// Execute one Motorola 68000 instruction and return cycle count!
+@overflow(wrap)
+pub fn Cpu.step(mut c: Cpu, mut bus: Bus) -> u32 {
+    if c.stopped {
+        c.note_pc(c.pc)
+        c.cycles = c.cycles + 4u64
+        return 4u32
+    }
+
+    let op_pc = c.pc
+    c.note_pc(op_pc)
+    let op = c.fetch16(mut bus)
+    c.insn_count = c.insn_count + 1u64
+    let grp = (op >> 12u16) & 0x0Fu16
+    let cyc: u32 = 4u32
+
+    match grp {
+        // ============================================================
+        // Group 0: Bit ops, MOVEP, Immediate ALU (ORI/ANDI/SUBI/ADDI/EORI/CMPI)
+        // ============================================================
+        0u16 => {
+            if (op & 0x0100u16) != 0u16 {
+                let mode = (op >> 3u16) & 7u16
+                let reg = op & 7u16
+                let dn = ((op >> 9u16) & 7u16).to_u64()
+                if mode == 1u16 {
+                    // MOVEP
+                    let d16 = sign_ext16(c.fetch16(mut bus).to_u32())
+                    let addr = c.a[reg.to_u64()] + d16
+                    let opmode = (op >> 6u16) & 7u16
+                    match opmode {
+                        4u16 => {
+                            let b0 = bus.read8(addr).to_u32()
+                            let b1 = bus.read8(addr + 2u32).to_u32()
+                            c.d[dn] = (c.d[dn] & 0xFFFF0000u32) | (b0 << 8u32) | b1
+                        },
+                        5u16 => {
+                            let b0 = bus.read8(addr).to_u32()
+                            let b1 = bus.read8(addr + 2u32).to_u32()
+                            let b2 = bus.read8(addr + 4u32).to_u32()
+                            let b3 = bus.read8(addr + 6u32).to_u32()
+                            c.d[dn] = (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3
+                        },
+                        6u16 => {
+                            let v = c.d[dn]
+                            bus.write8(addr, ((v >> 8u32) & 0xFFu32).to_u8())
+                            bus.write8(addr + 2u32, (v & 0xFFu32).to_u8())
+                        },
+                        _ => {
+                            let v = c.d[dn]
+                            bus.write8(addr, ((v >> 24u32) & 0xFFu32).to_u8())
+                            bus.write8(addr + 2u32, ((v >> 16u32) & 0xFFu32).to_u8())
+                            bus.write8(addr + 4u32, ((v >> 8u32) & 0xFFu32).to_u8())
+                            bus.write8(addr + 6u32, (v & 0xFFu32).to_u8())
+                        },
+                    }
+                    cyc = 16u32
+                } else {
+                    // Dynamic BTST/BCHG/BCLR/BSET Dn, <ea>
+                    let bop = (op >> 6u16) & 3u16
+                    let is_reg = (mode == 0u16)
+                    let sz = if is_reg { SZ_L } else { SZ_B }
+                    let bit = if is_reg { c.d[dn] & 31u32 } else { c.d[dn] & 7u32 }
+                    let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                    let v = c.read_ea(mut bus, ea, sz)
+                    let mask = 1u32 << bit
+                    if (v & mask) == 0u32 { c.sr = c.sr | SR_Z } else { c.sr = c.sr & (0xFFFFu16 ^ SR_Z) }
+                    match bop {
+                        1u16 => c.write_ea(mut bus, ea, sz, v ^ mask),
+                        2u16 => c.write_ea(mut bus, ea, sz, v & (0xFFFFFFFFu32 ^ mask)),
+                        3u16 => c.write_ea(mut bus, ea, sz, v | mask),
+                        _ => {},
+                    }
+                    cyc = 8u32
+                }
+            } else {
+                let sub = (op >> 8u16) & 0x0Fu16
+                if sub == 8u16 {
+                    // Static BTST/BCHG/BCLR/BSET #imm, <ea>
+                    let bop = (op >> 6u16) & 3u16
+                    let mode = (op >> 3u16) & 7u16
+                    let reg = op & 7u16
+                    let imm = (c.fetch16(mut bus) & 0xFFu16).to_u32()
+                    let is_reg = (mode == 0u16)
+                    let sz = if is_reg { SZ_L } else { SZ_B }
+                    let bit = if is_reg { imm & 31u32 } else { imm & 7u32 }
+                    let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                    let v = c.read_ea(mut bus, ea, sz)
+                    let mask = 1u32 << bit
+                    if (v & mask) == 0u32 { c.sr = c.sr | SR_Z } else { c.sr = c.sr & (0xFFFFu16 ^ SR_Z) }
+                    match bop {
+                        1u16 => c.write_ea(mut bus, ea, sz, v ^ mask),
+                        2u16 => c.write_ea(mut bus, ea, sz, v & (0xFFFFFFFFu32 ^ mask)),
+                        3u16 => c.write_ea(mut bus, ea, sz, v | mask),
+                        _ => {},
+                    }
+                    cyc = 10u32
+                } else {
+                    // ORI (0), ANDI (2), SUBI (4), ADDI (6), EORI (10), CMPI (12)
+                    let sz_bits = (op >> 6u16) & 3u16
+                    let mode = (op >> 3u16) & 7u16
+                    let reg = op & 7u16
+                    if mode == 7u16 && reg == 4u16 && (sub == 0u16 || sub == 2u16 || sub == 10u16) {
+                        // ORI/ANDI/EORI to CCR (sz=0) or SR (sz=1)
+                        let imm = c.fetch16(mut bus)
+                        if sz_bits == 0u16 {
+                            let ccr = c.sr & 0x001Fu16
+                            let next_ccr = match sub {
+                                0u16 => ccr | (imm & 0x001Fu16),
+                                2u16 => ccr & (imm & 0x001Fu16),
+                                _ => ccr ^ (imm & 0x001Fu16),
+                            }
+                            c.sr = (c.sr & 0xFFE0u16) | next_ccr
+                        } else {
+                            if (c.sr & SR_S) == 0u16 {
+                                c.pc = op_pc
+                                c.exception(mut bus, 8u32, .None)
+                            } else {
+                                let next_sr = match sub {
+                                    0u16 => c.sr | imm,
+                                    2u16 => c.sr & imm,
+                                    _ => c.sr ^ imm,
+                                }
+                                c.set_sr(next_sr)
+                            }
+                        }
+                        cyc = 20u32
+                    } else {
+                        let sz = match sz_bits { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                        let imm = if sz == SZ_L { c.fetch32(mut bus) } else if sz == SZ_W { c.fetch16(mut bus).to_u32() } else { (c.fetch16(mut bus) & 0xFFu16).to_u32() }
+                        let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                        let dst = c.read_ea(mut bus, ea, sz)
+                        match sub {
+                            0u16 => { let r = dst | imm; c.write_ea(mut bus, ea, sz, r); c.set_nz_clr_vc(r, sz) },
+                            2u16 => { let r = dst & imm; c.write_ea(mut bus, ea, sz, r); c.set_nz_clr_vc(r, sz) },
+                            4u16 => { let r = c.alu_sub(imm, dst, sz, true); c.write_ea(mut bus, ea, sz, r) },
+                            6u16 => { let r = c.alu_add(imm, dst, sz, true); c.write_ea(mut bus, ea, sz, r) },
+                            10u16 => { let r = dst ^ imm; c.write_ea(mut bus, ea, sz, r); c.set_nz_clr_vc(r, sz) },
+                            12u16 => { let _ = c.alu_sub(imm, dst, sz, false) },
+                            _ => { c.illegal_count = c.illegal_count + 1u64; c.last_illegal_op = op; c.last_illegal_pc = op_pc; c.exception(mut bus, 4u32, .None) },
+                        }
+                        cyc = 12u32
+                    }
+                }
+            }
+        },
+
+        // ============================================================
+        // Groups 1, 2, 3: MOVE.B, MOVE.L, MOVE.W & MOVEA
+        // ============================================================
+        1u16 | 2u16 | 3u16 => {
+            let sz = match grp { 1u16 => SZ_B, 3u16 => SZ_W, _ => SZ_L }
+            let src_mode = (op >> 3u16) & 7u16
+            let src_reg = op & 7u16
+            let dst_mode = (op >> 6u16) & 7u16
+            let dst_reg = (op >> 9u16) & 7u16
+            let sea = c.resolve_ea(mut bus, src_mode, src_reg, sz)
+            let val = c.read_ea(mut bus, sea, sz)
+            if dst_mode == 1u16 {
+                // MOVEA does NOT modify flags!
+                let r = dst_reg.to_u64()
+                c.a[r] = if sz == SZ_W { sign_ext16(val) } else { val }
+            } else {
+                let dea = c.resolve_ea(mut bus, dst_mode, dst_reg, sz)
+                c.write_ea(mut bus, dea, sz, val)
+                c.set_nz_clr_vc(val, sz)
+            }
+            cyc = 8u32
+        },
+
+        // ============================================================
+        // Group 4: Misc (LEA, PEA, MOVEM, CLR, NEG, NOT, TST, JMP, JSR, RTS, RTE, SWAP, EXT, LINK, UNLK, TRAP, STOP, etc.)
+        // ============================================================
+        4u16 => {
+            if c.cpu020 && (op & 0xFFC0u16) == 0x4C00u16 {
+                cyc = c.mul_div_020(mut bus, op, false)
+            } else if c.cpu020 && (op & 0xFFC0u16) == 0x4C40u16 {
+                cyc = c.mul_div_020(mut bus, op, true)
+            } else if c.cpu020 && (op & 0xFFF8u16) == 0x49C0u16 {
+                let dn = (op & 7u16).to_u64()
+                let r = sign_ext8(c.d[dn])
+                c.d[dn] = r
+                c.set_nz_clr_vc(r, SZ_L)
+                cyc = 4u32
+            } else if c.cpu020 && (op == 0x4E7Au16 || op == 0x4E7Bu16) {
+                if (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                } else {
+                    let ext = c.fetch16(mut bus)
+                    let rn = ((ext >> 12u16) & 7u16).to_u64()
+                    let is_a = (ext & 0x8000u16) != 0u16
+                    let cr = ext & 0x0FFFu16
+                    if !Cpu.movec_known(cr) {
+                        // Undefined MOVEC registers are illegal on a 68020.
+                        c.pc = op_pc
+                        c.illegal_count = c.illegal_count + 1u64
+                        c.last_illegal_op = op
+                        c.last_illegal_pc = op_pc
+                        c.exception(mut bus, 4u32, .None)
+                    } else if op == 0x4E7Au16 {
+                        let v = c.movec_read(cr)
+                        if is_a { c.a[rn] = v } else { c.d[rn] = v }
+                    } else {
+                        let v = if is_a { c.a[rn] } else { c.d[rn] }
+                        c.movec_write(cr, v)
+                    }
+                }
+                cyc = 12u32
+            } else if (op & 0x01C0u16) == 0x01C0u16 {
+                // LEA <ea>, An
+                let an = ((op >> 9u16) & 7u16).to_u64()
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_L)
+                c.a[an] = Cpu.ea_addr(ea)
+                cyc = 8u32
+            } else if (op & 0x01C0u16) == 0x0180u16 {
+                // CHK.W <ea>, Dn
+                let dn = ((op >> 9u16) & 7u16).to_u64()
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_W)
+                let bound = sign_ext16(c.read_ea(mut bus, ea, SZ_W)).to_i32()
+                let val = sign_ext16(c.d[dn]).to_i32()
+                if val < 0i32 {
+                    c.sr = c.sr | SR_N
+                    c.exception(mut bus, 6u32, .None)
+                } else if val > bound {
+                    c.sr = c.sr & (0xFFFFu16 ^ SR_N)
+                    c.exception(mut bus, 6u32, .None)
+                }
+                cyc = 10u32
+            } else if op == 0x4E71u16 {
+                // NOP
+                cyc = 4u32
+            } else if op == 0x4E70u16 {
+                // RESET (asserts external reset, doesn't reset CPU itself)
+                if (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                }
+                cyc = 132u32
+            } else if op == 0x4E72u16 {
+                // STOP #imm
+                if (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                } else {
+                    let imm = c.fetch16(mut bus)
+                    c.set_sr(imm)
+                    c.stopped = true
+                }
+                cyc = 4u32
+            } else if op == 0x4E73u16 {
+                // RTE
+                if (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                } else {
+                    let new_sr = c.pop16(mut bus)
+                    let new_pc = c.pop32(mut bus)
+                    if c.cpu020 {
+                        let fmt = c.pop16(mut bus)
+                        let kind = (fmt >> 12u16) & 0x0Fu16
+                        if kind == 2u16 {
+                            let _ = c.pop32(mut bus)
+                        }
+                    }
+                    c.set_sr(new_sr)
+                    c.pc = new_pc
+                }
+                cyc = 20u32
+            } else if op == 0x4E75u16 {
+                // RTS
+                c.pc = c.pop32(mut bus)
+                cyc = 16u32
+            } else if op == 0x4E76u16 {
+                // TRAPV
+                if (c.sr & SR_V) != 0u16 {
+                    c.exception(mut bus, 7u32, .None)
+                }
+                cyc = 4u32
+            } else if c.cpu020 && op == 0x4E74u16 {
+                // RTD #d16
+                let disp = sign_ext16(c.fetch16(mut bus).to_u32())
+                c.pc = c.pop32(mut bus)
+                c.a[7u64] = c.a[7u64] + disp
+                cyc = 16u32
+            } else if op == 0x4E77u16 {
+                // RTR
+                let ccr = c.pop16(mut bus) & 0x001Fu16
+                c.sr = (c.sr & 0xFFE0u16) | ccr
+                c.pc = c.pop32(mut bus)
+                cyc = 20u32
+            } else if (op & 0xFFF0u16) == 0x4E40u16 {
+                // TRAP #vector
+                let vec = 32u32 + (op & 0x0Fu16).to_u32()
+                c.exception(mut bus, vec, .None)
+                cyc = 34u32
+            } else if (op & 0xFFF8u16) == 0x4E50u16 {
+                // LINK An, #d16
+                let an = (op & 7u16).to_u64()
+                let disp = sign_ext16(c.fetch16(mut bus).to_u32())
+                c.push32(mut bus, c.a[an])
+                c.a[an] = c.a[7u64]
+                c.a[7u64] = c.a[7u64] + disp
+                cyc = 16u32
+            } else if (op & 0xFFF8u16) == 0x4E58u16 {
+                // UNLK An
+                let an = (op & 7u16).to_u64()
+                c.a[7u64] = c.a[an]
+                c.a[an] = c.pop32(mut bus)
+                cyc = 12u32
+            } else if (op & 0xFFF0u16) == 0x4E60u16 {
+                // MOVE USP
+                if (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                } else {
+                    let an = (op & 7u16).to_u64()
+                    if (op & 8u16) == 0u16 {
+                        c.usp = c.a[an]
+                    } else {
+                        c.a[an] = c.usp
+                    }
+                }
+                cyc = 4u32
+            } else if (op & 0xFFC0u16) == 0x4E80u16 {
+                // JSR <ea>
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_L)
+                let target = Cpu.ea_addr(ea)
+                c.push32(mut bus, c.pc)
+                c.pc = target
+                cyc = 16u32
+            } else if (op & 0xFFC0u16) == 0x4EC0u16 {
+                // JMP <ea>
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_L)
+                c.pc = Cpu.ea_addr(ea)
+                cyc = 8u32
+            } else if (op & 0xFFF8u16) == 0x4840u16 {
+                // SWAP Dn
+                let dn = (op & 7u16).to_u64()
+                let v = c.d[dn]
+                let r = ((v & 0xFFFFu32) << 16u32) | ((v >> 16u32) & 0xFFFFu32)
+                c.d[dn] = r
+                c.set_nz_clr_vc(r, SZ_L)
+                cyc = 4u32
+            } else if (op & 0xFFC0u16) == 0x4840u16 {
+                // PEA <ea>
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_L)
+                c.push32(mut bus, Cpu.ea_addr(ea))
+                cyc = 12u32
+            } else if c.cpu020 && (op & 0xFFF8u16) == 0x4808u16 {
+                // LINK.L An, #d32
+                let an = (op & 7u16).to_u64()
+                let disp = c.fetch32(mut bus)
+                c.push32(mut bus, c.a[an])
+                c.a[an] = c.a[7u64]
+                c.a[7u64] = c.a[7u64] + disp
+                cyc = 16u32
+            } else if (op & 0xFFC0u16) == 0x4800u16 {
+                // NBCD <ea>
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_B)
+                let v = c.read_ea(mut bus, ea, SZ_B)
+                let r = c.alu_sbcd(v, 0u32)
+                c.write_ea(mut bus, ea, SZ_B, r)
+                cyc = 8u32
+            } else if (op & 0xFFF8u16) == 0x4880u16 {
+                // EXT.W Dn
+                let dn = (op & 7u16).to_u64()
+                let r = sign_ext8(c.d[dn]) & 0xFFFFu32
+                c.d[dn] = (c.d[dn] & 0xFFFF0000u32) | r
+                c.set_nz_clr_vc(r, SZ_W)
+                cyc = 4u32
+            } else if (op & 0xFFF8u16) == 0x48C0u16 {
+                // EXT.L Dn
+                let dn = (op & 7u16).to_u64()
+                let r = sign_ext16(c.d[dn])
+                c.d[dn] = r
+                c.set_nz_clr_vc(r, SZ_L)
+                cyc = 4u32
+            } else if (op & 0xFB80u16) == 0x4880u16 {
+                // MOVEM (reg-to-mem: bit 10 == 0, mem-to-reg: bit 10 == 1)
+                let to_reg = (op & 0x0400u16) != 0u16
+                let is_long = (op & 0x0040u16) != 0u16
+                let sz = if is_long { SZ_L } else { SZ_W }
+                let step: u32 = if is_long { 4u32 } else { 2u32 }
+                let mode = (op >> 3u16) & 7u16
+                let reg = op & 7u16
+                let mask = c.fetch16(mut bus)
+
+                if !to_reg {
+                    // Register to Memory
+                    if mode == 4u16 {
+                        // Predecrement -(An): mask bits 0..15 map to A7..A0, D7..D0!
+                        let an = reg.to_u64()
+                        let addr = c.a[an]
+                        for i in 0u16..16u16 {
+                            if (mask & (1u16 << i)) != 0u16 {
+                                addr = addr - step
+                                let r_idx = (15u16 - i).to_u64()
+                                let val = if r_idx >= 8u64 { c.a[r_idx - 8u64] } else { c.d[r_idx] }
+                                if is_long { bus.write32(addr, val) } else { bus.write16(addr, (val & 0xFFFFu32).to_u16()) }
+                                cyc = cyc + 4u32
+                            }
+                        }
+                        c.a[an] = addr
+                    } else {
+                        let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                        let addr = Cpu.ea_addr(ea)
+                        for i in 0u16..16u16 {
+                            if (mask & (1u16 << i)) != 0u16 {
+                                let r_idx = i.to_u64()
+                                let val = if r_idx >= 8u64 { c.a[r_idx - 8u64] } else { c.d[r_idx] }
+                                if is_long { bus.write32(addr, val) } else { bus.write16(addr, (val & 0xFFFFu32).to_u16()) }
+                                addr = addr + step
+                                cyc = cyc + 4u32
+                            }
+                        }
+                    }
+                } else {
+                    // Memory to Register
+                    let an = reg.to_u64()
+                    let addr = if mode == 3u16 {
+                        c.a[an]
+                    } else {
+                        let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                        Cpu.ea_addr(ea)
+                    }
+                    for i in 0u16..16u16 {
+                        if (mask & (1u16 << i)) != 0u16 {
+                            let val = if is_long { bus.read32(addr) } else { sign_ext16(bus.read16(addr).to_u32()) }
+                            let r_idx = i.to_u64()
+                            if r_idx >= 8u64 { c.a[r_idx - 8u64] = val } else { c.d[r_idx] = val }
+                            addr = addr + step
+                            cyc = cyc + 4u32
+                        }
+                    }
+                    if mode == 3u16 {
+                        c.a[an] = addr
+                    }
+                }
+            } else if (op & 0xFFC0u16) == 0x40C0u16 {
+                // MOVE from SR, <ea>
+                // 68000: unprivileged. 68010+: privilege violation in user mode.
+                if c.cpu020 && (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                } else {
+                    let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_W)
+                    c.write_ea(mut bus, ea, SZ_W, c.sr.to_u32())
+                }
+                cyc = 8u32
+            } else if c.cpu020 && (op & 0xFFC0u16) == 0x42C0u16 {
+                // MOVE from CCR, <ea> (68010+)
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_W)
+                c.write_ea(mut bus, ea, SZ_W, (c.sr & 0x001Fu16).to_u32())
+                cyc = 8u32
+            } else if (op & 0xFFC0u16) == 0x44C0u16 {
+                // MOVE <ea>, CCR
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_W)
+                let v = (c.read_ea(mut bus, ea, SZ_W) & 0x001Fu32).to_u16()
+                c.sr = (c.sr & 0xFFE0u16) | v
+                cyc = 12u32
+            } else if (op & 0xFFC0u16) == 0x46C0u16 {
+                // MOVE <ea>, SR
+                if (c.sr & SR_S) == 0u16 {
+                    c.pc = op_pc
+                    c.exception(mut bus, 8u32, .None)
+                } else {
+                    let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_W)
+                    let v = (c.read_ea(mut bus, ea, SZ_W) & 0xFFFFu32).to_u16()
+                    c.set_sr(v)
+                }
+                cyc = 12u32
+            } else if (op & 0xFFC0u16) == 0x4AC0u16 {
+                // TAS <ea> (or ILLEGAL = 0x4AFC)
+                if op == 0x4AFCu16 {
+                    c.exception(mut bus, 4u32, .None)
+                } else {
+                    let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_B)
+                    let v = c.read_ea(mut bus, ea, SZ_B)
+                    c.set_nz_clr_vc(v, SZ_B)
+                    c.write_ea(mut bus, ea, SZ_B, v | 0x80u32)
+                }
+                cyc = 10u32
+            } else {
+                // NEGX (0x40), CLR (0x42), NEG (0x44), NOT (0x46), TST (0x4A)
+                let sub = (op >> 8u16) & 0x0Fu16
+                let sz_bits = (op >> 6u16) & 3u16
+                if sz_bits == 3u16 {
+                    c.illegal_count = c.illegal_count + 1u64
+                    c.last_illegal_op = op
+                    c.last_illegal_pc = op_pc
+                    c.exception(mut bus, 4u32, .None)
+                } else {
+                    let sz = match sz_bits { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                    let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, sz)
+                    match sub {
+                        0u16 => {
+                            let v = c.read_ea(mut bus, ea, sz)
+                            let r = c.alu_subx(v, 0u32, sz)
+                            c.write_ea(mut bus, ea, sz, r)
+                        },
+                        2u16 => {
+                            // CLR: write 0, Z=1, N=V=C=0
+                            c.write_ea(mut bus, ea, sz, 0u32)
+                            c.sr = (c.sr & 0xFFF0u16) | SR_Z
+                        },
+                        4u16 => {
+                            let v = c.read_ea(mut bus, ea, sz)
+                            let r = c.alu_sub(v, 0u32, sz, true)
+                            c.write_ea(mut bus, ea, sz, r)
+                        },
+                        6u16 => {
+                            let v = c.read_ea(mut bus, ea, sz)
+                            let r = (v ^ 0xFFFFFFFFu32) & size_mask(sz)
+                            c.write_ea(mut bus, ea, sz, r)
+                            c.set_nz_clr_vc(r, sz)
+                        },
+                        10u16 => {
+                            let v = c.read_ea(mut bus, ea, sz)
+                            c.set_nz_clr_vc(v, sz)
+                        },
+                        _ => {
+                            c.illegal_count = c.illegal_count + 1u64
+                            c.last_illegal_op = op
+                            c.last_illegal_pc = op_pc
+                            c.exception(mut bus, 4u32, .None)
+                        },
+                    }
+                    cyc = 6u32
+                }
+            }
+        },
+
+        // ============================================================
+        // Group 5: ADDQ, SUBQ, Scc, DBcc
+        // ============================================================
+        5u16 => {
+            let sz_bits = (op >> 6u16) & 3u16
+            let mode = (op >> 3u16) & 7u16
+            let reg = op & 7u16
+            if sz_bits == 3u16 {
+                let cc = (op >> 8u16) & 0x0Fu16
+                if mode == 1u16 {
+                    // DBcc Dn, d16
+                    let base = c.pc
+                    let disp = sign_ext16(c.fetch16(mut bus).to_u32())
+                    if !c.cond(cc) {
+                        let dn = reg.to_u64()
+                        let lo = ((c.d[dn] & 0xFFFFu32) - 1u32) & 0xFFFFu32
+                        c.d[dn] = (c.d[dn] & 0xFFFF0000u32) | lo
+                        if lo != 0xFFFFu32 {
+                            c.pc = base + disp
+                        }
+                    }
+                    cyc = 10u32
+                } else {
+                    // Scc <ea>
+                    let ea = c.resolve_ea(mut bus, mode, reg, SZ_B)
+                    let val: u32 = if c.cond(cc) { 0xFFu32 } else { 0x00u32 }
+                    c.write_ea(mut bus, ea, SZ_B, val)
+                    cyc = 6u32
+                }
+            } else {
+                // ADDQ / SUBQ
+                let sz = match sz_bits { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let raw_q = ((op >> 9u16) & 7u16).to_u32()
+                let q = if raw_q == 0u32 { 8u32 } else { raw_q }
+                let is_sub = (op & 0x0100u16) != 0u16
+                if mode == 1u16 {
+                    // ADDQ/SUBQ to An ALWAYS operates on full 32 bits and sets NO flags!
+                    let an = reg.to_u64()
+                    c.a[an] = if is_sub { c.a[an] - q } else { c.a[an] + q }
+                } else {
+                    let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                    let dst = c.read_ea(mut bus, ea, sz)
+                    let res = if is_sub { c.alu_sub(q, dst, sz, true) } else { c.alu_add(q, dst, sz, true) }
+                    c.write_ea(mut bus, ea, sz, res)
+                }
+                cyc = 6u32
+            }
+        },
+
+        // ============================================================
+        // Group 6: Bcc, BRA, BSR
+        // ============================================================
+        6u16 => {
+            let cc = (op >> 8u16) & 0x0Fu16
+            let base = c.pc
+            let disp8 = (op & 0xFFu16).to_u32()
+            let disp = if disp8 == 0u32 {
+                sign_ext16(c.fetch16(mut bus).to_u32())
+            } else if c.cpu020 && disp8 == 255u32 {
+                c.fetch32(mut bus)
+            } else {
+                sign_ext8(disp8)
+            }
+            if cc == 0u16 {
+                // BRA
+                c.pc = base + disp
+                cyc = 10u32
+            } else if cc == 1u16 {
+                // BSR
+                c.push32(mut bus, c.pc)
+                c.pc = base + disp
+                cyc = 18u32
+            } else {
+                if c.cond(cc) {
+                    c.pc = base + disp
+                    cyc = 10u32
+                } else {
+                    cyc = 8u32
+                }
+            }
+        },
+
+        // ============================================================
+        // Group 7: MOVEQ #d8, Dn
+        // ============================================================
+        7u16 => {
+            let dn = ((op >> 9u16) & 7u16).to_u64()
+            let val = sign_ext8((op & 0xFFu16).to_u32())
+            c.d[dn] = val
+            c.set_nz_clr_vc(val, SZ_L)
+            cyc = 4u32
+        },
+
+        // ============================================================
+        // Group 8: OR, DIVU, DIVS, SBCD
+        // ============================================================
+        8u16 => {
+            let opmode = (op >> 6u16) & 7u16
+            let dn = ((op >> 9u16) & 7u16).to_u64()
+            let mode = (op >> 3u16) & 7u16
+            let reg = op & 7u16
+            if opmode == 3u16 {
+                // DIVU.W <ea>, Dn
+                let ea = c.resolve_ea(mut bus, mode, reg, SZ_W)
+                let divisor = c.read_ea(mut bus, ea, SZ_W) & 0xFFFFu32
+                if divisor == 0u32 {
+                    c.exception(mut bus, 5u32, .None)
+                } else {
+                    let dividend = c.d[dn]
+                    let quot = dividend / divisor
+                    let rem = dividend % divisor
+                    if quot > 0xFFFFu32 {
+                        c.sr = (c.sr & (0xFFFFu16 ^ SR_C)) | SR_V
+                    } else {
+                        c.d[dn] = ((rem & 0xFFFFu32) << 16u32) | (quot & 0xFFFFu32)
+                        c.set_nz_clr_vc(quot, SZ_W)
+                    }
+                }
+                cyc = 100u32
+            } else if opmode == 7u16 {
+                // DIVS.W <ea>, Dn
+                let ea = c.resolve_ea(mut bus, mode, reg, SZ_W)
+                let divisor = sign_ext16(c.read_ea(mut bus, ea, SZ_W)).to_i32()
+                if divisor == 0i32 {
+                    c.exception(mut bus, 5u32, .None)
+                } else {
+                    let dividend = c.d[dn].to_i32()
+                    if dividend == -2147483648i32 && divisor == -1i32 {
+                        c.sr = (c.sr & (0xFFFFu16 ^ SR_C)) | SR_V
+                    } else {
+                        let quot = dividend / divisor
+                        let rem = dividend % divisor
+                        if quot < -32768i32 || quot > 32767i32 {
+                            c.sr = (c.sr & (0xFFFFu16 ^ SR_C)) | SR_V
+                        } else {
+                            let q16 = quot.to_u32() & 0xFFFFu32
+                            let r16 = rem.to_u32() & 0xFFFFu32
+                            c.d[dn] = (r16 << 16u32) | q16
+                            c.set_nz_clr_vc(q16, SZ_W)
+                        }
+                    }
+                }
+                cyc = 110u32
+            } else if opmode == 4u16 && (mode == 0u16 || mode == 1u16) {
+                // SBCD
+                if mode == 0u16 {
+                    let res = c.alu_sbcd(c.d[reg.to_u64()], c.d[dn])
+                    c.d[dn] = (c.d[dn] & 0xFFFFFF00u32) | (res & 0xFFu32)
+                } else {
+                    let sy = reg.to_u64()
+                    c.a[sy] = c.a[sy] - (if sy == 7u64 { 2u32 } else { 1u32 })
+                    c.a[dn] = c.a[dn] - (if dn == 7u64 { 2u32 } else { 1u32 })
+                    let res = c.alu_sbcd(bus.read8(c.a[sy]).to_u32(), bus.read8(c.a[dn]).to_u32())
+                    bus.write8(c.a[dn], (res & 0xFFu32).to_u8())
+                }
+                cyc = 8u32
+            } else {
+                // OR
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let v = c.read_ea(mut bus, ea, sz)
+                let r = (c.d[dn] | v) & size_mask(sz)
+                if (opmode & 4u16) == 0u16 {
+                    let m = size_mask(sz)
+                    c.d[dn] = (c.d[dn] & (0xFFFFFFFFu32 ^ m)) | r
+                } else {
+                    c.write_ea(mut bus, ea, sz, r)
+                }
+                c.set_nz_clr_vc(r, sz)
+                cyc = 6u32
+            }
+        },
+
+        // ============================================================
+        // Group 9: SUB, SUBA, SUBX
+        // ============================================================
+        9u16 => {
+            let opmode = (op >> 6u16) & 7u16
+            let rx = ((op >> 9u16) & 7u16).to_u64()
+            let mode = (op >> 3u16) & 7u16
+            let reg = op & 7u16
+            if opmode == 3u16 || opmode == 7u16 {
+                // SUBA.W / SUBA.L (NO flags modified)
+                let sz = if opmode == 3u16 { SZ_W } else { SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let raw = c.read_ea(mut bus, ea, sz)
+                let src = if sz == SZ_W { sign_ext16(raw) } else { raw }
+                c.a[rx] = c.a[rx] - src
+                cyc = 8u32
+            } else if (opmode & 4u16) != 0u16 && (mode == 0u16 || mode == 1u16) {
+                // SUBX
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ry = reg.to_u64()
+                if mode == 0u16 {
+                    let r = c.alu_subx(c.d[ry], c.d[rx], sz)
+                    let m = size_mask(sz)
+                    c.d[rx] = (c.d[rx] & (0xFFFFFFFFu32 ^ m)) | (r & m)
+                } else {
+                    let step_y: u32 = if sz == SZ_B && ry == 7u64 { 2u32 } else { sz.to_u32() }
+                    let step_x: u32 = if sz == SZ_B && rx == 7u64 { 2u32 } else { sz.to_u32() }
+                    c.a[ry] = c.a[ry] - step_y
+                    c.a[rx] = c.a[rx] - step_x
+                    let sv = c.read_ea(mut bus, .Mem(c.a[ry]), sz)
+                    let dv = c.read_ea(mut bus, .Mem(c.a[rx]), sz)
+                    let r = c.alu_subx(sv, dv, sz)
+                    c.write_ea(mut bus, .Mem(c.a[rx]), sz, r)
+                }
+                cyc = 8u32
+            } else {
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let v = c.read_ea(mut bus, ea, sz)
+                if (opmode & 4u16) == 0u16 {
+                    let r = c.alu_sub(v, c.d[rx], sz, true)
+                    let m = size_mask(sz)
+                    c.d[rx] = (c.d[rx] & (0xFFFFFFFFu32 ^ m)) | (r & m)
+                } else {
+                    let r = c.alu_sub(c.d[rx], v, sz, true)
+                    c.write_ea(mut bus, ea, sz, r)
+                }
+                cyc = 6u32
+            }
+        },
+
+        // ============================================================
+        // Group 10 (0xA): Line-A Emulator Exception (or BloodKick ROM trap)
+        // ============================================================
+        10u16 => {
+            if bus.bloodkick && op_pc >= 0x00F80000u32 && op_pc < 0x01000000u32 {
+                cyc = bloodkick_trap(op & 0x0FFFu16, mut c, mut bus)
+            } else {
+                c.pc = op_pc
+                c.exception(mut bus, 10u32, .None)
+            }
+        },
+
+        // ============================================================
+        // Group 11 (0xB): CMP, CMPA, CMPM, EOR
+        // ============================================================
+        11u16 => {
+            let opmode = (op >> 6u16) & 7u16
+            let rx = ((op >> 9u16) & 7u16).to_u64()
+            let mode = (op >> 3u16) & 7u16
+            let reg = op & 7u16
+            if opmode == 3u16 || opmode == 7u16 {
+                // CMPA.W / CMPA.L (always 32-bit comparison, no X change)
+                let sz = if opmode == 3u16 { SZ_W } else { SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let raw = c.read_ea(mut bus, ea, sz)
+                let src = if sz == SZ_W { sign_ext16(raw) } else { raw }
+                let _ = c.alu_sub(src, c.a[rx], SZ_L, false)
+                cyc = 6u32
+            } else if (opmode & 4u16) == 0u16 {
+                // CMP <ea>, Dn
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let v = c.read_ea(mut bus, ea, sz)
+                let _ = c.alu_sub(v, c.d[rx], sz, false)
+                cyc = 6u32
+            } else if mode == 1u16 {
+                // CMPM (Ay)+, (Ax)+
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ry = reg.to_u64()
+                let step_y: u32 = if sz == SZ_B && ry == 7u64 { 2u32 } else { sz.to_u32() }
+                let step_x: u32 = if sz == SZ_B && rx == 7u64 { 2u32 } else { sz.to_u32() }
+                let sv = c.read_ea(mut bus, .Mem(c.a[ry]), sz)
+                c.a[ry] = c.a[ry] + step_y
+                let dv = c.read_ea(mut bus, .Mem(c.a[rx]), sz)
+                c.a[rx] = c.a[rx] + step_x
+                let _ = c.alu_sub(sv, dv, sz, false)
+                cyc = 12u32
+            } else {
+                // EOR Dn, <ea>
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let v = c.read_ea(mut bus, ea, sz)
+                let r = (v ^ c.d[rx]) & size_mask(sz)
+                c.write_ea(mut bus, ea, sz, r)
+                c.set_nz_clr_vc(r, sz)
+                cyc = 6u32
+            }
+        },
+
+        // ============================================================
+        // Group 12 (0xC): AND, MULU, MULS, ABCD, EXG
+        // ============================================================
+        12u16 => {
+            let opmode = (op >> 6u16) & 7u16
+            let rx = ((op >> 9u16) & 7u16).to_u64()
+            let mode = (op >> 3u16) & 7u16
+            let reg = op & 7u16
+            if opmode == 3u16 {
+                // MULU.W <ea>, Dn
+                let ea = c.resolve_ea(mut bus, mode, reg, SZ_W)
+                let src = c.read_ea(mut bus, ea, SZ_W) & 0xFFFFu32
+                let dst = c.d[rx] & 0xFFFFu32
+                let r = src * dst
+                c.d[rx] = r
+                c.set_nz_clr_vc(r, SZ_L)
+                cyc = 50u32
+            } else if opmode == 7u16 {
+                // MULS.W <ea>, Dn
+                let ea = c.resolve_ea(mut bus, mode, reg, SZ_W)
+                let src = sign_ext16(c.read_ea(mut bus, ea, SZ_W)).to_i32()
+                let dst = sign_ext16(c.d[rx]).to_i32()
+                let r = (src * dst).to_u32()
+                c.d[rx] = r
+                c.set_nz_clr_vc(r, SZ_L)
+                cyc = 54u32
+            } else if opmode == 4u16 && (mode == 0u16 || mode == 1u16) {
+                // ABCD
+                if mode == 0u16 {
+                    let res = c.alu_abcd(c.d[reg.to_u64()], c.d[rx])
+                    c.d[rx] = (c.d[rx] & 0xFFFFFF00u32) | (res & 0xFFu32)
+                } else {
+                    let sy = reg.to_u64()
+                    c.a[sy] = c.a[sy] - (if sy == 7u64 { 2u32 } else { 1u32 })
+                    c.a[rx] = c.a[rx] - (if rx == 7u64 { 2u32 } else { 1u32 })
+                    let res = c.alu_abcd(bus.read8(c.a[sy]).to_u32(), bus.read8(c.a[rx]).to_u32())
+                    bus.write8(c.a[rx], (res & 0xFFu32).to_u8())
+                }
+                cyc = 8u32
+            } else if (opmode == 5u16 && (mode == 0u16 || mode == 1u16)) || (opmode == 6u16 && mode == 1u16) {
+                // EXG
+                let ry = reg.to_u64()
+                if opmode == 5u16 && mode == 0u16 {
+                    let tmp = c.d[rx]; c.d[rx] = c.d[ry]; c.d[ry] = tmp
+                } else if opmode == 5u16 && mode == 1u16 {
+                    let tmp = c.a[rx]; c.a[rx] = c.a[ry]; c.a[ry] = tmp
+                } else {
+                    let tmp = c.d[rx]; c.d[rx] = c.a[ry]; c.a[ry] = tmp
+                }
+                cyc = 6u32
+            } else {
+                // AND
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let v = c.read_ea(mut bus, ea, sz)
+                let r = (c.d[rx] & v) & size_mask(sz)
+                if (opmode & 4u16) == 0u16 {
+                    let m = size_mask(sz)
+                    c.d[rx] = (c.d[rx] & (0xFFFFFFFFu32 ^ m)) | r
+                } else {
+                    c.write_ea(mut bus, ea, sz, r)
+                }
+                c.set_nz_clr_vc(r, sz)
+                cyc = 6u32
+            }
+        },
+
+        // ============================================================
+        // Group 13 (0xD): ADD, ADDA, ADDX
+        // ============================================================
+        13u16 => {
+            let opmode = (op >> 6u16) & 7u16
+            let rx = ((op >> 9u16) & 7u16).to_u64()
+            let mode = (op >> 3u16) & 7u16
+            let reg = op & 7u16
+            if opmode == 3u16 || opmode == 7u16 {
+                // ADDA.W / ADDA.L (NO flags modified)
+                let sz = if opmode == 3u16 { SZ_W } else { SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let raw = c.read_ea(mut bus, ea, sz)
+                let src = if sz == SZ_W { sign_ext16(raw) } else { raw }
+                c.a[rx] = c.a[rx] + src
+                cyc = 8u32
+            } else if (opmode & 4u16) != 0u16 && (mode == 0u16 || mode == 1u16) {
+                // ADDX
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ry = reg.to_u64()
+                if mode == 0u16 {
+                    let r = c.alu_addx(c.d[ry], c.d[rx], sz)
+                    let m = size_mask(sz)
+                    c.d[rx] = (c.d[rx] & (0xFFFFFFFFu32 ^ m)) | (r & m)
+                } else {
+                    let step_y: u32 = if sz == SZ_B && ry == 7u64 { 2u32 } else { sz.to_u32() }
+                    let step_x: u32 = if sz == SZ_B && rx == 7u64 { 2u32 } else { sz.to_u32() }
+                    c.a[ry] = c.a[ry] - step_y
+                    c.a[rx] = c.a[rx] - step_x
+                    let sv = c.read_ea(mut bus, .Mem(c.a[ry]), sz)
+                    let dv = c.read_ea(mut bus, .Mem(c.a[rx]), sz)
+                    let r = c.alu_addx(sv, dv, sz)
+                    c.write_ea(mut bus, .Mem(c.a[rx]), sz, r)
+                }
+                cyc = 8u32
+            } else {
+                let sz = match opmode & 3u16 { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let ea = c.resolve_ea(mut bus, mode, reg, sz)
+                let v = c.read_ea(mut bus, ea, sz)
+                if (opmode & 4u16) == 0u16 {
+                    let r = c.alu_add(v, c.d[rx], sz, true)
+                    let m = size_mask(sz)
+                    c.d[rx] = (c.d[rx] & (0xFFFFFFFFu32 ^ m)) | (r & m)
+                } else {
+                    let r = c.alu_add(c.d[rx], v, sz, true)
+                    c.write_ea(mut bus, ea, sz, r)
+                }
+                cyc = 6u32
+            }
+        },
+
+        // ============================================================
+        // Group 14 (0xE): Shift & Rotate (ASL/ASR/LSL/LSR/ROXL/ROXR/ROL/ROR)
+        // ============================================================
+        14u16 => {
+            let sz_bits = (op >> 6u16) & 3u16
+            let dir_left = (op & 0x0100u16) != 0u16
+            if sz_bits == 3u16 && c.cpu020 && (op & 0x0800u16) != 0u16 {
+                cyc = c.bitfield(mut bus, op)
+            } else if sz_bits == 3u16 {
+                // Memory shift (1 bit, word size)
+                let kind = (op >> 9u16) & 3u16
+                let ea = c.resolve_ea(mut bus, (op >> 3u16) & 7u16, op & 7u16, SZ_W)
+                let v = c.read_ea(mut bus, ea, SZ_W)
+                let r = c.do_shift(kind, dir_left, v, 1u32, SZ_W)
+                c.write_ea(mut bus, ea, SZ_W, r)
+                cyc = 10u32
+            } else {
+                // Register shift
+                let sz = match sz_bits { 0u16 => SZ_B, 1u16 => SZ_W, _ => SZ_L }
+                let kind = (op >> 3u16) & 3u16
+                let dn = (op & 7u16).to_u64()
+                let is_reg_cnt = (op & 0x0020u16) != 0u16
+                let raw_c = ((op >> 9u16) & 7u16).to_u32()
+                let count = if is_reg_cnt {
+                    c.d[raw_c.to_u64()] & 63u32
+                } else {
+                    if raw_c == 0u32 { 8u32 } else { raw_c }
+                }
+                let r = c.do_shift(kind, dir_left, c.d[dn], count, sz)
+                let m = size_mask(sz)
+                c.d[dn] = (c.d[dn] & (0xFFFFFFFFu32 ^ m)) | (r & m)
+                cyc = 6u32 + count * 2u32
+            }
+        },
+
+        // ============================================================
+        // Group 15 (0xF): Line-F Emulator Exception (vector 11)
+        // ============================================================
+        _ => {
+            c.pc = op_pc
+            c.linef_count = c.linef_count + 1u64
+            c.linef_op = op
+            c.linef_pc = op_pc
+            c.exception(mut bus, 11u32, .None)
+        },
+    }
+
+    c.cycles = c.cycles + cyc.to_u64()
+    cyc
+}

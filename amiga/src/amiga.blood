@@ -1,0 +1,825 @@
+namespace sebday_amiga
+
+// sebday.dev homepage island: BloodBench release 3.1b desktop + live BloodKick
+// 40.68 A1200 screen-flip, hosted entirely in blood-web (zero user JS).
+
+pub const APP_WEB_ABOUT: u8 = 5u8
+pub const APP_WEB_SKID: u8 = 6u8
+pub const APP_WEB_GALAGA: u8 = 7u8
+pub const APP_WEB_ZEE: u8 = 8u8
+
+pub const MODE_BENCH: u8 = 0u8
+pub const MODE_KICK: u8 = 1u8
+pub const MODE_SHED: u8 = 2u8
+pub const MODE_SKID: u8 = 3u8
+pub const MODE_GALAGA: u8 = 4u8
+pub const MODE_ZEE: u8 = 5u8
+
+const TEX_W: u32 = 640u32
+const TEX_H: u32 = 256u32
+const PROG_SHARP: u32 = 1u32
+const PROG_CRT: u32 = 2u32
+const PROG_HD: u32 = 3u32
+const TEX_ID: u32 = 1u32
+const SND_CLICK: u32 = 1u32
+const SND_PAULA_BASE: u32 = 20u32
+const VOICE_CLICK: u32 = 1u32
+const VOICE_PAULA: u32 = 2u32
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct PostDoc {
+    pub title: str = ""
+    pub url: str = ""
+    pub body: str = ""
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Props {
+    pub posts: Vec<PostDoc> = []
+    pub about: str = ""
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct State {
+    pub os_handle: u64 = 0u64
+    pub emu_handle: u64 = 0u64
+    pub rgba_handle: u64 = 0u64
+    pub gpu_inited: bool = false
+    pub tex_linear: bool = false
+    pub aud_inited: bool = false
+    pub muted: bool = false
+    pub shader_id: u8 = 1u8
+    pub mode: u8 = 0u8
+    pub tick: u64 = 0u64
+    pub cv_w: f32 = 1280.0f32
+    pub cv_h: f32 = 960.0f32
+    pub cv_l: f32 = 0.0f32
+    pub cv_t: f32 = 0.0f32
+    pub mx: i32 = 320i32
+    pub my: i32 = 128i32
+    pub lmb: bool = false
+    pub rmb: bool = false
+    pub last_cx: f32 = 0.0f32
+    pub last_cy: f32 = 0.0f32
+    pub last_click_tick: u64 = 0u64
+    pub last_app: u8 = 0u8
+    pub paula_slot: u32 = 0u32
+    pub about: str = ""
+    pub boot_done: bool = false
+}
+
+pub enum Msg {
+    Tick
+    Resize(f32, f32, f32, f32)
+    PtrMove(f32, f32)
+    PtrDown(f32, f32, u8)
+    PtrUp(u8)
+    Key(str, bool, bool)
+    FlipBack
+    UnlockAudio
+}
+
+fn clone_posts(posts: Vec<PostDoc>) -> Vec<PostDoc> {
+    let out: Vec<PostDoc> = []
+    for i in 0u64..posts.len() {
+        out.push(PostDoc {
+            title: posts[i].title.clone(),
+            url: posts[i].url.clone(),
+            body: posts[i].body.clone(),
+        })
+    }
+    out
+}
+
+fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
+    os.shader_id = amigabos.SHADER_CRT
+    for i in 0u64..posts.len() {
+        os.vfs.add_post(posts[i].title.clone(), posts[i].url.clone(), posts[i].body.clone())
+    }
+    let about_body = if about.len() > 0u64 { about.clone() } else { amigabos.default_about_text() }
+    os.vfs.entries.push(amigabos.VfsEntry {
+        volume: "SYS:",
+        name: "About Seb",
+        kind: amigabos.ENTRY_FILE,
+        icon: amigabos.ICON_ABOUT,
+        app_id: APP_WEB_ABOUT,
+        slug: "/about/",
+        content: about_body,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 400i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
+        volume: "", app_id: APP_WEB_ABOUT, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 400i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
+        volume: "", app_id: amigabos.APP_SHED, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 400i32, y: 112i32, kind: amigabos.ICON_GAME, label: "Skidmarks",
+        volume: "", app_id: APP_WEB_SKID, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 520i32, y: 28i32, kind: amigabos.ICON_GAME, label: "Galaga",
+        volume: "", app_id: APP_WEB_GALAGA, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 520i32, y: 70i32, kind: amigabos.ICON_GAME, label: "Zeewolf",
+        volume: "", app_id: APP_WEB_ZEE, selected: false,
+    })
+}
+
+fn make_os(posts: Vec<PostDoc>, about: str) -> amigabos.AmigaBos {
+    let os = amigabos.AmigaBos.new()
+    populate_web_os(mut os, posts, about)
+    os
+}
+
+priv fn ensure_os(mut s: State) {
+    if s.os_handle != 0u64 { return }
+    let os = make_os([], s.about.clone())
+    s.os_handle = match std.hot.try_box_new(move os) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+priv fn ensure_rgba(mut s: State) {
+    if s.rgba_handle != 0u64 { return }
+    let fb = Vec.filled<u8>(TEX_W.to_u64() * TEX_H.to_u64() * 4u64, 255u8)
+    s.rgba_handle = match std.hot.try_box_new(move fb) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+priv fn ensure_emu(mut s: State) {
+    if s.emu_handle != 0u64 { return }
+    let emu = amiga_core.Amiga.new_bloodkick()
+    s.emu_handle = match std.hot.try_box_new(move emu) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+fn pack_fb(fb: [u32], mut rgba: Vec<u8>) {
+    let n = TEX_W.to_u64() * TEX_H.to_u64()
+    let i = 0u64
+    while i < n {
+        let px = if i < fb.len() { fb[i] } else { 0xFF000000u32 }
+        let o = i * 4u64
+        rgba[o] = ((px >> 16u32) & 255u32).to_u8()
+        rgba[o + 1u64] = ((px >> 8u32) & 255u32).to_u8()
+        rgba[o + 2u64] = (px & 255u32).to_u8()
+        rgba[o + 3u64] = 255u8
+        i += 1u64
+    }
+}
+
+fn floppy_click_pcm() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0u64..220u64 {
+        let env = (220i32 - i.to_i32()) * 32i32
+        let s: i32 = if ((i / 6u64) & 1u64) == 0u64 { env } else { 0i32 - env }
+        let v = s.to_f32() / 32768.0f32
+        out.push(v)
+        out.push(v)
+    }
+    out
+}
+
+fn i16_to_f32_stereo(samples: [i16]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(samples.len())
+    for i in 0u64..samples.len() {
+        out.push(samples[i].to_f32() / 32768.0f32)
+    }
+    out
+}
+
+fn map_ptr(s: State, cx: f32, cy: f32) -> (i32, i32) {
+    let w = if s.cv_w < 1.0f32 { 640.0f32 } else { s.cv_w }
+    let h = if s.cv_h < 1.0f32 { 512.0f32 } else { s.cv_h }
+    let lx = cx - s.cv_l
+    let ly = cy - s.cv_t
+    let x = (lx / w * 640.0f32).to_i32()
+    let y = (ly / h * 256.0f32).to_i32()
+    let mx = if x < 0i32 { 0i32 } else if x > 639i32 { 639i32 } else { x }
+    let my = if y < 0i32 { 0i32 } else if y > 255i32 { 255i32 } else { y }
+    (mx, my)
+}
+
+fn overlay_mode(mode: u8) -> bool {
+    mode == MODE_SHED || mode == MODE_SKID || mode == MODE_GALAGA || mode == MODE_ZEE
+}
+
+fn overlay_url(mode: u8) -> str {
+    if mode == MODE_SHED { "/embed/shed/" }
+    else if mode == MODE_SKID { "/embed/skidmarks/" }
+    else if mode == MODE_GALAGA { "/embed/galaga/" }
+    else if mode == MODE_ZEE { "/embed/zeewolf/" }
+    else { "" }
+}
+
+fn overlay_title(mode: u8) -> str {
+    if mode == MODE_SHED { "3D Shed" }
+    else if mode == MODE_SKID { "Skidmarks" }
+    else if mode == MODE_GALAGA { "Deluxe Galaga" }
+    else if mode == MODE_ZEE { "Zeewolf" }
+    else if mode == MODE_KICK { "BloodKick 40.68" }
+    else { "BloodBench" }
+}
+
+fn hit_web_icon(os: amigabos.AmigaBos, mx: i32, my: i32) -> u8 {
+    for i in 0u64..os.icons.len() {
+        let ic = os.icons[i]
+        if mx >= ic.x - 16i32 && mx < ic.x + 60i32 && my >= ic.y && my < ic.y + 36i32 {
+            return ic.app_id
+        }
+    }
+    0u8
+}
+
+fn apply_web_icon(mut s: State, app_id: u8) {
+    if app_id == APP_WEB_ABOUT {
+        if s.os_handle == 0u64 { return }
+        let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+        let body = if s.about.len() > 0u64 { s.about.clone() } else { amigabos.default_about_text() }
+        os.open_text("About Seb", "/about/", body)
+        let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+    } else if app_id == APP_WEB_SKID {
+        s.mode = MODE_SKID
+        s.gpu_inited = false
+    } else if app_id == APP_WEB_GALAGA {
+        s.mode = MODE_GALAGA
+        s.gpu_inited = false
+    } else if app_id == APP_WEB_ZEE {
+        s.mode = MODE_ZEE
+        s.gpu_inited = false
+    }
+}
+
+fn handle_os_actions(mut s: State, acts: Vec<amigabos.OsAction>, mut cmds: web.Cmds<Msg>) {
+    let aud = web.AudioBuf.new()
+    for i in 0u64..acts.len() {
+        match acts[i] {
+            .SetShader(sh) => { s.shader_id = sh },
+            .SetMuted(m) => {
+                s.muted = m
+                aud.set_muted(m)
+            },
+            .FloppyClick => {
+                if !s.muted {
+                    if !s.aud_inited {
+                        s.aud_inited = true
+                        aud.unlock()
+                        aud.set_master_gain(0.55f32)
+                        aud.load_pcm_f32(SND_CLICK, 11025u32, 2u16, floppy_click_pcm().view_of())
+                    }
+                    aud.play(SND_CLICK, VOICE_CLICK, 0.7f32, 1.0f32, 0.0f32, false, 0.0f32)
+                }
+            },
+            .OpenShed => {
+                s.mode = MODE_SHED
+                s.gpu_inited = false
+            },
+            .FlipScreen => {
+                ensure_emu(mut s)
+                s.mode = MODE_KICK
+            },
+            .BootAdf(_) => {
+                ensure_emu(mut s)
+                s.mode = MODE_KICK
+            },
+            .ColdBoot => {},
+            .SetRom(_) => {},
+            .OpenReader(_) => {},
+            .None => {},
+        }
+    }
+    if !aud.is_empty() {
+        cmds.audio(aud.to_vec())
+    }
+}
+
+fn ascii_from_key(key: str, shift: bool) -> u8 {
+    if key == "Enter" { return 13u8 }
+    if key == "Backspace" { return 8u8 }
+    if key == "ArrowUp" { return 1u8 }
+    if key == "ArrowDown" { return 2u8 }
+    if key == " " || key == "Spacebar" { return 32u8 }
+    if key.len() != 1u64 { return 0u8 }
+    let c = key.byte(0u64)
+    if c >= 65u8 && c <= 90u8 {
+        return if shift { c } else { c + 32u8 }
+    }
+    if c >= 97u8 && c <= 122u8 {
+        return if shift { c - 32u8 } else { c }
+    }
+    if shift {
+        if c == 49u8 { return 33u8 }
+        if c == 50u8 { return 64u8 }
+        if c == 51u8 { return 35u8 }
+        if c == 52u8 { return 36u8 }
+        if c == 53u8 { return 37u8 }
+        if c == 54u8 { return 94u8 }
+        if c == 55u8 { return 38u8 }
+        if c == 56u8 { return 42u8 }
+        if c == 57u8 { return 40u8 }
+        if c == 48u8 { return 41u8 }
+        if c == 45u8 { return 95u8 }
+        if c == 61u8 { return 43u8 }
+        if c == 91u8 { return 123u8 }
+        if c == 93u8 { return 125u8 }
+        if c == 59u8 { return 58u8 }
+        if c == 39u8 { return 34u8 }
+        if c == 44u8 { return 60u8 }
+        if c == 46u8 { return 62u8 }
+        if c == 47u8 { return 63u8 }
+        if c == 92u8 { return 124u8 }
+        if c == 96u8 { return 126u8 }
+    }
+    if c >= 32u8 && c <= 126u8 { return c }
+    0u8
+}
+
+fn amiga_raw_from_key(key: str) -> u8 {
+    if key == "Escape" { return 0x45u8 }
+    if key == "F9" { return 0x58u8 }
+    if key == "F5" { return 0x54u8 }
+    if key == "F6" { return 0x55u8 }
+    if key == " " || key == "Spacebar" { return 0x40u8 }
+    if key == "Enter" { return 0x44u8 }
+    if key == "Backspace" { return 0x41u8 }
+    if key == "ArrowUp" { return 0x4Cu8 }
+    if key == "ArrowDown" { return 0x4Du8 }
+    if key == "ArrowLeft" { return 0x4Fu8 }
+    if key == "ArrowRight" { return 0x4Eu8 }
+    if key == "Tab" { return 0x42u8 }
+    if key.len() != 1u64 { return 0xFFu8 }
+    let c = key.byte(0u64)
+    let u = if c >= 97u8 && c <= 122u8 { c - 32u8 } else { c }
+    if u == 49u8 { return 0x01u8 }
+    if u == 50u8 { return 0x02u8 }
+    if u == 51u8 { return 0x03u8 }
+    if u == 52u8 { return 0x04u8 }
+    if u == 53u8 { return 0x05u8 }
+    if u == 54u8 { return 0x06u8 }
+    if u == 55u8 { return 0x07u8 }
+    if u == 56u8 { return 0x08u8 }
+    if u == 57u8 { return 0x09u8 }
+    if u == 48u8 { return 0x0Au8 }
+    if u == 81u8 { return 0x10u8 }
+    if u == 87u8 { return 0x11u8 }
+    if u == 69u8 { return 0x12u8 }
+    if u == 82u8 { return 0x13u8 }
+    if u == 84u8 { return 0x14u8 }
+    if u == 89u8 { return 0x15u8 }
+    if u == 85u8 { return 0x16u8 }
+    if u == 73u8 { return 0x17u8 }
+    if u == 79u8 { return 0x18u8 }
+    if u == 80u8 { return 0x19u8 }
+    if u == 65u8 { return 0x20u8 }
+    if u == 83u8 { return 0x21u8 }
+    if u == 68u8 { return 0x22u8 }
+    if u == 70u8 { return 0x23u8 }
+    if u == 71u8 { return 0x24u8 }
+    if u == 72u8 { return 0x25u8 }
+    if u == 74u8 { return 0x26u8 }
+    if u == 75u8 { return 0x27u8 }
+    if u == 76u8 { return 0x28u8 }
+    if u == 90u8 { return 0x31u8 }
+    if u == 88u8 { return 0x32u8 }
+    if u == 67u8 { return 0x33u8 }
+    if u == 86u8 { return 0x34u8 }
+    if u == 66u8 { return 0x35u8 }
+    if u == 78u8 { return 0x36u8 }
+    if u == 77u8 { return 0x37u8 }
+    0xFFu8
+}
+
+fn shader_linear(id: u8) -> bool {
+    id != amigabos.SHADER_SHARP
+}
+
+fn present_fb(mut s: State, fb: [u32], mut cmds: web.Cmds<Msg>) {
+    ensure_rgba(mut s)
+    if s.rgba_handle == 0u64 { return }
+    let .Some(rgba) = std.hot.try_box_take<Vec<u8>>(s.rgba_handle) else { return }
+    pack_fb(fb, mut rgba)
+    let g = web.GpuBuf.new()
+    let linear = shader_linear(s.shader_id)
+    let css_w = if s.cv_w < 1.0f32 { 640.0f32 } else { s.cv_w }
+    let css_h = if s.cv_h < 1.0f32 { 512.0f32 } else { s.cv_h }
+    if !s.gpu_inited {
+        s.gpu_inited = true
+        s.tex_linear = linear
+        g.resize(css_w, css_h, 1.0f32)
+        g.create_frag_program(PROG_SHARP, SHARP_FRAG)
+        g.create_frag_program(PROG_CRT, CRT_FRAG)
+        g.create_frag_program(PROG_HD, HD_FRAG)
+        g.create_texture_rgba(TEX_ID, TEX_W, TEX_H, rgba.view_of(), linear, false)
+    } else {
+        g.resize(css_w, css_h, 1.0f32)
+        if linear != s.tex_linear {
+            s.tex_linear = linear
+            g.create_texture_rgba(TEX_ID, TEX_W, TEX_H, rgba.view_of(), linear, false)
+        } else {
+            g.update_texture_rgba(TEX_ID, TEX_W, TEX_H, rgba.view_of())
+        }
+    }
+    let prog = if s.shader_id == amigabos.SHADER_CRT {
+        PROG_CRT
+    } else if s.shader_id == amigabos.SHADER_HD {
+        PROG_HD
+    } else {
+        PROG_SHARP
+    }
+    g.use_program(prog)
+    g.bind_texture(0u32, TEX_ID, "u_tex")
+    if prog != PROG_SHARP {
+        g.uniform_2f("u_texsize", 640.0f32, 256.0f32)
+    }
+    if prog == PROG_CRT {
+        g.uniform_2f("u_viewsize", css_w, css_h)
+    }
+    g.draw_fullscreen()
+    cmds.gpu("#amiga-cv", g.to_vec())
+    let _ = std.hot.try_box_put<Vec<u8>>(s.rgba_handle, move rgba)
+}
+
+fn step_bench(mut s: State, mut cmds: web.Cmds<Msg>) {
+    ensure_os(mut s)
+    if s.os_handle == 0u64 { return }
+    let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+    os.step()
+    let acts = os.take_actions()
+    os.render()
+    s.shader_id = os.shader_id
+    s.muted = os.muted
+    s.boot_done = os.booted
+    present_fb(mut s, os.fb.view_of(), mut cmds)
+    let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+    handle_os_actions(mut s, acts, mut cmds)
+}
+
+fn step_kick(mut s: State, mut cmds: web.Cmds<Msg>) {
+    ensure_emu(mut s)
+    if s.emu_handle == 0u64 { return }
+    let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return }
+    emu.set_mouse(0i32, 0i32, s.lmb, s.rmb)
+    emu.run_frame()
+    let samples = emu.mix_audio()
+    present_fb(mut s, emu.bus.custom.fb.view_of(), mut cmds)
+    let _ = std.hot.try_box_put<amiga_core.Amiga>(s.emu_handle, move emu)
+    if !s.muted && samples.len() > 0u64 {
+        let aud = web.AudioBuf.new()
+        if !s.aud_inited {
+            s.aud_inited = true
+            aud.unlock()
+            aud.set_master_gain(0.55f32)
+        }
+        let slot = SND_PAULA_BASE + (s.paula_slot % 6u32)
+        if s.paula_slot >= 6u32 {
+            aud.unload(slot)
+        }
+        s.paula_slot += 1u32
+        aud.load_pcm_f32(slot, 44100u32, 2u16, i16_to_f32_stereo(samples.view_of()).view_of())
+        aud.play(slot, VOICE_PAULA, 0.55f32, 1.0f32, 0.0f32, false, 0.0f32)
+        cmds.audio(aud.to_vec())
+    }
+}
+
+pub fn init(move p: Props) -> State {
+    let about = if p.about.len() > 0u64 { p.about.clone() } else { amigabos.default_about_text() }
+    let os = make_os(clone_posts(p.posts), about.clone())
+    let handle = match std.hot.try_box_new(move os) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+    State {
+        os_handle: handle,
+        emu_handle: 0u64,
+        rgba_handle: 0u64,
+        gpu_inited: false,
+        tex_linear: false,
+        aud_inited: false,
+        muted: false,
+        shader_id: amigabos.SHADER_CRT,
+        mode: MODE_BENCH,
+        tick: 0u64,
+        cv_w: 1280.0f32,
+        cv_h: 960.0f32,
+        cv_l: 0.0f32,
+        cv_t: 0.0f32,
+        mx: 320i32,
+        my: 128i32,
+        lmb: false,
+        rmb: false,
+        last_cx: 0.0f32,
+        last_cy: 0.0f32,
+        last_click_tick: 0u64,
+        last_app: 0u8,
+        paula_slot: 0u32,
+        about: about,
+        boot_done: false,
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    match move msg {
+        .Tick => {
+            s.tick += 1u64
+            if s.mode == MODE_BENCH {
+                step_bench(mut s, mut cmds)
+            } else if s.mode == MODE_KICK {
+                step_kick(mut s, mut cmds)
+            } else {
+                cmds.skip_draw()
+            }
+        },
+        .Resize(w, h, l, t) => {
+            if w > 1.0f32 { s.cv_w = w }
+            if h > 1.0f32 { s.cv_h = h }
+            s.cv_l = l
+            s.cv_t = t
+            cmds.skip_draw()
+        },
+        .PtrMove(cx, cy) => {
+            s.last_cx = cx
+            s.last_cy = cy
+            let (mx, my) = map_ptr(s, cx, cy)
+            let dx = mx - s.mx
+            let dy = my - s.my
+            s.mx = mx
+            s.my = my
+            if s.mode == MODE_BENCH {
+                ensure_os(mut s)
+                if s.os_handle != 0u64 {
+                    let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                    os.on_pointer_move(mx, my)
+                    let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                }
+            } else if s.mode == MODE_KICK && s.emu_handle != 0u64 {
+                let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return }
+                emu.set_mouse(dx, dy, s.lmb, s.rmb)
+                let _ = std.hot.try_box_put<amiga_core.Amiga>(s.emu_handle, move emu)
+            }
+            cmds.skip_draw()
+        },
+        .PtrDown(cx, cy, button) => {
+            s.last_cx = cx
+            s.last_cy = cy
+            let (mx, my) = map_ptr(s, cx, cy)
+            s.mx = mx
+            s.my = my
+            if button == 0u8 { s.lmb = true }
+            if button == 2u8 { s.rmb = true }
+            let aud = web.AudioBuf.new()
+            aud.unlock()
+            cmds.audio(aud.to_vec())
+            if s.mode == MODE_KICK {
+                if mx >= 616i32 && my < 11i32 {
+                    s.mode = MODE_BENCH
+                }
+            } else if s.mode == MODE_BENCH {
+                ensure_os(mut s)
+                if s.os_handle != 0u64 {
+                    let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                    let app = hit_web_icon(os, mx, my)
+                    os.on_pointer_down(mx, my, button)
+                    let acts = os.take_actions()
+                    let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                    handle_os_actions(mut s, acts, mut cmds)
+                    if button == 0u8 && app != 0u8 {
+                        let dbl = s.last_app == app && (s.tick - s.last_click_tick) < 26u64
+                        s.last_app = app
+                        s.last_click_tick = s.tick
+                        if dbl {
+                            apply_web_icon(mut s, app)
+                            s.last_app = 0u8
+                        }
+                    }
+                }
+            }
+        },
+        .PtrUp(button) => {
+            if button == 0u8 { s.lmb = false }
+            if button == 2u8 { s.rmb = false }
+            if s.mode == MODE_BENCH && s.os_handle != 0u64 {
+                let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                os.on_pointer_up(button)
+                let acts = os.take_actions()
+                let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                handle_os_actions(mut s, acts, mut cmds)
+            }
+        },
+        .Key(key, shift, down) => {
+            if !down {
+                cmds.skip_draw()
+                return
+            }
+            if key == "Escape" || key == "F9" {
+                if s.mode != MODE_BENCH {
+                    if overlay_mode(s.mode) { s.gpu_inited = false }
+                    s.mode = MODE_BENCH
+                    return
+                }
+            }
+            if s.mode == MODE_BENCH {
+                ensure_os(mut s)
+                if s.os_handle != 0u64 {
+                    let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                    if key == "F9" {
+                        let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                        ensure_emu(mut s)
+                        s.mode = MODE_KICK
+                        return
+                    }
+                    let ch = ascii_from_key(key, shift)
+                    if ch != 0u8 {
+                        os.on_key_ascii(ch)
+                    }
+                    let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+                }
+            } else if s.mode == MODE_KICK {
+                ensure_emu(mut s)
+                if s.emu_handle != 0u64 {
+                    let raw = amiga_raw_from_key(key)
+                    if raw != 0xFFu8 {
+                        let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return }
+                        emu.push_key(raw)
+                        let _ = std.hot.try_box_put<amiga_core.Amiga>(s.emu_handle, move emu)
+                    }
+                }
+            } else {
+                cmds.skip_draw()
+            }
+        },
+        .FlipBack => {
+            if overlay_mode(s.mode) { s.gpu_inited = false }
+            s.mode = MODE_BENCH
+        },
+        .UnlockAudio => {
+            let aud = web.AudioBuf.new()
+            aud.unlock()
+            cmds.audio(aud.to_vec())
+            cmds.skip_draw()
+        },
+    }
+}
+
+priv fn bind_key(id: str, key: str, mut v: web.View<Msg>) {
+    v.on_shortcut(id, key, web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: true, keyup: false }) { move ev =>
+        .Key(ev.key.clone(), ev.shift, true)
+    }
+}
+
+fn bind_amiga_keys(mut v: web.View<Msg>) {
+    bind_key("k-esc", "Escape", mut v)
+    bind_key("k-f9", "F9", mut v)
+    bind_key("k-f5", "F5", mut v)
+    bind_key("k-f6", "F6", mut v)
+    bind_key("k-ent", "Enter", mut v)
+    bind_key("k-bk", "Backspace", mut v)
+    bind_key("k-tab", "Tab", mut v)
+    bind_key("k-sp", " ", mut v)
+    bind_key("k-up", "ArrowUp", mut v)
+    bind_key("k-dn", "ArrowDown", mut v)
+    bind_key("k-lf", "ArrowLeft", mut v)
+    bind_key("k-rt", "ArrowRight", mut v)
+    bind_key("k-a", "a", mut v)
+    bind_key("k-b", "b", mut v)
+    bind_key("k-c", "c", mut v)
+    bind_key("k-d", "d", mut v)
+    bind_key("k-e", "e", mut v)
+    bind_key("k-f", "f", mut v)
+    bind_key("k-g", "g", mut v)
+    bind_key("k-h", "h", mut v)
+    bind_key("k-i", "i", mut v)
+    bind_key("k-j", "j", mut v)
+    bind_key("k-k", "k", mut v)
+    bind_key("k-l", "l", mut v)
+    bind_key("k-m", "m", mut v)
+    bind_key("k-n", "n", mut v)
+    bind_key("k-o", "o", mut v)
+    bind_key("k-p", "p", mut v)
+    bind_key("k-q", "q", mut v)
+    bind_key("k-r", "r", mut v)
+    bind_key("k-s", "s", mut v)
+    bind_key("k-t", "t", mut v)
+    bind_key("k-u", "u", mut v)
+    bind_key("k-v", "v", mut v)
+    bind_key("k-w", "w", mut v)
+    bind_key("k-x", "x", mut v)
+    bind_key("k-y", "y", mut v)
+    bind_key("k-z", "z", mut v)
+    bind_key("k-0", "0", mut v)
+    bind_key("k-1", "1", mut v)
+    bind_key("k-2", "2", mut v)
+    bind_key("k-3", "3", mut v)
+    bind_key("k-4", "4", mut v)
+    bind_key("k-5", "5", mut v)
+    bind_key("k-6", "6", mut v)
+    bind_key("k-7", "7", mut v)
+    bind_key("k-8", "8", mut v)
+    bind_key("k-9", "9", mut v)
+    bind_key("k-mi", "-", mut v)
+    bind_key("k-eq", "=", mut v)
+    bind_key("k-lb", "[", mut v)
+    bind_key("k-rb", "]", mut v)
+    bind_key("k-sc", ";", mut v)
+    bind_key("k-qt", "'", mut v)
+    bind_key("k-cm", ",", mut v)
+    bind_key("k-dt", ".", mut v)
+    bind_key("k-sl", "/", mut v)
+    bind_key("k-bs", "\\", mut v)
+    bind_key("k-bq", "`", mut v)
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    let overlay = s.mode != MODE_BENCH && s.mode != MODE_KICK
+    let live = s.mode == MODE_BENCH || s.mode == MODE_KICK
+    if live {
+        let tk = if (s.tick & 1u64) == 0u64 { "am0" } else { "am1" }
+        v.after(tk, std.time.millis(20i64), .Tick)
+    }
+
+    bind_amiga_keys(mut v)
+
+    let cv_id = v.child_id("amiga-cv")
+    let nw = v.follow("cvw", cv_id.edge(.Width))
+    let nh = v.follow("cvh", cv_id.edge(.Height))
+    let nl = v.follow("cvl", cv_id.edge(.Left))
+    let nt = v.follow("cvt", cv_id.edge(.Top))
+    if !v.core.is_ssr() && !v.core.is_route() {
+        let w = v.core.store.spring_value(nw) ?? s.cv_w
+        let h = v.core.store.spring_value(nh) ?? s.cv_h
+        let l = v.core.store.spring_value(nl) ?? s.cv_l
+        let t = v.core.store.spring_value(nt) ?? s.cv_t
+        let dw = w - s.cv_w
+        let dh = h - s.cv_h
+        let dl = l - s.cv_l
+        let dt = t - s.cv_t
+        let adw = if dw < 0.0f32 { 0.0f32 - dw } else { dw }
+        let adh = if dh < 0.0f32 { 0.0f32 - dh } else { dh }
+        let adl = if dl < 0.0f32 { 0.0f32 - dl } else { dl }
+        let adt = if dt < 0.0f32 { 0.0f32 - dt } else { dt }
+        if w > 1.0f32 && h > 1.0f32 && (adw > 0.5f32 || adh > 0.5f32 || adl > 0.5f32 || adt > 0.5f32) {
+            v.after("lay", std.time.millis(0i64), .Resize(w, h, l, t))
+        }
+    }
+
+    v.div(class: "amiga-shell") { v =>
+        v.attr("data-bw-no-ctx", "1")
+        v.div(class: "amiga-stage") { v =>
+            v.attr("data-bw-no-ctx", "1")
+            v.on(web.POINTER_MOVE, web.Listen { prevent: true }) { ev => .Some(.PtrMove(ev.x, ev.y)) }
+            v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.PtrDown(ev.x, ev.y, ev.button)) }
+            v.on(web.POINTER_UP, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
+            v.on(web.POINTER_CANCEL, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
+            v.on_click(.UnlockAudio)
+
+            if overlay {
+                let url = overlay_url(s.mode)
+                v.el("iframe", key: "amiga-frame", class: "amiga-frame") { v =>
+                    v.attr("src", url)
+                    v.attr("title", overlay_title(s.mode))
+                    v.attr("allow", "autoplay")
+                }
+            } else {
+                v.el("canvas", key: "amiga-cv", id: "amiga-cv", class: "amiga-canvas") { v =>
+                    v.attr("width", "640")
+                    v.attr("height", "512")
+                    v.attr("data-bw-no-ctx", "1")
+                }
+            }
+
+            if s.mode != MODE_BENCH {
+                v.button("amiga-depth", "", .FlipBack, class: "amiga-depth", label: "Flip back to BloodBench")
+                v.div(class: "amiga-flip-hint") { v =>
+                    v.text("${overlay_title(s.mode)}  ·  Esc / depth gadget returns to BloodBench")
+                }
+            }
+        }
+
+        v.link("/posts/", class: "amiga-mobile") { v =>
+            v.text("Touch / Mobile Reader")
+        }
+    }
+}
+
+pub fn part() -> web.Part<State, Msg, Props> {
+    web.Part.from("sebday-amiga", init, draw, on)
+}
+
+pub fn part_with(move props: Props) -> web.Part<State, Msg, Props> {
+    web.Part.with(part(), move props)
+}
+
+fn register_islands(mut b: web.Bundle) {
+    b.add(part())
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.abi.serve(register_islands, op, h, arg, input, mut out)
+}

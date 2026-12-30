@@ -1,0 +1,836 @@
+namespace amiga_core
+
+@overflow(wrap)
+fn cpu_bus() -> Bus {
+    // Empty ROM: overlay reads fall through to chip RAM even if OVL stays set.
+    let rom = Vec.new<u8>()
+    let bus = Bus.new(move rom)
+    bus.write8(0xBFE001u32, 0x00u8)
+    bus.cia_a.pra = bus.cia_a.pra & 0xFEu8
+    bus.write32(0u32, 0x00003000u32)
+    bus.write32(4u32, 0x00001000u32)
+    bus
+}
+
+fn cpu_ready(mut bus: Bus) -> Cpu {
+    let cpu = Cpu.new()
+    cpu.reset(mut bus)
+    cpu
+}
+
+fn step1(mut cpu: Cpu, mut bus: Bus) {
+    let _ = cpu.step(mut bus)
+}
+
+fn ccr(cpu: Cpu) -> u16 {
+    cpu.sr & 0x001Fu16
+}
+
+test "cpu reset supervisor ssp pc" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    assert cpu.pc == 0x00001000u32
+    assert cpu.a[7u64] == 0x00003000u32
+    assert cpu.ssp == 0x00003000u32
+    assert cpu.sr == 0x2700u16
+}
+
+test "cpu moveq and move register" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write16(0x1000u32, 0x70FEu16) // MOVEQ #-2, D0
+    bus.write16(0x1002u32, 0x2200u16) // MOVE.L D0, D1
+    bus.write16(0x1004u32, 0x3400u16) // MOVE.W D0, D2
+    bus.write16(0x1006u32, 0x1600u16) // MOVE.B D0, D3
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0xFFFFFFFEu32
+    assert (cpu.sr & SR_N) != 0u16
+    assert (cpu.sr & SR_Z) == 0u16
+    step1(mut cpu, mut bus)
+    assert cpu.d[1u64] == 0xFFFFFFFEu32
+    step1(mut cpu, mut bus)
+    assert cpu.d[2u64] == 0x0000FFFEu32
+    step1(mut cpu, mut bus)
+    assert cpu.d[3u64] == 0x000000FEu32
+}
+
+test "cpu movea word sign extends" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write16(0x1000u32, 0x303Cu16) // MOVE.W #$8001, D0
+    bus.write16(0x1002u32, 0x8001u16)
+    bus.write16(0x1004u32, 0x3040u16) // MOVEA.W D0, A0
+    bus.write16(0x1006u32, 0x203Cu16) // MOVE.L #$12345678, D0
+    bus.write32(0x1008u32, 0x12345678u32)
+    bus.write16(0x100Cu32, 0x2240u16) // MOVEA.L D0, A1
+    cpu.sr = cpu.sr | SR_X
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.a[0u64] == 0xFFFF8001u32
+    assert (cpu.sr & SR_X) != 0u16
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.a[1u64] == 0x12345678u32
+}
+
+test "cpu ea modes memory and pc" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write32(0x2000u32, 0x11111111u32)
+    bus.write32(0x2004u32, 0x22222222u32)
+    bus.write32(0x2010u32, 0x33333333u32)
+    bus.write32(0x2020u32, 0x44444444u32)
+    bus.write32(0x2030u32, 0x55555555u32)
+    bus.write32(0x2040u32, 0x66666666u32)
+    bus.write16(0x1010u32, 0x7777u16)
+    bus.write16(0x1012u32, 0x8888u16)
+
+    // MOVE.L #$2000, A0 / MOVE.L (A0), D0
+    bus.write16(0x1000u32, 0x207Cu16)
+    bus.write32(0x1002u32, 0x00002000u32)
+    bus.write16(0x1006u32, 0x2010u16)
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x11111111u32
+
+    // MOVE.L (A0)+, D1
+    cpu.pc = 0x1008u32
+    bus.write16(0x1008u32, 0x2218u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[1u64] == 0x11111111u32
+    assert cpu.a[0u64] == 0x00002004u32
+
+    // MOVE.L -(A0), D2  after postinc A0 is 0x2004, predec reads 0x2000
+    cpu.a[0u64] = 0x00002004u32
+    cpu.pc = 0x100Au32
+    bus.write16(0x100Au32, 0x2420u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[2u64] == 0x11111111u32
+    assert cpu.a[0u64] == 0x00002000u32
+
+    // MOVE.L 16(A0), D3  A0=0x2000 -> 0x2010
+    cpu.pc = 0x100Cu32
+    bus.write16(0x100Cu32, 0x2628u16)
+    bus.write16(0x100Eu32, 0x0010u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[3u64] == 0x33333333u32
+
+    // MOVE.L 4(A0,D4.W), D5  D4=0x1C -> 0x2020
+    cpu.d[4u64] = 0x0000001Cu32
+    cpu.pc = 0x1014u32
+    bus.write16(0x1014u32, 0x2A30u16)
+    bus.write16(0x1016u32, 0x4004u16) // D4.W, disp 4
+    step1(mut cpu, mut bus)
+    assert cpu.d[5u64] == 0x44444444u32
+
+    // MOVE.L $2030.W, D6
+    cpu.pc = 0x1018u32
+    bus.write16(0x1018u32, 0x2C38u16)
+    bus.write16(0x101Au32, 0x2030u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[6u64] == 0x55555555u32
+
+    // MOVE.L $00002040.L, D7
+    cpu.pc = 0x101Cu32
+    bus.write16(0x101Cu32, 0x2E39u16)
+    bus.write32(0x101Eu32, 0x00002040u32)
+    step1(mut cpu, mut bus)
+    assert cpu.d[7u64] == 0x66666666u32
+
+    // MOVE.L d16(PC), D0 at 0x1022: ext at 0x1024, target 0x1010, disp=0xFFEC? 
+    // 0x1010 - 0x1024 = -0x14
+    cpu.pc = 0x1022u32
+    bus.write16(0x1022u32, 0x203Au16)
+    bus.write16(0x1024u32, 0xFFECu16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x77778888u32
+
+    // MOVE.W d8(PC,D4.W), D1 at 0x1026: ext at 0x1028, D4=2, disp=0xE6 -> 0x1028+2-0x1A? 
+    // want 0x1010: 0x1010 - 0x1028 = -0x18, minus D4=2 -> disp = -0x1A = 0xE6
+    cpu.d[4u64] = 0x00000002u32
+    cpu.pc = 0x1026u32
+    bus.write16(0x1026u32, 0x323Bu16)
+    bus.write16(0x1028u32, 0x40E6u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[1u64] & 0xFFFFu32) == 0x00007777u32
+
+    // immediate MOVE.L #$AABBCCDD, D2
+    cpu.pc = 0x102Au32
+    bus.write16(0x102Au32, 0x243Cu16)
+    bus.write32(0x102Cu32, 0xAABBCCDDu32)
+    step1(mut cpu, mut bus)
+    assert cpu.d[2u64] == 0xAABBCCDDu32
+}
+
+test "cpu byte a7 postinc predec steps by two" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write8(0x2FFEu32, 0xABu8)
+    bus.write8(0x2FFFu32, 0xCDu8)
+    cpu.a[7u64] = 0x00002FFEu32
+    cpu.ssp = 0x00002FFEu32
+    bus.write16(0x1000u32, 0x101Fu16) // MOVE.B (A7)+, D0
+    bus.write16(0x1002u32, 0x1F00u16) // MOVE.B D0, -(A7)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x000000ABu32
+    assert cpu.a[7u64] == 0x00003000u32
+    step1(mut cpu, mut bus)
+    assert cpu.a[7u64] == 0x00002FFEu32
+    assert bus.read8(0x2FFEu32) == 0xABu8
+}
+
+test "cpu add sub cmp flags" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+
+    // ADD.B #$01, D0 with 0x7F -> 0x80, V N
+    cpu.d[0u64] = 0x0000007Fu32
+    bus.write16(0x1000u32, 0x0600u16)
+    bus.write16(0x1002u32, 0x0001u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFu32) == 0x80u32
+    assert (ccr(cpu) & (SR_V | SR_N | SR_C | SR_Z | SR_X)) == (SR_V | SR_N)
+
+    // ADD.B #$01, D0 with 0xFF -> 0x00, C X Z
+    cpu.pc = 0x1004u32
+    cpu.d[0u64] = 0x000000FFu32
+    bus.write16(0x1004u32, 0x0600u16)
+    bus.write16(0x1006u32, 0x0001u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFu32) == 0u32
+    assert (ccr(cpu) & (SR_C | SR_X | SR_Z)) == (SR_C | SR_X | SR_Z)
+    assert (cpu.sr & SR_V) == 0u16
+
+    // SUB.B #$01, D0 with 0x00 -> 0xFF, C X N
+    cpu.pc = 0x1008u32
+    cpu.d[0u64] = 0u32
+    bus.write16(0x1008u32, 0x0400u16)
+    bus.write16(0x100Au32, 0x0001u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFu32) == 0xFFu32
+    assert (ccr(cpu) & (SR_C | SR_X | SR_N)) == (SR_C | SR_X | SR_N)
+
+    // SUB.W #$0001, D0 with 0x8000 -> 0x7FFF, V
+    cpu.pc = 0x100Cu32
+    cpu.d[0u64] = 0x00008000u32
+    bus.write16(0x100Cu32, 0x0440u16)
+    bus.write16(0x100Eu32, 0x0001u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x7FFFu32
+    assert (cpu.sr & SR_V) != 0u16
+
+    // CMP.L D1, D0 equal keeps X, sets Z, does not write D0
+    cpu.pc = 0x1010u32
+    cpu.d[0u64] = 0x12345678u32
+    cpu.d[1u64] = 0x12345678u32
+    cpu.sr = (cpu.sr & 0xFFE0u16) | SR_X
+    bus.write16(0x1010u32, 0xB081u16) // CMP.L D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x12345678u32
+    assert (cpu.sr & SR_Z) != 0u16
+    assert (cpu.sr & SR_X) != 0u16
+    assert (cpu.sr & (SR_C | SR_N | SR_V)) == 0u16
+}
+
+test "cpu addx subx sticky z" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+
+    // Z set, 0+0 keeps Z
+    cpu.d[0u64] = 0u32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2704u16
+    bus.write16(0x1000u32, 0xD181u16) // ADDX.L D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0u32
+    assert (cpu.sr & SR_Z) != 0u16
+
+    // Z clear, 0+0 leaves Z clear
+    cpu.pc = 0x1002u32
+    cpu.d[0u64] = 0u32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2700u16
+    bus.write16(0x1002u32, 0xD181u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0u32
+    assert (cpu.sr & SR_Z) == 0u16
+
+    // ADDX with X: 0xFFFFFFFF + 0 + X -> 0, C X, Z sticky from previous clear stays? 
+    // previous Z is clear, result 0, Z remains clear
+    cpu.pc = 0x1004u32
+    cpu.d[0u64] = 0xFFFFFFFFu32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2710u16 // X set, Z clear
+    bus.write16(0x1004u32, 0xD181u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0u32
+    assert (cpu.sr & (SR_C | SR_X)) == (SR_C | SR_X)
+    assert (cpu.sr & SR_Z) == 0u16
+
+    // SUBX Z sticky keep
+    cpu.pc = 0x1006u32
+    cpu.d[0u64] = 0u32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2704u16
+    bus.write16(0x1006u32, 0x9181u16) // SUBX.L D1, D0
+    step1(mut cpu, mut bus)
+    assert (cpu.sr & SR_Z) != 0u16
+
+    // SUBX Z sticky clear
+    cpu.pc = 0x1008u32
+    cpu.d[0u64] = 0u32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2700u16
+    bus.write16(0x1008u32, 0x9181u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0u32
+    assert (cpu.sr & SR_Z) == 0u16
+}
+
+test "cpu mulu muls" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.d[0u64] = 0x0000FFFFu32
+    cpu.d[1u64] = 0x00000010u32
+    bus.write16(0x1000u32, 0xC0C1u16) // MULU D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x000FFFF0u32
+    assert (cpu.sr & (SR_N | SR_Z | SR_V | SR_C)) == 0u16
+
+    cpu.pc = 0x1002u32
+    cpu.d[0u64] = 0x0000FFFEu32 // -2
+    cpu.d[1u64] = 0x00000003u32
+    bus.write16(0x1002u32, 0xC1C1u16) // MULS D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0xFFFFFFFAu32 // -6
+    assert (cpu.sr & SR_N) != 0u16
+}
+
+test "cpu divu divs and div by zero" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write32(20u32, 0x00001800u32) // vector 5
+
+    cpu.d[0u64] = 0x00000064u32 // 100
+    cpu.d[1u64] = 0x00000009u32
+    bus.write16(0x1000u32, 0x80C1u16) // DIVU D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x0001000Bu32 // rem 1, quot 11
+    assert (cpu.sr & SR_V) == 0u16
+
+    cpu.pc = 0x1002u32
+    cpu.d[0u64] = 0xFFFFFFF4u32 // -12
+    cpu.d[1u64] = 0x00000005u32
+    bus.write16(0x1002u32, 0x81C1u16) // DIVS D1, D0
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0xFFFEu32 // quot -2
+    assert ((cpu.d[0u64] >> 16u32) & 0xFFFFu32) == 0xFFFEu32 // rem -2
+
+    cpu.pc = 0x1004u32
+    cpu.d[0u64] = 0x00000010u32
+    cpu.d[1u64] = 0u32
+    cpu.a[7u64] = 0x00003000u32
+    cpu.sr = 0x2700u16
+    bus.write16(0x1004u32, 0x80C1u16)
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001800u32
+    assert cpu.a[7u64] == 0x00002FFAu32
+    assert bus.read16(0x2FFAu32) == 0x2700u16
+    assert bus.read32(0x2FFCu32) == 0x00001006u32
+}
+
+test "cpu shifts rotates counts" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+
+    // ASL.W #1, D0 of 0x4000 -> 0x8000, V N
+    cpu.d[0u64] = 0x00004000u32
+    bus.write16(0x1000u32, 0xE340u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x8000u32
+    assert (cpu.sr & (SR_V | SR_N)) == (SR_V | SR_N)
+
+    // ASR.W #1, D0 of 0x8001 -> 0xC000, C
+    cpu.pc = 0x1002u32
+    cpu.d[0u64] = 0x00008001u32
+    bus.write16(0x1002u32, 0xE240u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0xC000u32
+    assert (cpu.sr & SR_C) != 0u16
+
+    // LSL.W #1, D0 of 0x8000 -> 0, C Z
+    cpu.pc = 0x1004u32
+    cpu.d[0u64] = 0x00008000u32
+    bus.write16(0x1004u32, 0xE348u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0u32
+    assert (cpu.sr & (SR_C | SR_Z | SR_X)) == (SR_C | SR_Z | SR_X)
+
+    // LSR.W #1, D0 of 0x0001 -> 0, C Z
+    cpu.pc = 0x1006u32
+    cpu.d[0u64] = 0x00000001u32
+    bus.write16(0x1006u32, 0xE248u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0u32
+    assert (cpu.sr & SR_C) != 0u16
+
+    // ROL.W #1, D0 of 0x8000 -> 0x0001, C, X unchanged
+    cpu.pc = 0x1008u32
+    cpu.d[0u64] = 0x00008000u32
+    cpu.sr = 0x2700u16
+    bus.write16(0x1008u32, 0xE358u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x0001u32
+    assert (cpu.sr & SR_C) != 0u16
+    assert (cpu.sr & SR_X) == 0u16
+
+    // ROR.W #1, D0 of 0x0001 -> 0x8000, C N
+    cpu.pc = 0x100Au32
+    cpu.d[0u64] = 0x00000001u32
+    bus.write16(0x100Au32, 0xE258u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x8000u32
+    assert (cpu.sr & (SR_C | SR_N)) == (SR_C | SR_N)
+
+    // ROXL.W #1, D0 of 0x8000 with X=0 -> 0, C X
+    cpu.pc = 0x100Cu32
+    cpu.d[0u64] = 0x00008000u32
+    cpu.sr = 0x2700u16
+    bus.write16(0x100Cu32, 0xE350u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0u32
+    assert (cpu.sr & (SR_C | SR_X | SR_Z)) == (SR_C | SR_X | SR_Z)
+
+    // ROXR.W #1, D0 of 0x0000 with X=1 -> 0x8000, N
+    cpu.pc = 0x100Eu32
+    cpu.d[0u64] = 0u32
+    cpu.sr = 0x2710u16
+    bus.write16(0x100Eu32, 0xE250u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x8000u32
+    assert (cpu.sr & SR_N) != 0u16
+    assert (cpu.sr & SR_X) == 0u16
+
+    // count 8: ASL.W #8, D0 of 0x0001 -> 0x0100
+    cpu.pc = 0x1010u32
+    cpu.d[0u64] = 0x00000001u32
+    bus.write16(0x1010u32, 0xE140u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x0100u32
+
+    // count 9: ASL.W D1, D0 of 0x0001 -> 0x0200
+    cpu.pc = 0x1012u32
+    cpu.d[0u64] = 0x00000001u32
+    cpu.d[1u64] = 9u32
+    bus.write16(0x1012u32, 0xE360u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x0200u32
+
+    // count 0: ASL.W D1, D0 leaves value, C=0, X preserved
+    cpu.pc = 0x1014u32
+    cpu.d[0u64] = 0x00008000u32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2710u16
+    bus.write16(0x1014u32, 0xE360u16)
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x8000u32
+    assert (cpu.sr & SR_C) == 0u16
+    assert (cpu.sr & SR_X) != 0u16
+    assert (cpu.sr & SR_N) != 0u16
+
+    // ROXL count 0: C = X
+    cpu.pc = 0x1016u32
+    cpu.d[0u64] = 0x00000001u32
+    cpu.d[1u64] = 0u32
+    cpu.sr = 0x2710u16
+    bus.write16(0x1016u32, 0xE370u16) // ROXL.W D1, D0
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFFFu32) == 0x0001u32
+    assert (cpu.sr & SR_C) != 0u16
+    assert (cpu.sr & SR_X) != 0u16
+}
+
+test "cpu movem store load predecrement" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.d[0u64] = 0x11111111u32
+    cpu.d[1u64] = 0x22222222u32
+    cpu.a[0u64] = 0x33333333u32
+    cpu.a[1u64] = 0x00002000u32
+
+    // MOVEM.L D0-D1/A0, (A1)
+    bus.write16(0x1000u32, 0x48D1u16)
+    bus.write16(0x1002u32, 0x0103u16)
+    step1(mut cpu, mut bus)
+    assert bus.read32(0x2000u32) == 0x11111111u32
+    assert bus.read32(0x2004u32) == 0x22222222u32
+    assert bus.read32(0x2008u32) == 0x33333333u32
+    assert cpu.a[1u64] == 0x00002000u32
+
+    cpu.d[0u64] = 0u32
+    cpu.d[1u64] = 0u32
+    cpu.a[0u64] = 0u32
+    cpu.pc = 0x1004u32
+    bus.write16(0x1004u32, 0x4CD1u16) // MOVEM.L (A1), D0-D1/A0
+    bus.write16(0x1006u32, 0x0103u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x11111111u32
+    assert cpu.d[1u64] == 0x22222222u32
+    assert cpu.a[0u64] == 0x33333333u32
+
+    // MOVEM.L D0-D1/A0, -(A7) reversed mask
+    cpu.pc = 0x1008u32
+    cpu.a[7u64] = 0x00003000u32
+    bus.write16(0x1008u32, 0x48E7u16)
+    bus.write16(0x100Au32, 0xC080u16)
+    step1(mut cpu, mut bus)
+    assert cpu.a[7u64] == 0x00002FF4u32
+    assert bus.read32(0x2FF4u32) == 0x11111111u32
+    assert bus.read32(0x2FF8u32) == 0x22222222u32
+    assert bus.read32(0x2FFCu32) == 0x33333333u32
+
+    cpu.d[0u64] = 0u32
+    cpu.d[1u64] = 0u32
+    cpu.a[0u64] = 0u32
+    cpu.pc = 0x100Cu32
+    bus.write16(0x100Cu32, 0x4CDFu16) // MOVEM.L (A7)+, D0-D1/A0
+    bus.write16(0x100Eu32, 0x0103u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x11111111u32
+    assert cpu.d[1u64] == 0x22222222u32
+    assert cpu.a[0u64] == 0x33333333u32
+    assert cpu.a[7u64] == 0x00003000u32
+}
+
+test "cpu branches dbcc scc" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+
+    bus.write16(0x1000u32, 0x7000u16) // MOVEQ #0, D0  Z=1
+    bus.write16(0x1002u32, 0x6704u16) // BEQ.S +4 -> 0x1008
+    bus.write16(0x1004u32, 0x7201u16) // MOVEQ #1, D1 (skipped)
+    bus.write16(0x1006u32, 0x4E71u16)
+    bus.write16(0x1008u32, 0x6602u16) // BNE.S +2 not taken
+    bus.write16(0x100Au32, 0x7402u16) // MOVEQ #2, D2
+    bus.write16(0x100Cu32, 0x6002u16) // BRA.S +2 -> 0x1010
+    bus.write16(0x100Eu32, 0x4E71u16)
+    bus.write16(0x1010u32, 0x6104u16) // BSR.S +4 -> 0x1016
+    bus.write16(0x1012u32, 0x7603u16) // MOVEQ #3, D3 after return
+    bus.write16(0x1014u32, 0x6006u16) // BRA.S +6 -> 0x101C
+    bus.write16(0x1016u32, 0x4E75u16) // RTS
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001008u32
+    assert cpu.d[1u64] == 0u32
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x0000100Au32
+    step1(mut cpu, mut bus)
+    assert cpu.d[2u64] == 2u32
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001010u32
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001016u32
+    assert bus.read32(0x2FFCu32) == 0x00001012u32
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001012u32
+    step1(mut cpu, mut bus)
+    assert cpu.d[3u64] == 3u32
+
+    // DBF D4 loop twice
+    cpu.pc = 0x1020u32
+    cpu.d[4u64] = 1u32
+    cpu.d[5u64] = 0u32
+    bus.write16(0x1020u32, 0x5285u16) // ADDQ.L #1, D5
+    bus.write16(0x1022u32, 0x51CCu16) // DBF D4, -4 -> 0x1020
+    bus.write16(0x1024u32, 0xFFFCu16)
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001020u32
+    assert cpu.d[4u64] == 0u32
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001026u32
+    assert (cpu.d[4u64] & 0xFFFFu32) == 0xFFFFu32
+    assert cpu.d[5u64] == 2u32
+
+    // SEQ / SNE
+    cpu.pc = 0x1026u32
+    cpu.sr = 0x2704u16 // Z
+    bus.write16(0x1026u32, 0x57C0u16) // SEQ D0
+    bus.write16(0x1028u32, 0x56C1u16) // SNE D1
+    step1(mut cpu, mut bus)
+    assert (cpu.d[0u64] & 0xFFu32) == 0xFFu32
+    step1(mut cpu, mut bus)
+    assert (cpu.d[1u64] & 0xFFu32) == 0u32
+}
+
+test "cpu jsr rts rte" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write16(0x1000u32, 0x4EB9u16) // JSR $00001100
+    bus.write32(0x1002u32, 0x00001100u32)
+    bus.write16(0x1100u32, 0x4E75u16) // RTS
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001100u32
+    assert cpu.a[7u64] == 0x00002FFCu32
+    assert bus.read32(0x2FFCu32) == 0x00001006u32
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001006u32
+    assert cpu.a[7u64] == 0x00003000u32
+
+    // RTE restores SR and PC
+    cpu.pc = 0x1200u32
+    cpu.a[7u64] = 0x00002FFAu32
+    bus.write16(0x2FFAu32, 0x2704u16)
+    bus.write32(0x2FFCu32, 0x00001300u32)
+    bus.write16(0x1200u32, 0x4E73u16)
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001300u32
+    assert cpu.sr == 0x2704u16
+    assert cpu.a[7u64] == 0x00003000u32
+}
+
+test "cpu supervisor usp ssp swap" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.usp = 0x00002800u32
+    cpu.a[0u64] = 0x00002700u32
+    bus.write16(0x1000u32, 0x4E60u16) // MOVE A0, USP
+    bus.write16(0x1002u32, 0x4E69u16) // MOVE USP, A1
+    step1(mut cpu, mut bus)
+    assert cpu.usp == 0x00002700u32
+    step1(mut cpu, mut bus)
+    assert cpu.a[1u64] == 0x00002700u32
+    assert cpu.a[7u64] == 0x00003000u32
+
+    cpu.set_sr(0x0700u16) // leave supervisor
+    assert (cpu.sr & SR_S) == 0u16
+    assert cpu.a[7u64] == 0x00002700u32
+    assert cpu.ssp == 0x00003000u32
+    cpu.a[7u64] = 0x00002800u32
+    cpu.set_sr(0x2700u16)
+    assert cpu.usp == 0x00002800u32
+    assert cpu.a[7u64] == 0x00003000u32
+}
+
+test "cpu trap illegal interrupt" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    bus.write32(16u32, 0x00001900u32) // illegal vector 4
+    bus.write32(128u32, 0x00001A00u32) // TRAP #0 vector 32
+    bus.write32(104u32, 0x00001B00u32) // autovector level 2 = 26
+
+    bus.write16(0x1000u32, 0x4E40u16) // TRAP #0
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001A00u32
+    assert cpu.a[7u64] == 0x00002FFAu32
+    assert bus.read32(0x2FFCu32) == 0x00001002u32
+    assert (cpu.sr & SR_S) != 0u16
+
+    cpu.pc = 0x1004u32
+    cpu.a[7u64] = 0x00003000u32
+    cpu.sr = 0x2700u16
+    bus.write16(0x1004u32, 0x4AFCu16) // ILLEGAL
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001900u32
+    assert bus.read32(0x2FFCu32) == 0x00001006u32
+
+    // IPL 2 masked at reset
+    cpu.pc = 0x1008u32
+    cpu.a[7u64] = 0x00003000u32
+    cpu.sr = 0x2700u16
+    let masked = cpu.check_interrupt(mut bus, 2u8)
+    assert !masked
+    assert cpu.pc == 0x00001008u32
+
+    // lower mask, IPL 2 taken
+    cpu.sr = 0x2000u16
+    let taken = cpu.check_interrupt(mut bus, 2u8)
+    assert taken
+    assert cpu.pc == 0x00001B00u32
+    assert ((cpu.sr >> 8u16) & 7u16) == 2u16
+    assert cpu.a[7u64] == 0x00002FFAu32
+}
+
+test "cpu divu.l divs.l quotient remainder" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+
+    // DIVU.L D1, D0 with Dr == Dq: quotient stays in D0.
+    cpu.d[0u64] = 100u32
+    cpu.d[1u64] = 9u32
+    bus.write16(0x1000u32, 0x4C41u16)
+    bus.write16(0x1002u32, 0x0000u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 11u32
+    assert (cpu.sr & SR_Z) == 0u16
+
+    // DIVUL.L D1, D2:D0 — 32-bit dividend in D0, remainder in D2.
+    cpu.pc = 0x1004u32
+    cpu.d[0u64] = 100u32
+    cpu.d[1u64] = 9u32
+    cpu.d[2u64] = 0u32
+    bus.write16(0x1004u32, 0x4C41u16)
+    bus.write16(0x1006u32, 0x0002u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 11u32
+    assert cpu.d[2u64] == 1u32
+
+    // DIVS.L D1, D0: -100 / 9 = -11.
+    cpu.pc = 0x1008u32
+    cpu.d[0u64] = 0xFFFFFF9Cu32
+    cpu.d[1u64] = 9u32
+    bus.write16(0x1008u32, 0x4C41u16)
+    bus.write16(0x100Au32, 0x0800u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0xFFFFFFF5u32
+    assert (cpu.sr & SR_N) != 0u16
+
+    // 64-bit DIVU.L D1, D2:D0. Dividend 0x1_00000000 / 2.
+    cpu.pc = 0x100Cu32
+    cpu.d[0u64] = 0u32
+    cpu.d[2u64] = 1u32
+    cpu.d[1u64] = 2u32
+    bus.write16(0x100Cu32, 0x4C41u16)
+    bus.write16(0x100Eu32, 0x0402u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x80000000u32
+    assert cpu.d[2u64] == 0u32
+}
+
+test "cpu mulu.l muls.l" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+
+    cpu.d[0u64] = 0x00010000u32
+    cpu.d[1u64] = 0x00000010u32
+    bus.write16(0x1000u32, 0x4C01u16)
+    bus.write16(0x1002u32, 0x0000u16) // MULU.L D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x00100000u32
+    assert (cpu.sr & SR_V) == 0u16
+
+    cpu.pc = 0x1004u32
+    cpu.d[0u64] = 0x00010000u32
+    cpu.d[1u64] = 0x00010000u32
+    bus.write16(0x1004u32, 0x4C01u16)
+    bus.write16(0x1006u32, 0x0000u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0u32
+    assert (cpu.sr & SR_V) != 0u16
+
+    cpu.pc = 0x1008u32
+    cpu.d[0u64] = 0x00010000u32
+    cpu.d[1u64] = 0x00010000u32
+    cpu.d[2u64] = 0u32
+    bus.write16(0x1008u32, 0x4C01u16)
+    bus.write16(0x100Au32, 0x0402u16) // MULU.L D1, D2:D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0u32
+    assert cpu.d[2u64] == 1u32
+    assert (cpu.sr & SR_V) == 0u16
+
+    cpu.pc = 0x100Cu32
+    cpu.d[0u64] = 0xFFFFFFFEu32
+    cpu.d[1u64] = 3u32
+    bus.write16(0x100Cu32, 0x4C01u16)
+    bus.write16(0x100Eu32, 0x0800u16) // MULS.L D1, D0
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0xFFFFFFFAu32
+    assert (cpu.sr & SR_N) != 0u16
+}
+
+test "cpu 68020 scaled and full index ea" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+    cpu.a[0u64] = 0x00002000u32
+    cpu.d[0u64] = 3u32
+    bus.write32(0x200Cu32, 0x11223344u32)
+    // MOVE.L (0,A0,D0.W*4), D1
+    bus.write16(0x1000u32, 0x2230u16)
+    bus.write16(0x1002u32, 0x0400u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[1u64] == 0x11223344u32
+
+    // MOVE.L (bd.L,A0), D1 with index suppressed.
+    cpu.pc = 0x1004u32
+    bus.write32(0x2010u32, 0xA1B2C3D4u32)
+    bus.write16(0x1004u32, 0x2230u16)
+    bus.write16(0x1006u32, 0x0170u16)
+    bus.write32(0x1008u32, 0x00000010u32)
+    step1(mut cpu, mut bus)
+    assert cpu.d[1u64] == 0xA1B2C3D4u32
+    assert cpu.pc == 0x100Cu32
+}
+
+test "cpu 68020 cacr hides 68030 bits" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+    bus.write32(44u32, 0x00001900u32) // illegal instruction vector 4
+    // MOVEC #$A09,CACR then MOVEC CACR,D1. Kickstart uses CACR bit 9 to detect a 68030.
+    bus.write16(0x1000u32, 0x4E7Bu16)
+    bus.write16(0x1002u32, 0x1002u16)
+    bus.write16(0x1004u32, 0x4E7Au16)
+    bus.write16(0x1006u32, 0x1002u16)
+    cpu.d[1u64] = 0x00000A09u32
+    step1(mut cpu, mut bus)
+    step1(mut cpu, mut bus)
+    assert cpu.d[1u64] == 0x00000001u32
+    assert (cpu.d[1u64] & 0x00000200u32) == 0u32
+}
+
+test "cpu 68020 movec msp is accepted" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+    cpu.msp = 0x00002400u32
+    // MOVEC MSP,D0. WHDLoad uses this to recognise a 68020.
+    bus.write16(0x1000u32, 0x4E7Au16)
+    bus.write16(0x1002u32, 0x0803u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[0u64] == 0x00002400u32
+    assert cpu.pc == 0x00001004u32
+}
+
+test "cpu 68020 movec tc is illegal" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+    bus.write32(16u32, 0x00001900u32) // illegal instruction vector 4
+    // MOVEC TC,D0. TC is a 68030 MMU register.
+    bus.write16(0x1000u32, 0x4E7Au16)
+    bus.write16(0x1002u32, 0x0003u16)
+    step1(mut cpu, mut bus)
+    assert cpu.pc == 0x00001900u32
+    assert cpu.last_illegal_pc == 0x00001000u32
+    // 68020 format-0 frame: SR, PC, then the format word.
+    assert bus.read32(0x2FFAu32) == 0x00001000u32
+}
+
+test "cpu bitfield insert and extract" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+    cpu.d[0u64] = 0xA5u32
+    bus.write8(0x2000u32, 0u8)
+    bus.write8(0x2001u32, 0u8)
+    cpu.a[0u64] = 0x00002000u32
+    // BFINS D0,(A0){4:8}
+    bus.write16(0x1000u32, 0xEFD0u16)
+    bus.write16(0x1002u32, 0x0108u16)
+    step1(mut cpu, mut bus)
+    assert bus.read8(0x2000u32) == 0x0Au8
+    assert bus.read8(0x2001u32) == 0x50u8
+
+    cpu.pc = 0x1004u32
+    // BFEXTU (A0){4:8},D1
+    bus.write16(0x1004u32, 0xE9D0u16)
+    bus.write16(0x1006u32, 0x1108u16)
+    step1(mut cpu, mut bus)
+    assert cpu.d[1u64] == 0xA5u32
+    assert cpu.pc == 0x1008u32
+}

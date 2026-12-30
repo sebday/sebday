@@ -45,39 +45,47 @@ priv fn format_hash_tags(tags: [str]) -> str {
     std.text.join(out, " ")
 }
 
-pub fn render_home(posts: [Post], css_url: str, app_wasm_url: str, canonical: str) -> str {
-    let title = "sebday.dev — Blood Arcade & Notes"
-    let items: Vec<sebday_app.PostItem> = []
+pub fn render_home(
+    posts: [Post],
+    about_md: str,
+    css_url: str,
+    amiga_wasm_url: str,
+    gpu_js_url: str,
+    audio_js_url: str,
+    canonical: str,
+) -> str {
+    let title = "sebday.dev — BloodBench 3.1b"
+    let desc = "BloodBench release 3.1b and BloodKick 40.68, booting straight into a pure Blood Amiga A1200 desktop."
+    let docs: Vec<sebday_amiga.PostDoc> = []
     for p in posts {
-        let thumb = if p.first_media_kind == "image" { p.first_media_src.clone() } else { "" }
-        items.push(sebday_app.PostItem {
+        docs.push(sebday_amiga.PostDoc {
             title: p.title.clone(),
             url: p.url_path.clone(),
-            date: p.date.clone(),
-            short_date: format_date_short(p.date),
-            tags: format_hash_tags(p.tags.view_of()),
-            excerpt: make_excerpt(p.description, p.body_md),
-            thumb: move thumb,
+            body: p.body_md.clone(),
         })
     }
-    let props = sebday_app.Props { posts: move items }
+    let about = about_md.clone()
+    let props = sebday_amiga.Props { posts: move docs, about: move about }
+    let more = font_head_tags(title, desc, canonical)
+    more.push(web.Tag.script(gpu_js_url, true))
+    more.push(web.Tag.script(audio_js_url, true))
     let head = web.Head {
         title,
-        description: SITE_DESC,
+        description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#000000",
         styles: css_url,
-        preload: app_wasm_url,
-        more: font_head_tags(title, SITE_DESC, canonical),
+        preload: amiga_wasm_url,
+        more: move more,
     }
     web.page(head) { v =>
         v.island(
-            sebday_app.part_with(props.clone()),
-            src: app_wasm_url,
+            sebday_amiga.part_with(props.clone()),
+            src: amiga_wasm_url,
             build_id: "1",
             boot: .Eager,
-            class: "app-island",
+            class: "amiga-island",
         )
     }
 }

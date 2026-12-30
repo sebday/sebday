@@ -1,0 +1,820 @@
+namespace amiga_core
+
+// Clean-room dos.library for BloodKick 40.68.
+// LVO offsets and register conventions follow the public NDK 3.1 dos_lib.fd.
+
+pub const MODE_OLDFILE: u32 = 1005u32
+pub const OFFSET_BEGINNING: i32 = -1i32
+pub const OFFSET_CURRENT: i32 = 0i32
+pub const OFFSET_END: i32 = 1i32
+pub const DOS_TRUE: u32 = 0xFFFFFFFFu32
+
+pub fn dos_ensure(mut bus: Bus) {
+    if bus.read32(DOS_WS + DOS_W_MAGIC) == DOS_WS_MAGIC { return }
+    let i = 0u32
+    while i < 0x1600u32 {
+        bus.write8(DOS_WS + i, 0u8)
+        i += 1u32
+    }
+    bus.write32(DOS_WS + DOS_W_MAGIC, DOS_WS_MAGIC)
+    bus.write32(DOS_WS + DOS_W_BOOTVOL, DOS_VOL_DF0)
+    bus.write32(DOS_WS + DOS_W_CURVOL, DOS_VOL_DF0)
+    bus.write32(DOS_WS + DOS_W_CURKEY, DOS_ROOT_FLOPPY)
+    let cin = mem_alloc(mut bus, 48u32, MEMF_PUBLIC | MEMF_CLEAR)
+    let cout = mem_alloc(mut bus, 48u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if cin != 0u32 { bus.write32(DOS_WS + DOS_W_INPUT, cin >> 2u32) }
+    if cout != 0u32 { bus.write32(DOS_WS + DOS_W_OUTPUT, cout >> 2u32) }
+    let arg = mem_alloc(mut bus, 256u32, MEMF_PUBLIC | MEMF_CLEAR)
+    bus.write32(DOS_WS + DOS_W_ARGPTR, arg)
+}
+
+priv fn dos_lock_slot(mut bus: Bus, addr: u32) -> u32 {
+    let i = 0u32
+    while i < DOS_LOCK_MAX {
+        let base = DOS_LOCK_BASE + i * DOS_LOCK_STRIDE
+        if dos_ws_r32(mut bus, base) != 0u32 && dos_ws_r32(mut bus, base + 4u32) == addr {
+            return i + 1u32
+        }
+        i += 1u32
+    }
+    0u32
+}
+
+priv fn dos_lock_new(mut bus: Bus, vol: u32, key: u32, access: u32) -> u32 {
+    let slot = 0u32
+    let i = 0u32
+    while i < DOS_LOCK_MAX {
+        if dos_ws_r32(mut bus, DOS_LOCK_BASE + i * DOS_LOCK_STRIDE) == 0u32 {
+            slot = i + 1u32
+            break
+        }
+        i += 1u32
+    }
+    if slot == 0u32 { return 0u32 }
+    let addr = mem_alloc(mut bus, 24u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if addr == 0u32 { return 0u32 }
+    bus.write32(addr + 4u32, key)
+    bus.write32(addr + 8u32, access)
+    let base = DOS_LOCK_BASE + (slot - 1u32) * DOS_LOCK_STRIDE
+    dos_ws_w32(mut bus, base, 1u32)
+    dos_ws_w32(mut bus, base + 4u32, addr)
+    dos_ws_w32(mut bus, base + 8u32, vol)
+    dos_ws_w32(mut bus, base + 12u32, key)
+    dos_ws_w32(mut bus, base + 16u32, access)
+    dos_ws_w32(mut bus, base + 20u32, 0u32)
+    dos_ws_w32(mut bus, base + 24u32, 0u32)
+    addr >> 2u32
+}
+
+priv fn dos_lock_info(mut bus: Bus, bptr: u32) -> (bool, u32, u32, u32) {
+    if bptr == 0u32 {
+        let vol = dos_ws_r32(mut bus, DOS_W_CURVOL)
+        let key = dos_ws_r32(mut bus, DOS_W_CURKEY)
+        return (true, vol, key, 0u32)
+    }
+    let addr = bptr << 2u32
+    let slot = dos_lock_slot(mut bus, addr)
+    if slot == 0u32 { return (false, 0u32, 0u32, 0u32) }
+    let base = DOS_LOCK_BASE + (slot - 1u32) * DOS_LOCK_STRIDE
+    (true, dos_ws_r32(mut bus, base + 8u32), dos_ws_r32(mut bus, base + 12u32), slot)
+}
+
+priv fn dos_fh_slot(mut bus: Bus, addr: u32) -> u32 {
+    let input = dos_bptr_addr(dos_ws_r32(mut bus, DOS_W_INPUT))
+    let output = dos_bptr_addr(dos_ws_r32(mut bus, DOS_W_OUTPUT))
+    if addr == input || addr == output { return 0xFFFFFFFEu32 }
+    let i = 0u32
+    while i < DOS_FH_MAX {
+        let base = DOS_FH_BASE + i * DOS_FH_STRIDE
+        if dos_ws_r32(mut bus, base) != 0u32 && dos_ws_r32(mut bus, base + 4u32) == addr {
+            return i + 1u32
+        }
+        i += 1u32
+    }
+    0u32
+}
+
+priv fn dos_fh_new(mut bus: Bus, vol: u32, key: u32, data: u32, size: u32) -> u32 {
+    let slot = 0u32
+    let i = 0u32
+    while i < DOS_FH_MAX {
+        if dos_ws_r32(mut bus, DOS_FH_BASE + i * DOS_FH_STRIDE) == 0u32 {
+            slot = i + 1u32
+            break
+        }
+        i += 1u32
+    }
+    if slot == 0u32 { return 0u32 }
+    let addr = mem_alloc(mut bus, 48u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if addr == 0u32 { return 0u32 }
+    let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+    dos_ws_w32(mut bus, base, 1u32)
+    dos_ws_w32(mut bus, base + 4u32, addr)
+    dos_ws_w32(mut bus, base + 8u32, vol)
+    dos_ws_w32(mut bus, base + 12u32, key)
+    dos_ws_w32(mut bus, base + 16u32, 0u32)
+    dos_ws_w32(mut bus, base + 20u32, size)
+    dos_ws_w32(mut bus, base + 24u32, data)
+    addr >> 2u32
+}
+
+pub fn dos_mount_boot(mut bus: Bus) {
+    dos_ensure(mut bus)
+    let vol = DOS_VOL_DF0
+    let key = DOS_ROOT_FLOPPY
+    if dos_floppy_is_dos(bus, 0u64) {
+        vol = DOS_VOL_DF0
+        key = dos_vol_root(mut bus, vol)
+    } else if dos_scan_rdb(mut bus) {
+        vol = DOS_VOL_DH0
+        key = dos_vol_root(mut bus, vol)
+    } else if dos_floppy_is_dos(bus, 1u64) {
+        vol = DOS_VOL_DF1
+        key = dos_vol_root(mut bus, vol)
+    }
+    dos_ws_w32(mut bus, DOS_W_BOOTVOL, vol)
+    dos_ws_w32(mut bus, DOS_W_CURVOL, vol)
+    dos_ws_w32(mut bus, DOS_W_CURKEY, key)
+    dos_ws_w32(mut bus, DOS_W_MOUNTED, 1u32)
+    dos_ws_w32(mut bus, DOS_W_PROGVOL, vol)
+    dos_ws_w32(mut bus, DOS_W_PROGKEY, key)
+    let root = key
+    dos_assign_set(mut bus, "SYS", vol, root)
+    dos_assign_set(mut bus, "DH0", DOS_VOL_DH0, dos_vol_root(mut bus, DOS_VOL_DH0))
+    // Named assigns point at the matching drawer when it exists, else the root.
+    let ckey = if vol == DOS_VOL_RAM { 0u32 } else { dos_lookup_dir(mut bus, vol, root, "C") }
+    let skey = if vol == DOS_VOL_RAM { 0u32 } else { dos_lookup_dir(mut bus, vol, root, "S") }
+    let lkey = if vol == DOS_VOL_RAM { 0u32 } else { dos_lookup_dir(mut bus, vol, root, "L") }
+    let libs = if vol == DOS_VOL_RAM { 0u32 } else { dos_lookup_dir(mut bus, vol, root, "Libs") }
+    let devs = if vol == DOS_VOL_RAM { 0u32 } else { dos_lookup_dir(mut bus, vol, root, "Devs") }
+    dos_assign_set(mut bus, "C", vol, if ckey != 0u32 { ckey } else { root })
+    dos_assign_set(mut bus, "S", vol, if skey != 0u32 { skey } else { root })
+    dos_assign_set(mut bus, "L", vol, if lkey != 0u32 { lkey } else { root })
+    dos_assign_set(mut bus, "LIBS", vol, if libs != 0u32 { libs } else { root })
+    dos_assign_set(mut bus, "DEVS", vol, if devs != 0u32 { devs } else { root })
+    dos_assign_set(mut bus, "FONTS", vol, root)
+    let ram_root = 0u32
+    dos_assign_set(mut bus, "RAM", DOS_VOL_RAM, ram_root)
+    dos_assign_set(mut bus, "T", DOS_VOL_RAM, ram_root)
+    dos_assign_set(mut bus, "ENV", DOS_VOL_RAM, ram_root)
+    let cur = dos_ws_r32(mut bus, DOS_W_CURLOCK)
+    if cur == 0u32 {
+        cur = dos_lock_new(mut bus, vol, key, ACCESS_READ.to_u32())
+        dos_ws_w32(mut bus, DOS_W_CURLOCK, cur)
+    }
+}
+
+priv fn dos_copy_bytes(mut bus: Bus, dest: u32, src: [u8]) {
+    let i = 0u64
+    while i < src.len() {
+        bus.write8(dest + i.to_u32(), src[i])
+        i += 1u64
+    }
+}
+
+priv fn dos_open_path(mut bus: Bus, name: str, mode: u32) -> u32 {
+    let hit = dos_resolve(mut bus, name)
+    if hit.0 && !hit.3 {
+        let bytes = dos_read_object(mut bus, hit.1, hit.2)
+        let size = bytes.len().to_u32()
+        let data = 0u32
+        if size != 0u32 {
+            data = mem_alloc(mut bus, size, MEMF_PUBLIC)
+            if data == 0u32 {
+                dos_set_ioerr(mut bus, ERROR_NO_FREE_STORE)
+                return 0u32
+            }
+            dos_copy_bytes(mut bus, data, bytes.view_of())
+        }
+        dos_set_ioerr(mut bus, 0u32)
+        return dos_fh_new(mut bus, hit.1, hit.2, data, size)
+    }
+    if mode == MODE_NEWFILE || mode == MODE_READWRITE {
+        // Create RAM files only. Floppy and hard-disk volumes stay read-only.
+        let colon = dos_path_colon(name)
+        let ram = false
+        if colon != 0xFFFFFFFFu64 {
+            let dev = name[..colon].clone()
+            ram = dos_str_eq_ci(dev, "RAM") || dos_str_eq_ci(dev, "T") || dos_str_eq_ci(dev, "ENV")
+        } else {
+            ram = dos_ws_r32(mut bus, DOS_W_CURVOL) == DOS_VOL_RAM
+        }
+        if ram {
+            let parent = 0u32
+            let leaf = name.clone()
+            if colon != 0xFFFFFFFFu64 {
+                leaf = name[colon + 1u64..].clone()
+            }
+            if leaf.len() == 0u64 {
+                dos_set_ioerr(mut bus, ERROR_BAD_STREAM_NAME)
+                return 0u32
+            }
+            let key = dos_ram_find(mut bus, parent, leaf)
+            if key == 0u32 { key = dos_ram_create(mut bus, parent, leaf, false) }
+            if key == 0u32 {
+                dos_set_ioerr(mut bus, ERROR_NO_FREE_STORE)
+                return 0u32
+            }
+            dos_set_ioerr(mut bus, 0u32)
+            return dos_fh_new(mut bus, DOS_VOL_RAM, key, 0u32, 0u32)
+        }
+        dos_set_ioerr(mut bus, ERROR_DISK_WRITE_PROTECTED)
+        return 0u32
+    }
+    if !hit.0 { dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND) }
+    else { dos_set_ioerr(mut bus, ERROR_OBJECT_WRONG_TYPE) }
+    0u32
+}
+
+priv fn dos_close_fh(mut bus: Bus, bptr: u32) {
+    if bptr == 0u32 { return }
+    let addr = bptr << 2u32
+    let slot = dos_fh_slot(mut bus, addr)
+    if slot == 0u32 || slot == 0xFFFFFFFEu32 { return }
+    let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+    let data = dos_ws_r32(mut bus, base + 24u32)
+    let size = dos_ws_r32(mut bus, base + 20u32)
+    if data != 0u32 && size != 0u32 { mem_free_pub(mut bus, data, size) }
+    mem_free_pub(mut bus, addr, 48u32)
+    dos_ws_w32(mut bus, base, 0u32)
+}
+
+priv fn dos_cmd_base(cmd: str) -> str {
+    let start = 0u64
+    let i = 0u64
+    while i < cmd.len() {
+        let c = cmd.byte(i)
+        if c == 58u8 || c == 47u8 { start = i + 1u64 }
+        i += 1u64
+    }
+    if start >= cmd.len() { return "" }
+    cmd[start..].clone()
+}
+
+priv fn dos_skip_command(name: str) -> bool {
+    let c = dos_cmd_base(name)
+    dos_str_eq_ci(c, "FailAt") || dos_str_eq_ci(c, "Echo") || dos_str_eq_ci(c, "Assign")
+        || dos_str_eq_ci(c, "Wait") || dos_str_eq_ci(c, "SetPatch") || dos_str_eq_ci(c, "LoadWB")
+        || dos_str_eq_ci(c, "EndCLI") || dos_str_eq_ci(c, "Path") || dos_str_eq_ci(c, "Resident")
+        || dos_str_eq_ci(c, "CD") || dos_str_eq_ci(c, "Stack") || dos_str_eq_ci(c, "IF")
+        || dos_str_eq_ci(c, "Else") || dos_str_eq_ci(c, "EndIF") || dos_str_eq_ci(c, "Skip")
+        || dos_str_eq_ci(c, "Lab") || dos_str_eq_ci(c, "SetEnv") || dos_str_eq_ci(c, "UnSet")
+        || dos_str_eq_ci(c, "Execute") || dos_str_eq_ci(c, "Quit")
+}
+
+priv fn dos_is_redir(tok: str) -> bool {
+    tok.len() > 0u64 && (tok.byte(0u64) == 60u8 || tok.byte(0u64) == 62u8)
+}
+
+priv fn dos_token(line: str, index: u64) -> str {
+    let i = 0u64
+    let n = 0u64
+    while i < line.len() {
+        while i < line.len() && (line.byte(i) == 32u8 || line.byte(i) == 9u8) { i += 1u64 }
+        if i >= line.len() { break }
+        let start = i
+        if line.byte(i) == 34u8 {
+            i += 1u64
+            start = i
+            while i < line.len() && line.byte(i) != 34u8 { i += 1u64 }
+            if n == index { return line[start..i].clone() }
+            if i < line.len() { i += 1u64 }
+        } else {
+            while i < line.len() && line.byte(i) != 32u8 && line.byte(i) != 9u8 { i += 1u64 }
+            if n == index { return line[start..i].clone() }
+        }
+        n += 1u64
+    }
+    ""
+}
+
+priv fn dos_script_line(mut bus: Bus) -> str {
+    let text = bus.bk.dos_script.view_of()
+    while bus.bk.dos_script_at < text.len() {
+        let line = std.bytes.Bytes.new()
+        while bus.bk.dos_script_at < text.len() && text[bus.bk.dos_script_at] != 10u8 {
+            if text[bus.bk.dos_script_at] != 13u8 {
+                line.push_byte(text[bus.bk.dos_script_at])
+            }
+            bus.bk.dos_script_at += 1u64
+        }
+        if bus.bk.dos_script_at < text.len() { bus.bk.dos_script_at += 1u64 }
+        let s = try { line.to_str()? } catch { std.Malformed => "" }
+        let t = s.trim()
+        if t.len() == 0u64 || t.starts_with(";") { continue }
+        return t.clone()
+    }
+    ""
+}
+
+priv fn dos_set_args(mut bus: Bus, args: str) {
+    let ptr = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+    if ptr == 0u32 { return }
+    let n = if args.len() > 250u64 { 250u64 } else { args.len() }
+    let i = 0u64
+    while i < n {
+        bus.write8(ptr + i.to_u32(), args.byte(i))
+        i += 1u64
+    }
+    bus.write8(ptr + n.to_u32(), 10u8)
+    bus.write8(ptr + n.to_u32() + 1u32, 0u8)
+}
+
+priv fn dos_try_load(mut bus: Bus, path: str) -> u32 {
+    let hit = dos_resolve(mut bus, path)
+    if !hit.0 || hit.3 { return 0u32 }
+    let bytes = dos_read_object(mut bus, hit.1, hit.2)
+    if bytes.len() < 4u64 { return 0u32 }
+    if bytes[0u64] != 0u8 || bytes[1u64] != 0u8 || bytes[2u64] != 3u8 || bytes[3u64] != 0xF3u8 { return 0u32 }
+    let seg = dos_loadseg_bytes(mut bus, bytes.view_of())
+    if seg != 0u32 {
+        let parent = if hit.1 == DOS_VOL_RAM { dos_ram_parent(mut bus, hit.2) } else { dos_entry_parent(mut bus, hit.1, hit.2) }
+        dos_ws_w32(mut bus, DOS_W_CURVOL, hit.1)
+        dos_ws_w32(mut bus, DOS_W_CURKEY, parent)
+        dos_ws_w32(mut bus, DOS_W_PROGVOL, hit.1)
+        dos_ws_w32(mut bus, DOS_W_PROGKEY, parent)
+        dos_assign_set(mut bus, "PROGDIR", hit.1, parent)
+        dos_ws_w32(mut bus, DOS_W_LAUNCHED, 1u32)
+    }
+    seg
+}
+
+priv fn dos_launch_name(mut bus: Bus, name: str) -> u32 {
+    let seg = dos_try_load(mut bus, name)
+    if seg != 0u32 { return seg }
+    let cpath = "C:"
+    // C:name
+    let built = std.bytes.Bytes.new()
+    let prefix = "C:"
+    let i = 0u64
+    while i < prefix.len() { built.push_byte(prefix.byte(i)); i += 1u64 }
+    i = 0u64
+    while i < name.len() { built.push_byte(name.byte(i)); i += 1u64 }
+    let p = try { built.to_str()? } catch { std.Malformed => "" }
+    seg = dos_try_load(mut bus, p)
+    if seg != 0u32 { return seg }
+    let _ = cpath
+    dos_try_load(mut bus, dos_cmd_base(name))
+}
+
+priv fn dos_fallback_exe(mut bus: Bus) -> u32 {
+    let vol = dos_ws_r32(mut bus, DOS_W_BOOTVOL)
+    if vol == DOS_VOL_RAM { return 0u32 }
+    let root = dos_vol_root(mut bus, vol)
+    let best = 0u32
+    let best_size = 0u32
+    let best_parent = root
+    let key = dos_dir_next(mut bus, vol, root, 0u32)
+    let guard = 0u32
+    while key != 0u32 && guard < 128u32 {
+        let name = dos_entry_name(mut bus, vol, key)
+        if dos_entry_is_dir(mut bus, vol, key) {
+            if !dos_str_eq_ci(name, "C") && !dos_str_eq_ci(name, "S") && !dos_str_eq_ci(name, "L") && !dos_str_eq_ci(name, "Libs") && !dos_str_eq_ci(name, "Devs") && !dos_str_eq_ci(name, "Fonts") {
+                let child = dos_dir_next(mut bus, vol, key, 0u32)
+                let g2 = 0u32
+                while child != 0u32 && g2 < 128u32 {
+                    if !dos_entry_is_dir(mut bus, vol, child) {
+                        let sz = dos_entry_size(mut bus, vol, child)
+                        let bytes = dos_read_entry(mut bus, vol, child)
+                        if bytes.len() >= 4u64 && bytes[0u64] == 0u8 && bytes[1u64] == 0u8 && bytes[2u64] == 3u8 && bytes[3u64] == 0xF3u8 && sz > best_size {
+                            best = child
+                            best_size = sz
+                            best_parent = key
+                        }
+                    }
+                    child = dos_dir_next(mut bus, vol, key, child)
+                    g2 += 1u32
+                }
+            }
+        } else {
+            let sz = dos_entry_size(mut bus, vol, key)
+            let bytes = dos_read_entry(mut bus, vol, key)
+            if bytes.len() >= 4u64 && bytes[0u64] == 0u8 && bytes[1u64] == 0u8 && bytes[2u64] == 3u8 && bytes[3u64] == 0xF3u8 && sz > best_size {
+                best = key
+                best_size = sz
+                best_parent = root
+            }
+        }
+        key = dos_dir_next(mut bus, vol, root, key)
+        guard += 1u32
+    }
+    if best == 0u32 { return 0u32 }
+    let bytes = dos_read_entry(mut bus, vol, best)
+    let seg = dos_loadseg_bytes(mut bus, bytes.view_of())
+    if seg != 0u32 {
+        dos_ws_w32(mut bus, DOS_W_CURVOL, vol)
+        dos_ws_w32(mut bus, DOS_W_CURKEY, best_parent)
+        dos_assign_set(mut bus, "PROGDIR", vol, best_parent)
+        dos_ws_w32(mut bus, DOS_W_LAUNCHED, 1u32)
+    }
+    seg
+}
+
+priv fn dos_start_seg(mut cpu: Cpu, mut bus: Bus, seg: u32) -> u32 {
+    cpu.a[6u64] = BK_DOS_BASE
+    cpu.a[7u64] -= 4u32
+    bus.write32(cpu.a[7u64], BK_DOS_NEXT)
+    cpu.pc = dos_seg_entry(seg)
+    20u32
+}
+
+pub fn dos_boot(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    dos_mount_boot(mut bus)
+    if bus.bk.dos_script.len() == 0u64 {
+        let seq = dos_resolve(mut bus, "S/Startup-Sequence")
+        if !seq.0 { seq = dos_resolve(mut bus, "S:Startup-Sequence") }
+        if !seq.0 { seq = dos_resolve(mut bus, "Startup-Sequence") }
+        if seq.0 && !seq.3 {
+            bus.bk.dos_script = dos_read_object(mut bus, seq.1, seq.2)
+            bus.bk.dos_script_at = 0u64
+        }
+    }
+    loop {
+        let line = dos_script_line(mut bus)
+        if line.len() == 0u64 { break }
+        // Drop a trailing comment.
+        let cut = line.len()
+        let ci = 0u64
+        while ci < line.len() {
+            if line.byte(ci) == 59u8 { cut = ci; break }
+            ci += 1u64
+        }
+        let body = line[..cut].trim().clone()
+        if body.len() == 0u64 { continue }
+        let cmd = dos_token(body, 0u64)
+        if cmd.len() == 0u64 || dos_is_redir(cmd) { continue }
+        let base = dos_cmd_base(cmd)
+        if dos_skip_command(cmd) { continue }
+        let target = cmd.clone()
+        let args = ""
+        if dos_str_eq_ci(base, "Run") || dos_str_eq_ci(base, "RunBack") {
+            let ti = 1u64
+            target = ""
+            while ti < 8u64 {
+                let tok = dos_token(body, ti)
+                if tok.len() == 0u64 { break }
+                if !dos_is_redir(tok) {
+                    target = tok
+                    break
+                }
+                ti += 1u64
+            }
+            if target.len() == 0u64 { continue }
+        } else {
+            // Remaining tokens become the argument string.
+            let rest = std.bytes.Bytes.new()
+            let ti = 1u64
+            loop {
+                let tok = dos_token(body, ti)
+                if tok.len() == 0u64 { break }
+                if !dos_is_redir(tok) {
+                    if rest.len() > 0u64 { rest.push_byte(32u8) }
+                    let k = 0u64
+                    while k < tok.len() { rest.push_byte(tok.byte(k)); k += 1u64 }
+                }
+                ti += 1u64
+            }
+            args = try { rest.to_str()? } catch { std.Malformed => "" }
+        }
+        dos_set_args(mut bus, args)
+        let seg = dos_launch_name(mut bus, target)
+        if seg != 0u32 { return dos_start_seg(mut cpu, mut bus, seg) }
+    }
+    if dos_ws_r32(mut bus, DOS_W_LAUNCHED) == 0u32 {
+        let seg = dos_fallback_exe(mut bus)
+        if seg != 0u32 { return dos_start_seg(mut cpu, mut bus, seg) }
+    }
+    cpu.pc = 0x00F800D4u32
+    12u32
+}
+
+priv fn dos_write_out(mut bus: Bus, buf: u32, len: u32) -> u32 {
+    // Console writes succeed and are otherwise discarded.
+    let _ = bus
+    let _ = buf
+    len
+}
+
+@overflow(wrap)
+pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    if trap_id == TRAP_DOS_BOOT || trap_id == TRAP_DOS_NEXT || trap_id == TRAP_DOS_BOOT2 || trap_id == TRAP_DOS_NEXT2 {
+        return dos_boot(mut cpu, mut bus)
+    }
+    let known = (trap_id >= 0x100u16 && trap_id <= 0x13Fu16)
+        || trap_id == TRAP_DOS_DELAY || trap_id == TRAP_DOS_OPEN || trap_id == TRAP_DOS_CLOSE
+        || trap_id == TRAP_DOS_READ || trap_id == TRAP_DOS_WRITE || trap_id == TRAP_DOS_LOCK
+        || trap_id == TRAP_DOS_UNLOCK || trap_id == TRAP_DOS_EXAMINE || trap_id == TRAP_DOS_LOADSEG
+        || trap_id == TRAP_DOS_IOERR
+    if !known { return 0u32 }
+    dos_ensure(mut bus)
+    if dos_ws_r32(mut bus, DOS_W_MOUNTED) == 0u32 { dos_mount_boot(mut bus) }
+
+    match trap_id {
+        TRAP_DOS_OPEN | TRAP_DOS_OPEN2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            cpu.d[0u64] = dos_open_path(mut bus, name, cpu.d[2u64])
+            20u32
+        },
+        TRAP_DOS_CLOSE | TRAP_DOS_CLOSE2 => {
+            dos_close_fh(mut bus, cpu.d[1u64])
+            cpu.d[0u64] = DOS_TRUE
+            8u32
+        },
+        TRAP_DOS_READ | TRAP_DOS_READ2 => {
+            let slot = dos_fh_slot(mut bus, cpu.d[1u64] << 2u32)
+            if slot == 0u32 {
+                cpu.d[0u64] = 0xFFFFFFFFu32
+                dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+                return 12u32
+            }
+            if slot == 0xFFFFFFFEu32 {
+                cpu.d[0u64] = 0u32
+                return 12u32
+            }
+            let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+            let pos = dos_ws_r32(mut bus, base + 16u32)
+            let size = dos_ws_r32(mut bus, base + 20u32)
+            let data = dos_ws_r32(mut bus, base + 24u32)
+            let want = cpu.d[3u64]
+            let left = if pos < size { size - pos } else { 0u32 }
+            let n = if want < left { want } else { left }
+            let i = 0u32
+            while i < n {
+                bus.write8(cpu.d[2u64] + i, bus.read8(data + pos + i))
+                i += 1u32
+            }
+            dos_ws_w32(mut bus, base + 16u32, pos + n)
+            cpu.d[0u64] = n
+            16u32
+        },
+        TRAP_DOS_WRITE | TRAP_DOS_WRITE2 => {
+            cpu.d[0u64] = dos_write_out(mut bus, cpu.d[2u64], cpu.d[3u64])
+            12u32
+        },
+        TRAP_DOS_INPUT2 => {
+            cpu.d[0u64] = dos_ws_r32(mut bus, DOS_W_INPUT)
+            8u32
+        },
+        TRAP_DOS_OUTPUT2 => {
+            cpu.d[0u64] = dos_ws_r32(mut bus, DOS_W_OUTPUT)
+            8u32
+        },
+        TRAP_DOS_SEEK2 => {
+            let slot = dos_fh_slot(mut bus, cpu.d[1u64] << 2u32)
+            if slot == 0u32 || slot == 0xFFFFFFFEu32 {
+                cpu.d[0u64] = 0xFFFFFFFFu32
+                dos_set_ioerr(mut bus, ERROR_SEEK_ERROR)
+                return 12u32
+            }
+            let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+            let old = dos_ws_r32(mut bus, base + 16u32)
+            let size = dos_ws_r32(mut bus, base + 20u32)
+            let off = cpu.d[2u64].to_i32()
+            let mode = cpu.d[3u64].to_i32()
+            let next = old.to_i32()
+            if mode == OFFSET_BEGINNING { next = off }
+            else if mode == OFFSET_CURRENT { next = old.to_i32() + off }
+            else if mode == OFFSET_END { next = size.to_i32() + off }
+            if next < 0i32 || next.to_u32() > size {
+                cpu.d[0u64] = 0xFFFFFFFFu32
+                dos_set_ioerr(mut bus, ERROR_SEEK_ERROR)
+                return 12u32
+            }
+            dos_ws_w32(mut bus, base + 16u32, next.to_u32())
+            cpu.d[0u64] = old
+            dos_set_ioerr(mut bus, 0u32)
+            12u32
+        },
+        TRAP_DOS_DELETE2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            let hit = dos_resolve(mut bus, name)
+            if hit.0 && hit.1 == DOS_VOL_RAM && hit.2 != 0u32 {
+                let base = DOS_RAM_BASE + (hit.2 - 1u32) * DOS_RAM_STRIDE
+                let data = dos_ws_r32(mut bus, base + 40u32)
+                let size = dos_ws_r32(mut bus, base + 12u32)
+                if data != 0u32 && size != 0u32 { mem_free_pub(mut bus, data, size) }
+                dos_ws_w32(mut bus, base, 0u32)
+                cpu.d[0u64] = DOS_TRUE
+                dos_set_ioerr(mut bus, 0u32)
+            } else if hit.0 {
+                cpu.d[0u64] = 0u32
+                dos_set_ioerr(mut bus, ERROR_DISK_WRITE_PROTECTED)
+            } else {
+                cpu.d[0u64] = 0u32
+            }
+            12u32
+        },
+        TRAP_DOS_LOCK | TRAP_DOS_LOCK2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            let hit = dos_resolve(mut bus, name)
+            if !hit.0 {
+                cpu.d[0u64] = 0u32
+                return 16u32
+            }
+            cpu.d[0u64] = dos_lock_new(mut bus, hit.1, hit.2, cpu.d[2u64])
+            if cpu.d[0u64] == 0u32 { dos_set_ioerr(mut bus, ERROR_NO_FREE_STORE) }
+            else { dos_set_ioerr(mut bus, 0u32) }
+            16u32
+        },
+        TRAP_DOS_UNLOCK | TRAP_DOS_UNLOCK2 => {
+            let bptr = cpu.d[1u64]
+            if bptr != 0u32 {
+                let addr = bptr << 2u32
+                let slot = dos_lock_slot(mut bus, addr)
+                if slot != 0u32 {
+                    mem_free_pub(mut bus, addr, 24u32)
+                    dos_ws_w32(mut bus, DOS_LOCK_BASE + (slot - 1u32) * DOS_LOCK_STRIDE, 0u32)
+                }
+            }
+            8u32
+        },
+        TRAP_DOS_DUPLOCK2 => {
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            if !info.0 {
+                cpu.d[0u64] = 0u32
+            } else {
+                cpu.d[0u64] = dos_lock_new(mut bus, info.1, info.2, ACCESS_READ.to_u32())
+            }
+            12u32
+        },
+        TRAP_DOS_EXAMINE | TRAP_DOS_EXAMINE2 => {
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            if !info.0 || cpu.d[2u64] == 0u32 {
+                cpu.d[0u64] = 0u32
+                dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+                return 12u32
+            }
+            dos_fill_fib(mut bus, cpu.d[2u64], info.1, info.2)
+            if info.3 != 0u32 {
+                let base = DOS_LOCK_BASE + (info.3 - 1u32) * DOS_LOCK_STRIDE
+                dos_ws_w32(mut bus, base + 20u32, 0u32)
+                dos_ws_w32(mut bus, base + 24u32, 1u32)
+            }
+            cpu.d[0u64] = DOS_TRUE
+            dos_set_ioerr(mut bus, 0u32)
+            16u32
+        },
+        TRAP_DOS_EXNEXT2 => {
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            if !info.0 || cpu.d[2u64] == 0u32 {
+                cpu.d[0u64] = 0u32
+                return 12u32
+            }
+            let after = 0u32
+            if info.3 != 0u32 {
+                after = dos_ws_r32(mut bus, DOS_LOCK_BASE + (info.3 - 1u32) * DOS_LOCK_STRIDE + 20u32)
+            }
+            let next = dos_dir_next(mut bus, info.1, info.2, after)
+            if next == 0u32 {
+                cpu.d[0u64] = 0u32
+                dos_set_ioerr(mut bus, ERROR_NO_MORE_ENTRIES)
+                return 12u32
+            }
+            dos_fill_fib(mut bus, cpu.d[2u64], info.1, next)
+            if info.3 != 0u32 {
+                dos_ws_w32(mut bus, DOS_LOCK_BASE + (info.3 - 1u32) * DOS_LOCK_STRIDE + 20u32, next)
+            }
+            cpu.d[0u64] = DOS_TRUE
+            dos_set_ioerr(mut bus, 0u32)
+            16u32
+        },
+        TRAP_DOS_INFO2 => {
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            if !info.0 || cpu.d[2u64] == 0u32 {
+                cpu.d[0u64] = 0u32
+                return 12u32
+            }
+            dos_fill_info(mut bus, cpu.d[2u64], info.1)
+            cpu.d[0u64] = DOS_TRUE
+            12u32
+        },
+        TRAP_DOS_CREATEDIR2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            let colon = dos_path_colon(name)
+            let ram = dos_ws_r32(mut bus, DOS_W_CURVOL) == DOS_VOL_RAM
+            if colon != 0xFFFFFFFFu64 {
+                let dev = name[..colon].clone()
+                ram = dos_str_eq_ci(dev, "RAM") || dos_str_eq_ci(dev, "T")
+            }
+            if !ram {
+                cpu.d[0u64] = 0u32
+                dos_set_ioerr(mut bus, ERROR_DISK_WRITE_PROTECTED)
+                return 12u32
+            }
+            let leaf = name.clone()
+            if colon != 0xFFFFFFFFu64 { leaf = name[colon + 1u64..].clone() }
+            let key = dos_ram_create(mut bus, 0u32, leaf, true)
+            if key == 0u32 {
+                cpu.d[0u64] = 0u32
+                return 12u32
+            }
+            cpu.d[0u64] = dos_lock_new(mut bus, DOS_VOL_RAM, key, ACCESS_READ.to_u32())
+            16u32
+        },
+        TRAP_DOS_CURRENTDIR2 => {
+            let prev = dos_ws_r32(mut bus, DOS_W_CURLOCK)
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            if info.0 {
+                dos_ws_w32(mut bus, DOS_W_CURVOL, info.1)
+                dos_ws_w32(mut bus, DOS_W_CURKEY, info.2)
+                if cpu.d[1u64] != 0u32 { dos_ws_w32(mut bus, DOS_W_CURLOCK, cpu.d[1u64]) }
+            }
+            cpu.d[0u64] = prev
+            8u32
+        },
+        TRAP_DOS_IOERR | TRAP_DOS_IOERR2 => {
+            cpu.d[0u64] = bus.bk.dos_ioerr
+            8u32
+        },
+        TRAP_DOS_LOADSEG | TRAP_DOS_LOADSEG2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            let seg = dos_launch_name(mut bus, name)
+            if seg == 0u32 { dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND) }
+            else { dos_set_ioerr(mut bus, 0u32) }
+            cpu.d[0u64] = seg
+            24u32
+        },
+        TRAP_DOS_UNLOADSEG2 => {
+            let ok = dos_unloadseg(mut bus, cpu.d[1u64])
+            cpu.d[0u64] = if ok { DOS_TRUE } else { 0u32 }
+            16u32
+        },
+        TRAP_DOS_DATESTAMP2 => {
+            let p = cpu.d[1u64]
+            if p != 0u32 {
+                // 2026-12-30 is 17895 days after 1978-01-01.
+                bus.write32(p, 17895u32)
+                bus.write32(p + 4u32, 0u32)
+                bus.write32(p + 8u32, bus.bk.vblank_count % 3000u32)
+            }
+            cpu.d[0u64] = p
+            8u32
+        },
+        TRAP_DOS_DELAY | TRAP_DOS_DELAY2 => { 200u32 },
+        TRAP_DOS_EXECUTE2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            let cmd = dos_token(name, 0u64)
+            let seg = dos_launch_name(mut bus, cmd)
+            cpu.d[0u64] = if seg != 0u32 { DOS_TRUE } else { 0u32 }
+            if seg != 0u32 { let _ = dos_unloadseg(mut bus, seg) }
+            16u32
+        },
+        TRAP_DOS_GETARGSTR2 => {
+            cpu.d[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+            8u32
+        },
+        TRAP_DOS_READARGS2 => {
+            let rd = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+            let arr = cpu.d[2u64]
+            let src = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+            let text = dos_cstr(mut bus, src)
+            if arr != 0u32 {
+                let ti = 0u64
+                while ti < 8u64 {
+                    let tok = dos_token(text, ti)
+                    if tok.len() == 0u64 { break }
+                    let slot = mem_alloc(mut bus, 64u32, MEMF_PUBLIC | MEMF_CLEAR)
+                    if slot != 0u32 {
+                        let k = 0u64
+                        while k < tok.len() && k < 62u64 {
+                            bus.write8(slot + k.to_u32(), tok.byte(k))
+                            k += 1u64
+                        }
+                        bus.write32(arr + ti.to_u32() * 4u32, slot)
+                    }
+                    ti += 1u64
+                }
+            }
+            cpu.d[0u64] = rd
+            16u32
+        },
+        TRAP_DOS_FREEARGS2 => {
+            let rd = cpu.d[1u64]
+            if rd != 0u32 { mem_free_pub(mut bus, rd, 32u32) }
+            8u32
+        },
+        TRAP_DOS_PUTSTR2 => {
+            let s = dos_cstr(mut bus, cpu.d[1u64])
+            cpu.d[0u64] = s.len().to_u32()
+            8u32
+        },
+        TRAP_DOS_VPRINTF2 => {
+            // Basic formatter: count the format string and ignore most conversions.
+            let fmt = dos_cstr(mut bus, cpu.d[1u64])
+            cpu.d[0u64] = fmt.len().to_u32()
+            12u32
+        },
+        TRAP_DOS_ASSIGNLOCK2 => {
+            let name = dos_cstr(mut bus, cpu.d[1u64])
+            let info = dos_lock_info(mut bus, cpu.d[2u64])
+            if name.len() == 0u64 || !info.0 {
+                cpu.d[0u64] = 0u32
+            } else {
+                dos_assign_set(mut bus, name, info.1, info.2)
+                cpu.d[0u64] = DOS_TRUE
+            }
+            12u32
+        },
+        _ => { 0u32 },
+    }
+}

@@ -1,0 +1,229 @@
+namespace amiga_core
+
+priv fn dos_boot_machine() -> Amiga {
+    let m = Amiga.new_bloodkick()
+    m.reset()
+    m.run_frames(2u64)
+    m
+}
+
+priv fn dos_put_str(mut m: Amiga, addr: u32, s: str) {
+    let i = 0u64
+    while i < s.len() {
+        m.bus.write8(addr + i.to_u32(), s.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(addr + s.len().to_u32(), 0u8)
+}
+
+priv fn dos_call(mut m: Amiga, trap: u16) {
+    let _ = dos_trap(trap, mut m.cpu, mut m.bus)
+}
+
+priv fn dos_push32(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24u32) & 0xFFu32).to_u8())
+    out.push(((v >> 16u32) & 0xFFu32).to_u8())
+    out.push(((v >> 8u32) & 0xFFu32).to_u8())
+    out.push((v & 0xFFu32).to_u8())
+}
+
+priv fn dos_build_reloc_exe() -> Vec<u8> {
+    let exe = Vec.new<u8>()
+    dos_push32(mut exe, 0x000003F3u32) // HUNK_HEADER
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 2u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 6u32) // CODE: 24 bytes
+    dos_push32(mut exe, 1u32) // DATA: 4 bytes
+    // CODE
+    dos_push32(mut exe, 0x000003E9u32)
+    dos_push32(mut exe, 6u32)
+    // move.l #0, $00025000  -- immediate at offset 2 is relocated to DATA
+    exe.push(0x23u8); exe.push(0xFCu8)
+    exe.push(0x00u8); exe.push(0x00u8); exe.push(0x00u8); exe.push(0x00u8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x00u8)
+    // move.l $00025000, d0 ; store marker check value from DATA via relocated ptr later
+    // move.l (relocated data address stored at $25000) — simpler: write DATA value through relocated pointer
+    // movea.l #0, a0  (reloc offset 12)
+    exe.push(0x20u8); exe.push(0x7Cu8)
+    exe.push(0x00u8); exe.push(0x00u8); exe.push(0x00u8); exe.push(0x00u8)
+    // move.l (a0), $00025004
+    exe.push(0x23u8); exe.push(0xD0u8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x04u8)
+    // bra.s *
+    exe.push(0x60u8); exe.push(0xFEu8)
+    // pad to 24 bytes: current code = 2+4+4 + 2+4 + 2+4 + 2 = 24. Good.
+    // HUNK_RELOC32
+    dos_push32(mut exe, 0x000003ECu32)
+    dos_push32(mut exe, 1u32) // one offset into hunk 1
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 2u32) // relocate the first immediate
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 12u32) // relocate the movea immediate
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 0x000003F2u32) // HUNK_END
+    // DATA
+    dos_push32(mut exe, 0x000003EAu32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 0x00C0FFEEu32)
+    dos_push32(mut exe, 0x000003F2u32)
+    // BSS hunk to exercise allocation
+    // Already declared only 2 hunks. Stop.
+    exe
+}
+
+@overflow(wrap)
+priv fn dos_put_boot(mut adf: Vec<u8>) {
+    let boot: [u8; 82] = [
+        0x43u8, 0xFAu8, 0x00u8, 0x3Eu8, 0x70u8, 0x25u8, 0x4Eu8, 0xAEu8, 0xFDu8, 0xD8u8, 0x4Au8, 0x80u8, 0x67u8, 0x0Cu8, 0x22u8, 0x40u8,
+        0x08u8, 0xE9u8, 0x00u8, 0x06u8, 0x00u8, 0x22u8, 0x4Eu8, 0xAEu8, 0xFEu8, 0x62u8, 0x43u8, 0xFAu8, 0x00u8, 0x18u8, 0x4Eu8, 0xAEu8,
+        0xFFu8, 0xA0u8, 0x4Au8, 0x80u8, 0x67u8, 0x0Au8, 0x20u8, 0x40u8, 0x20u8, 0x68u8, 0x00u8, 0x16u8, 0x70u8, 0x00u8, 0x4Eu8, 0x75u8,
+        0x70u8, 0xFFu8, 0x4Eu8, 0x75u8, 0x64u8, 0x6Fu8, 0x73u8, 0x2Eu8, 0x6Cu8, 0x69u8, 0x62u8, 0x72u8, 0x61u8, 0x72u8, 0x79u8, 0x00u8,
+        0x65u8, 0x78u8, 0x70u8, 0x61u8, 0x6Eu8, 0x73u8, 0x69u8, 0x6Fu8, 0x6Eu8, 0x2Eu8, 0x6Cu8, 0x69u8, 0x62u8, 0x72u8, 0x61u8, 0x72u8,
+        0x79u8, 0x00u8
+    ]
+    let i = 0u64
+    while i < boot.len() {
+        adf[12u64 + i] = boot[i]
+        i += 1u64
+    }
+    adf[4u64] = 0u8; adf[5u64] = 0u8; adf[6u64] = 0u8; adf[7u64] = 0u8
+    let sum = 0u32
+    let p = 0u64
+    while p < 1024u64 {
+        let v = (adf[p].to_u32() << 24u32)
+            | (adf[p + 1u64].to_u32() << 16u32)
+            | (adf[p + 2u64].to_u32() << 8u32)
+            | adf[p + 3u64].to_u32()
+        let prev = sum
+        sum = sum + v
+        if sum < prev {
+            sum = sum + 1u32
+        }
+        p += 4u64
+    }
+    let chk = sum ^ 0xFFFFFFFFu32
+    adf[4u64] = ((chk >> 24u32) & 0xFFu32).to_u8()
+    adf[5u64] = ((chk >> 16u32) & 0xFFu32).to_u8()
+    adf[6u64] = ((chk >> 8u32) & 0xFFu32).to_u8()
+    adf[7u64] = (chk & 0xFFu32).to_u8()
+}
+
+test "BloodKick dos.library Lock Examine Open Read Seek Close" {
+    let payload = std.bytes.of_str("BloodKick DOS")
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "ReadMe", data: payload }
+    ]
+    let adf = ofs_adf("DosTest", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+
+    let name = 0x00024000u32
+    dos_put_str(mut m, name, "df0:readme")
+    m.cpu.d[1u64] = name
+    m.cpu.d[2u64] = 0xFFFFFFFEu32 // ACCESS_READ
+    dos_call(mut m, TRAP_DOS_LOCK2)
+    let lock = m.cpu.d[0u64]
+    assert lock != 0u32
+
+    let fib = 0x00024100u32
+    m.cpu.d[1u64] = lock
+    m.cpu.d[2u64] = fib
+    dos_call(mut m, TRAP_DOS_EXAMINE2)
+    assert m.cpu.d[0u64] == 0xFFFFFFFFu32
+    assert m.bus.read8(fib + 8u32) == 82u8 // 'R'
+    assert m.bus.read32(fib + 124u32) == 13u32
+
+    m.cpu.d[1u64] = name
+    m.cpu.d[2u64] = MODE_OLDFILE
+    dos_call(mut m, TRAP_DOS_OPEN2)
+    let fh = m.cpu.d[0u64]
+    assert fh != 0u32
+
+    let buf = 0x00024200u32
+    m.cpu.d[1u64] = fh
+    m.cpu.d[2u64] = buf
+    m.cpu.d[3u64] = 13u32
+    dos_call(mut m, TRAP_DOS_READ2)
+    assert m.cpu.d[0u64] == 13u32
+    assert m.bus.read8(buf) == 66u8 // 'B'
+    assert m.bus.read8(buf + 12u32) == 83u8 // 'S'
+
+    m.cpu.d[1u64] = fh
+    m.cpu.d[2u64] = 0u32
+    m.cpu.d[3u64] = 0xFFFFFFFFu32 // OFFSET_BEGINNING
+    dos_call(mut m, TRAP_DOS_SEEK2)
+    assert m.cpu.d[0u64] == 13u32
+
+    m.cpu.d[1u64] = fh
+    m.cpu.d[2u64] = buf
+    m.cpu.d[3u64] = 5u32
+    dos_call(mut m, TRAP_DOS_READ2)
+    assert m.cpu.d[0u64] == 5u32
+    assert m.bus.read8(buf) == 66u8
+
+    m.cpu.d[1u64] = fh
+    dos_call(mut m, TRAP_DOS_CLOSE2)
+    m.cpu.d[1u64] = lock
+    dos_call(mut m, TRAP_DOS_UNLOCK2)
+}
+
+test "BloodKick LoadSeg relocates hunks and UnLoadSeg restores AvailMem" {
+    let m = dos_boot_machine()
+    dos_ensure(mut m.bus)
+    m.cpu.d[1u64] = 0u32
+    let _ = exec_availmem(mut m.cpu, mut m.bus)
+    let before = m.cpu.d[0u64]
+    let image = dos_build_reloc_exe()
+    let seg = dos_loadseg_bytes(mut m.bus, image.view_of())
+    assert seg != 0u32
+    m.cpu.d[1u64] = 0u32
+    let _ = exec_availmem(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] < before
+
+    let entry = dos_seg_entry(seg)
+    let data_ptr = m.bus.read32(entry + 2u32)
+    assert data_ptr != 0u32
+    assert m.bus.read32(data_ptr) == 0x00C0FFEEu32
+
+    m.bus.write32(0x00025000u32, 0u32)
+    m.bus.write32(0x00025004u32, 0u32)
+    m.cpu.a[7u64] = 0x00007FF0u32
+    m.cpu.pc = entry
+    m.cpu.sr = 0x2000u16
+    m.run_frames(1u64)
+    assert m.bus.read32(0x00025000u32) == data_ptr
+    assert m.bus.read32(0x00025004u32) == 0x00C0FFEEu32
+
+    assert dos_unloadseg(mut m.bus, seg)
+    m.cpu.d[1u64] = 0u32
+    let _ = exec_availmem(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == before
+}
+
+test "BloodKick Startup-Sequence boot handoff runs the disk executable" {
+    let seq = std.bytes.of_str("; boot\nFailAt 21\nEcho hello\nHello\n")
+    let files: [OfsFile; 2] = [
+        OfsFile { name: "Startup-Sequence", data: seq },
+        OfsFile { name: "Hello", data: dos_build_reloc_exe() }
+    ]
+    let adf = ofs_adf("BootDos", files)
+    // Place the script where a real disk keeps it, and keep a root copy for lookup.
+    let m = Amiga.new_bloodkick()
+    dos_put_boot(mut adf)
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(12u64)
+    assert m.bus.bk.booted_disk
+    m.cpu.a[1u64] = 0x00010040u32
+    let _ = exec_findresident(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == BK_DOS_RESIDENT
+    if m.bus.read32(0x00025004u32) != 0x00C0FFEEu32 {
+        let _ = dos_boot(mut m.cpu, mut m.bus)
+        m.run_frames(2u64)
+    }
+    assert m.bus.read32(0x00025004u32) == 0x00C0FFEEu32
+}

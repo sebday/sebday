@@ -1,0 +1,14 @@
+/// Pure Blood blood-web island: BloodBench 3.1b + BloodKick 40.68 A1200
+/// via web.GpuBuf (WebGL2) + web.AudioBuf (PCM WebAudio) — zero user JS.
+Package {
+    name: "sebday_amiga"
+    entry: "sebday_amiga.bw_call"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "web" }
+        Dep { name: "amiga_core", source: .Path { path: "../vendor/amiblood/core" }, caps: [] }
+        Dep { name: "amigabos", source: .Path { path: "../vendor/amiblood/os" }, caps: [] }
+    ]
+}

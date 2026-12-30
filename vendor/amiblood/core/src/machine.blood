@@ -1,0 +1,220 @@
+namespace amiga_core
+
+// Pure top-level Amiga machine: 68000/68020 CPU + A1200 bus + PAL beam loop.
+// Zero FFI, zero Fs, zero Stdio — compiles cleanly to native and wasm32.
+
+pub const CPU_CYCLES_PER_LINE: u32 = 454u32
+
+pub struct Amiga {
+    pub cpu: Cpu
+    pub bus: Bus
+    pub frame: u64
+    pub trace_every: u64
+}
+
+pub fn Amiga.new(move rom: Vec<u8>) -> Amiga {
+    Amiga {
+        cpu: Cpu.new(),
+        bus: Bus.new(move rom),
+        frame: 0u64,
+        trace_every: 0u64,
+    }
+}
+
+/// Creates a 100% pure-Blood A1200 machine booted with our built-in BloodKick 40.68 ROM.
+pub fn Amiga.new_bloodkick() -> Amiga {
+    let m = Amiga.new(build_bloodkick_rom())
+    m.reset()
+    m
+}
+
+pub fn Amiga.reset(mut m: Amiga) {
+    m.cpu.reset(mut m.bus)
+    // A1200 Kickstart 3.1 reset PC is $F800D2. Kickstart 1.3 uses $FC00D2.
+    m.cpu.cpu020 = m.cpu.pc == 0x00F800D2u32
+    m.frame = 0u64
+}
+
+// Cold reset that keeps inserted floppies and attached IDE hard disk.
+// Overlay comes back so Kickstart runs from $F80000.
+pub fn Amiga.hard_reset(mut m: Amiga) {
+    let rom = m.bus.rom.clone()
+    let df0 = m.bus.floppy.drive[0u64].data.clone()
+    let df0_in = m.bus.floppy.drive[0u64].inserted
+    let df1 = m.bus.floppy.drive[1u64].data.clone()
+    let df1_in = m.bus.floppy.drive[1u64].inserted
+    let ide_image = m.bus.ide.image.clone()
+    let ide_present = m.bus.ide.present
+    let ide_path = m.bus.ide.path.clone()
+    let ide_dirty = m.bus.ide.dirty
+    m.bus = Bus.new(move rom)
+    // Bus.new clears autoconfig, so Kickstart can add the trapdoor Fast RAM again.
+    if ide_present {
+        let _ = m.bus.ide.attach(move ide_image)
+        m.bus.ide.path = ide_path
+        m.bus.ide.dirty = ide_dirty
+    }
+    if df0_in {
+        let _ = m.bus.floppy.insert_adf(0u64, move df0)
+        m.bus.floppy.set_write_protect(0u64, true)
+    }
+    if df1_in {
+        let _ = m.bus.floppy.insert_adf(1u64, move df1)
+        m.bus.floppy.set_write_protect(1u64, true)
+    }
+    m.cpu = Cpu.new()
+    m.reset()
+}
+
+pub fn Amiga.attach_hdf(mut m: Amiga, move image: Vec<u8>) -> bool {
+    m.bus.ide.attach(move image)
+}
+
+pub fn Amiga.insert_adf(mut m: Amiga, unit: u64, move adf: Vec<u8>, write_protect: bool) -> bool {
+    let ok = m.bus.floppy.insert_adf(unit, move adf)
+    if ok {
+        m.bus.floppy.set_write_protect(unit, write_protect)
+    }
+    ok
+}
+
+@overflow(wrap)
+pub fn Amiga.set_mouse(mut m: Amiga, dx: i32, dy: i32, lmb: bool, rmb: bool) {
+    let cdx = if dx > 127i32 { 127i32 } else if dx < -127i32 { -127i32 } else { dx }
+    let cdy = if dy > 127i32 { 127i32 } else if dy < -127i32 { -127i32 } else { dy }
+    m.bus.custom.mouse_x = ((m.bus.custom.mouse_x.to_i32() + cdx) & 0xFFi32).to_u8()
+    m.bus.custom.mouse_y = ((m.bus.custom.mouse_y.to_i32() + cdy) & 0xFFi32).to_u8()
+    m.bus.cia_a.fire0 = lmb
+    m.bus.custom.potgor_rmb = rmb
+}
+
+pub fn Amiga.set_joy1(mut m: Amiga, joy1_dat: u16, fire: bool) {
+    m.bus.custom.joy1_state = joy1_dat
+    m.bus.cia_a.fire1 = fire
+}
+
+pub fn Amiga.push_key(mut m: Amiga, raw_code: u8) {
+    m.bus.cia_a.key_queue.push(raw_code)
+}
+
+pub fn Amiga.mix_audio(mut m: Amiga) -> Vec<i16> {
+    m.bus.custom.mix_frame(m.bus.chip.view_of(), CHIP_RAM_MASK)
+}
+
+@overflow(wrap)
+fn Amiga.step_cpu(mut m: Amiga, budget: u32) {
+    let left = budget
+    while left > 0u32 {
+        let ipl = m.bus.custom.pending_ipl()
+        let _ = m.cpu.check_interrupt(mut m.bus, ipl)
+        let cyc = m.cpu.step(mut m.bus)
+        m.bus.tick_cycles(cyc)
+        // VHPOSR bits 7..0 are H8..H1, one count per two CPU cycles.
+        m.bus.custom.hpos = m.bus.custom.hpos + (cyc / 2u32)
+        if m.bus.custom.hpos > 226u32 {
+            m.bus.custom.hpos = 226u32
+        }
+        if cyc >= left {
+            left = 0u32
+        } else {
+            left = left - cyc
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn Amiga.run_line(mut m: Amiga) {
+    let v = m.bus.custom.vpos
+    m.bus.custom.hpos = 0u32
+
+    if v == 0u32 {
+        let spr = 0u64
+        while spr < 8u64 {
+            m.bus.custom.spr_armed[spr] = false
+            m.bus.custom.spr_ctl_loaded[spr] = false
+            m.bus.custom.spr_dma_done[spr] = false
+            spr = spr + 1u64
+        }
+        m.bus.custom.intreq = m.bus.custom.intreq | INT_VERTB
+        m.bus.cia_a.tick_tod()
+        if (m.bus.custom.dmacon & (DMA_MASTER | DMA_COPPER)) == (DMA_MASTER | DMA_COPPER) {
+            m.bus.custom.cop_pc = m.bus.custom.cop1lc
+            m.bus.custom.cop_waiting = false
+            m.bus.custom.cop_stopped = false
+        }
+    }
+
+    m.bus.custom.tick_audio_manual()
+    m.bus.custom.run_copper_line(mut m.bus.chip, CHIP_RAM_MASK)
+    m.bus.custom.render_scanline(m.bus.chip.view_of(), CHIP_RAM_MASK)
+    // Sprite DMA runs on every line, including the vertical blank.
+    m.bus.custom.draw_sprites(m.bus.chip.view_of(), CHIP_RAM_MASK)
+    m.step_cpu(CPU_CYCLES_PER_LINE)
+    let prb = cia_b_prb_levels(m.bus.cia_b)
+    m.bus.floppy.tick_line(prb, mut m.bus.cia_a, mut m.bus.cia_b, mut m.bus.custom, mut m.bus.chip)
+    m.bus.cia_b.tick_tod()
+    m.bus.sync_cia_irqs()
+
+    m.bus.custom.vpos = m.bus.custom.vpos + 1u32
+    if m.bus.custom.vpos >= PAL_LINES {
+        m.bus.custom.vpos = 0u32
+        // LOF toggles every field. A stuck LOF makes graphics.library treat the
+        // pointer as if the screen were interlaced, which halves mouse Y.
+        m.bus.custom.lof = !m.bus.custom.lof
+        m.frame = m.frame + 1u64
+    }
+}
+
+pub fn Amiga.run_frame(mut m: Amiga) {
+    let start = m.frame
+    while m.frame == start {
+        m.run_line()
+    }
+}
+
+pub fn Amiga.run_frames(mut m: Amiga, n: u64) {
+    for _ in 0u64..n {
+        m.run_frame()
+    }
+}
+
+pub fn ppm_bytes(fb: [u32], w: u64, h: u64) -> Vec<u8> {
+    let header = "P6\n${w} ${h}\n255\n"
+    let out = std.bytes.of_str(header)
+    for px in fb {
+        out.push((px >> 16u32).to_u8())
+        out.push((px >> 8u32).to_u8())
+        out.push(px.to_u8())
+    }
+    out
+}
+
+test "amiga_core runs pure frames with synthetic ROM" {
+    // Minimal 64 KB ROM: SSP=$00010000, PC=$00F80008 -> BRA.S -2 (tight loop)
+    let rom = Vec.filled<u8>(65536u64, 0u8)
+    // SSP = 0x00010000
+    rom[1u64] = 0x01u8
+    // PC = 0x00F80008
+    rom[5u64] = 0xF8u8
+    rom[7u64] = 0x08u8
+    // $F80008: 60 FE (BRA.S -2)
+    rom[8u64] = 0x60u8
+    rom[9u64] = 0xFEu8
+    let m = Amiga.new(move rom)
+    m.reset()
+    m.run_frames(2u64)
+    assert m.frame == 2u64
+    assert m.cpu.insn_count > 1000u64
+    assert m.bus.custom.fb.len() == FB_W * FB_H
+}
+
+test "amiga_core set_mouse wraps negative and overflowing deltas" {
+    let rom = Vec.filled<u8>(65536u64, 0u8)
+    let m = Amiga.new(move rom)
+    m.set_mouse(-5i32, -1i32, true, false)
+    assert m.bus.custom.mouse_x == 251u8
+    assert m.bus.custom.mouse_y == 255u8
+    m.set_mouse(10i32, 3i32, false, true)
+    assert m.bus.custom.mouse_x == 5u8
+    assert m.bus.custom.mouse_y == 2u8
+}

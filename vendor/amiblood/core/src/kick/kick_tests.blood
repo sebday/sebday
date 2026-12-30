@@ -1,0 +1,615 @@
+namespace amiga_core
+
+priv fn kick_boot() -> Amiga {
+    let m = Amiga.new_bloodkick()
+    m.reset()
+    m.run_frames(2u64)
+    m
+}
+
+priv fn kick_alloc(mut m: Amiga, size: u32, reqs: u32) -> u32 {
+    m.cpu.d[0u64] = size
+    m.cpu.d[1u64] = reqs
+    let _ = exec_allocmem(mut m.cpu, mut m.bus)
+    m.cpu.d[0u64]
+}
+
+priv fn kick_free(mut m: Amiga, addr: u32, size: u32) {
+    m.cpu.a[1u64] = addr
+    m.cpu.d[0u64] = size
+    let _ = exec_freemem(mut m.cpu, mut m.bus)
+}
+
+priv fn kick_avail(mut m: Amiga, reqs: u32) -> u32 {
+    m.cpu.d[1u64] = reqs
+    let _ = exec_availmem(mut m.cpu, mut m.bus)
+    m.cpu.d[0u64]
+}
+
+test "BloodKick ROM identifies as BloodKick and reports 68020" {
+    let m = kick_boot()
+    assert m.bus.bloodkick
+    assert m.cpu.cpu020
+    assert m.bus.bk.vblank_count > 0u32
+}
+
+test "BloodKick unimplemented LVO ring records a call" {
+    let m = kick_boot()
+    bk_log_unimpl(mut m.bus, m.cpu, TRAP_NOOP)
+    assert m.bus.bk.unimpl_seen == 1u64
+    assert m.bus.bk.unimpl.len() == 1u64
+    let lines = bloodkick_unimpl_lines(m.bus.bk)
+    assert lines.len() == 1u64
+}
+
+test "BloodKick AllocMem coalesces and AvailMem recovers" {
+    let m = kick_boot()
+    let before = kick_avail(mut m, MEMF_CHIP)
+    let a = kick_alloc(mut m, 64u32, MEMF_CHIP | MEMF_CLEAR)
+    let b = kick_alloc(mut m, 64u32, MEMF_CHIP)
+    assert a != 0u32
+    assert b != 0u32
+    assert a != b
+    assert (a & 7u32) == 0u32
+    assert m.bus.read32(a) == 0u32
+    let mid = kick_avail(mut m, MEMF_CHIP)
+    assert mid < before
+    kick_free(mut m, a, 64u32)
+    kick_free(mut m, b, 64u32)
+    let after = kick_avail(mut m, MEMF_CHIP)
+    assert after == before
+    let c = kick_alloc(mut m, 128u32, MEMF_CHIP)
+    assert c != 0u32
+    let largest = kick_avail(mut m, MEMF_CHIP | MEMF_LARGEST)
+    assert largest >= 128u32
+}
+
+test "BloodKick Exec lists AddTail RemHead FindName Enqueue" {
+    let m = kick_boot()
+    let list = 0x00020000u32
+    let n1 = 0x00020020u32
+    let n2 = 0x00020040u32
+    let n3 = 0x00020060u32
+    let name1 = 0x00020080u32
+    let name2 = 0x00020090u32
+    exec_new_list(mut m.bus, list)
+    m.bus.write32(n1 + LN_NAME, name1)
+    m.bus.write8(name1, 65u8)
+    m.bus.write8(name1 + 1u32, 0u8)
+    m.bus.write32(n2 + LN_NAME, name2)
+    m.bus.write8(name2, 66u8)
+    m.bus.write8(name2 + 1u32, 0u8)
+    m.bus.write8(n1 + LN_PRI, 0u8)
+    m.bus.write8(n2 + LN_PRI, 5u8)
+    m.bus.write8(n3 + LN_PRI, 1u8)
+    m.cpu.a[0u64] = list
+    m.cpu.a[1u64] = n1
+    let _ = exec_addtail(mut m.cpu, mut m.bus)
+    m.cpu.a[1u64] = n2
+    let _ = exec_enqueue(mut m.cpu, mut m.bus)
+    m.cpu.a[1u64] = n3
+    let _ = exec_enqueue(mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = list
+    let _ = exec_remhead(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == n2
+    m.cpu.a[0u64] = list
+    m.cpu.a[1u64] = name1
+    let _ = exec_findname(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == n1
+}
+
+test "BloodKick MsgPort PutMsg GetMsg round trip" {
+    let m = kick_boot()
+    let _ = exec_createmsgport(mut m.cpu, mut m.bus)
+    let port = m.cpu.d[0u64]
+    assert port != 0u32
+    let msg = kick_alloc(mut m, 20u32, MEMF_PUBLIC | MEMF_CLEAR)
+    assert msg != 0u32
+    m.cpu.a[0u64] = port
+    m.cpu.a[1u64] = msg
+    let _ = exec_putmsg(mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = port
+    let _ = exec_getmsg(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == msg
+    m.cpu.a[0u64] = port
+    let _ = exec_getmsg(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+}
+
+test "BloodKick VBlank AddIntServer runs a 68020 callback" {
+    let m = kick_boot()
+    let handler = 0x00021000u32
+    let flag = 0x00021020u32
+    let node = 0x00021040u32
+    // MOVE.L #$C0FFEE00,$00021020 ; RTS
+    m.bus.write16(handler, 0x23FCu16)
+    m.bus.write32(handler + 2u32, 0xC0FFEE00u32)
+    m.bus.write32(handler + 6u32, flag)
+    m.bus.write16(handler + 10u32, 0x4E75u16)
+    m.bus.write32(flag, 0u32)
+    m.bus.write32(node + IS_DATA, 0u32)
+    m.bus.write32(node + IS_CODE, handler)
+    m.bus.write8(node + LN_PRI, 0u8)
+    m.bus.write8(node + LN_TYPE, 2u8)
+    m.cpu.d[0u64] = 5u32 // INTB_VERTB
+    m.cpu.a[1u64] = node
+    let _ = exec_addintserver(mut m.cpu, mut m.bus)
+    m.run_frames(3u64)
+    assert m.bus.read32(flag) == 0xC0FFEE00u32
+}
+
+test "BloodKick timer.device delay completes after VBlanks" {
+    let m = kick_boot()
+    let name = 0x00022000u32
+    let text = "timer.device"
+    let i = 0u64
+    while i < text.len() {
+        m.bus.write8(name + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(name + text.len().to_u32(), 0u8)
+    let _ = exec_createmsgport(mut m.cpu, mut m.bus)
+    let port = m.cpu.d[0u64]
+    assert port != 0u32
+    m.cpu.a[0u64] = port
+    m.cpu.d[0u64] = TIMERREQ_SIZE
+    let _ = exec_createioreq(mut m.cpu, mut m.bus)
+    let req = m.cpu.d[0u64]
+    assert req != 0u32
+    m.cpu.a[0u64] = name
+    m.cpu.a[1u64] = req
+    m.cpu.d[0u64] = UNIT_VBLANK
+    let _ = devices_open(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+    m.bus.write16(req + IO_COMMAND, TR_ADDREQUEST)
+    m.bus.write32(req + TR_TIME + TV_SECS, 0u32)
+    m.bus.write32(req + TR_TIME + TV_MICRO, 40000u32)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    m.cpu.a[1u64] = req
+    let _ = exec_trap(TRAP_EXEC_CHECKIO, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+    m.run_frames(4u64)
+    m.cpu.a[1u64] = req
+    let _ = exec_trap(TRAP_EXEC_CHECKIO, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == req
+}
+
+priv fn kick_ranges_overlap(a0: u32, a1: u32, b0: u32, b1: u32) -> bool {
+    a0 < b1 && b0 < a1
+}
+
+priv fn kick_assert_lvo(mut m: Amiga, base: u32, lvo: u32, trap_id: u16) {
+    assert m.bus.read16(base - lvo) == 0x4EF9u16
+    assert m.bus.read32(base - lvo + 2u32) == trap_stub_addr(trap_id)
+}
+
+test "BloodKick library bases do not overlap and LVOs stay intact" {
+    let m = kick_boot()
+    let bases: [u32; 11] = [BK_EXEC_BASE, BK_GFX_BASE, BK_DOS_BASE, BK_INTUI_BASE, BK_UTIL_BASE, BK_TIMER_DEV, BK_TD_DEV, BK_CIAA_RES, BK_CIAB_RES, BK_EXP_BASE, BK_DISK_RES]
+    let starts: [u32; 26] = [0u32; 26]
+    let ends: [u32; 26] = [0u32; 26]
+    let n = 0u64
+    let i = 0u64
+    while i < bases.len() {
+        let base = bases[i]
+        let neg = m.bus.read16(base + 16u32).to_u32()
+        let pos = m.bus.read16(base + 18u32).to_u32()
+        starts[n] = base - neg
+        ends[n] = base + pos
+        n += 1u64
+        i += 1u64
+    }
+    starts[n] = BK_THIS_TASK; ends[n] = BK_THIS_TASK + TASK_SIZE; n += 1u64
+    starts[n] = BK_TD_IOREQ; ends[n] = BK_TD_IOREQ + IOEXTD_SIZE; n += 1u64
+    starts[n] = BK_TD_PORT; ends[n] = BK_TD_PORT + MSGPORT_SIZE; n += 1u64
+    starts[n] = BK_NAME_TAB; ends[n] = BK_NAME_TAB + 192u32; n += 1u64
+    starts[n] = BK_CHIP_MH; ends[n] = BK_CHIP_MH + 32u32; n += 1u64
+    starts[n] = BK_FAST_MH; ends[n] = BK_FAST_MH + 32u32; n += 1u64
+    starts[n] = BK_RESMODULES; ends[n] = BK_RESMODULES + 12u32; n += 1u64
+    starts[n] = BK_IRQ_SCRATCH; ends[n] = BK_IRQ_SCRATCH_END; n += 1u64
+    starts[n] = BK_SAFE_COPPER; ends[n] = BK_IDLE_COPPER; n += 1u64
+    starts[n] = BK_IDLE_COPPER; ends[n] = BK_IDLE_BPL0; n += 1u64
+    starts[n] = BK_IDLE_BPL0; ends[n] = BK_IDLE_BPL1; n += 1u64
+    starts[n] = BK_IDLE_BPL1; ends[n] = BK_IDLE_BPL_END; n += 1u64
+    starts[n] = BK_BOOTBLOCK_ADDR; ends[n] = BK_BOOTBLOCK_ADDR + 1024u32; n += 1u64
+    starts[n] = BK_CHIP_HEAP_START; ends[n] = BK_CHIP_HEAP_END; n += 1u64
+    i = 0u64
+    while i < n {
+        assert starts[i] < ends[i]
+        assert ends[i] <= BK_CHIP_HEAP_END
+        let j = i + 1u64
+        while j < n {
+            assert !kick_ranges_overlap(starts[i], ends[i], starts[j], ends[j])
+            j += 1u64
+        }
+        i += 1u64
+    }
+    assert m.bus.read32(BK_EXEC_BASE + 276u32) == BK_THIS_TASK
+    assert m.bus.read16(BK_EXEC_BASE + 296u32) == 0x0003u16
+    assert m.bus.read8(BK_EXEC_BASE + 530u32) == 50u8
+    kick_assert_lvo(mut m, BK_GFX_BASE, 222u32, TRAP_GFX_LOADVIEW)
+    kick_assert_lvo(mut m, BK_GFX_BASE, 384u32, TRAP_GFX_VBEAMPOS)
+    kick_assert_lvo(mut m, BK_GFX_BASE, 852u32, TRAP_GFX_SETRGB32)
+    kick_assert_lvo(mut m, BK_EXEC_BASE, 474u32, TRAP_EXEC_WAITIO)
+    kick_assert_lvo(mut m, BK_DISK_RES, 18u32, TRAP_DISK_GETUNIT)
+    kick_assert_lvo(mut m, BK_TD_DEV, 30u32, TRAP_TD_BEGINIO)
+}
+
+test "BloodKick DoIO waits for timer.device VBlank delay" {
+    let m = kick_boot()
+    let name = 0x00022000u32
+    let text = "timer.device"
+    let i = 0u64
+    while i < text.len() {
+        m.bus.write8(name + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(name + text.len().to_u32(), 0u8)
+    let _ = exec_createmsgport(mut m.cpu, mut m.bus)
+    let port = m.cpu.d[0u64]
+    m.cpu.a[0u64] = port
+    m.cpu.d[0u64] = TIMERREQ_SIZE
+    let _ = exec_createioreq(mut m.cpu, mut m.bus)
+    let req = m.cpu.d[0u64]
+    m.cpu.a[0u64] = name
+    m.cpu.a[1u64] = req
+    m.cpu.d[0u64] = UNIT_VBLANK
+    let _ = devices_open(mut m.cpu, mut m.bus)
+    m.bus.write16(req + IO_COMMAND, TR_ADDREQUEST)
+    m.bus.write32(req + TR_TIME + TV_SECS, 0u32)
+    m.bus.write32(req + TR_TIME + TV_MICRO, 60000u32)
+    let code = 0x00024000u32
+    let flag = 0x00024040u32
+    m.bus.write16(code, 0x2C79u16)
+    m.bus.write32(code + 2u32, 4u32)
+    m.bus.write16(code + 6u32, 0x227Cu16)
+    m.bus.write32(code + 8u32, req)
+    m.bus.write16(code + 12u32, 0x4EAEu16)
+    m.bus.write16(code + 14u32, 0xFE38u16)
+    m.bus.write16(code + 16u32, 0x23FCu16)
+    m.bus.write32(code + 18u32, 0x00C0FFEEu32)
+    m.bus.write32(code + 22u32, flag)
+    m.bus.write16(code + 26u32, 0x60FEu16)
+    m.bus.write32(flag, 0u32)
+    m.cpu.a[7u64] = 0x00007FF0u32
+    m.cpu.pc = code
+    m.cpu.sr = 0x2000u16
+    let before = m.bus.bk.vblank_count
+    m.run_frames(1u64)
+    assert m.bus.read32(flag) == 0u32
+    m.run_frames(6u64)
+    assert m.bus.read16(BK_WAITIO_LOOP) == (0xA000u16 | TRAP_WAITIO_POLL)
+    assert (m.bus.read8(req + IO_FLAGS) & TIMER_PENDING) == 0u8
+    assert m.bus.bk.timer_pending.len() == 0u64
+    assert !m.bus.bk.io_waiting
+    assert m.bus.read32(flag) == 0x00C0FFEEu32
+    assert m.bus.bk.vblank_count > before + 1u32
+}
+
+test "BloodKick SendIO WaitIO waits for timer.device VBlank delay" {
+    let m = kick_boot()
+    let name = 0x00022000u32
+    let text = "timer.device"
+    let i = 0u64
+    while i < text.len() {
+        m.bus.write8(name + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(name + text.len().to_u32(), 0u8)
+    let _ = exec_createmsgport(mut m.cpu, mut m.bus)
+    let port = m.cpu.d[0u64]
+    m.cpu.a[0u64] = port
+    m.cpu.d[0u64] = TIMERREQ_SIZE
+    let _ = exec_createioreq(mut m.cpu, mut m.bus)
+    let req = m.cpu.d[0u64]
+    m.cpu.a[0u64] = name
+    m.cpu.a[1u64] = req
+    m.cpu.d[0u64] = UNIT_VBLANK
+    let _ = devices_open(mut m.cpu, mut m.bus)
+    m.bus.write16(req + IO_COMMAND, TR_ADDREQUEST)
+    m.bus.write32(req + TR_TIME + TV_SECS, 0u32)
+    m.bus.write32(req + TR_TIME + TV_MICRO, 60000u32)
+    let code = 0x00024100u32
+    let flag = 0x00024140u32
+    // MOVEA.L 4.W,A6 ; MOVEA.L #req,A1 ; JSR SendIO(A6) ; MOVEA.L #req,A1 ; JSR WaitIO(A6)
+    m.bus.write16(code, 0x2C79u16)
+    m.bus.write32(code + 2u32, 4u32)
+    m.bus.write16(code + 6u32, 0x227Cu16)
+    m.bus.write32(code + 8u32, req)
+    m.bus.write16(code + 12u32, 0x4EAEu16)
+    m.bus.write16(code + 14u32, 0xFE32u16) // SendIO = -462
+    m.bus.write16(code + 16u32, 0x227Cu16)
+    m.bus.write32(code + 18u32, req)
+    m.bus.write16(code + 22u32, 0x4EAEu16)
+    m.bus.write16(code + 24u32, 0xFE26u16) // WaitIO = -474
+    m.bus.write16(code + 26u32, 0x23FCu16)
+    m.bus.write32(code + 28u32, 0x00C0FFEEu32)
+    m.bus.write32(code + 32u32, flag)
+    m.bus.write16(code + 36u32, 0x60FEu16)
+    m.bus.write32(flag, 0u32)
+    m.cpu.a[7u64] = 0x00007FF0u32
+    m.cpu.pc = code
+    m.cpu.sr = 0x2000u16
+    let before = m.bus.bk.vblank_count
+    m.run_frames(1u64)
+    assert m.bus.read32(flag) == 0u32
+    assert (m.bus.read8(req + IO_FLAGS) & TIMER_PENDING) != 0u8
+    m.run_frames(6u64)
+    assert (m.bus.read8(req + IO_FLAGS) & TIMER_PENDING) == 0u8
+    assert m.bus.bk.timer_pending.len() == 0u64
+    assert !m.bus.bk.io_waiting
+    assert m.bus.read32(flag) == 0x00C0FFEEu32
+    assert m.cpu.d[0u64] == 0u32
+    assert m.bus.bk.vblank_count > before + 1u32
+}
+
+@overflow(wrap)
+priv fn kick_put_boot(mut adf: Vec<u8>) {
+    // Public AmigaDOS 2.x bootblock: OpenLibrary expansion, FindResident dos.
+    let boot: [u8; 82] = [
+        0x43u8, 0xFAu8, 0x00u8, 0x3Eu8, 0x70u8, 0x25u8, 0x4Eu8, 0xAEu8, 0xFDu8, 0xD8u8, 0x4Au8, 0x80u8, 0x67u8, 0x0Cu8, 0x22u8, 0x40u8,
+        0x08u8, 0xE9u8, 0x00u8, 0x06u8, 0x00u8, 0x22u8, 0x4Eu8, 0xAEu8, 0xFEu8, 0x62u8, 0x43u8, 0xFAu8, 0x00u8, 0x18u8, 0x4Eu8, 0xAEu8,
+        0xFFu8, 0xA0u8, 0x4Au8, 0x80u8, 0x67u8, 0x0Au8, 0x20u8, 0x40u8, 0x20u8, 0x68u8, 0x00u8, 0x16u8, 0x70u8, 0x00u8, 0x4Eu8, 0x75u8,
+        0x70u8, 0xFFu8, 0x4Eu8, 0x75u8, 0x64u8, 0x6Fu8, 0x73u8, 0x2Eu8, 0x6Cu8, 0x69u8, 0x62u8, 0x72u8, 0x61u8, 0x72u8, 0x79u8, 0x00u8,
+        0x65u8, 0x78u8, 0x70u8, 0x61u8, 0x6Eu8, 0x73u8, 0x69u8, 0x6Fu8, 0x6Eu8, 0x2Eu8, 0x6Cu8, 0x69u8, 0x62u8, 0x72u8, 0x61u8, 0x72u8,
+        0x79u8, 0x00u8
+    ]
+    let i = 0u64
+    while i < boot.len() {
+        adf[12u64 + i] = boot[i]
+        i += 1u64
+    }
+    adf[0u64] = 0x44u8
+    adf[1u64] = 0x4Fu8
+    adf[2u64] = 0x53u8
+    adf[3u64] = 0x00u8
+    adf[4u64] = 0u8
+    adf[5u64] = 0u8
+    adf[6u64] = 0u8
+    adf[7u64] = 0u8
+    let sum = 0u32
+    i = 0u64
+    while i < 256u64 {
+        let w = (adf[i * 4u64].to_u32() << 24u32)
+            | (adf[i * 4u64 + 1u64].to_u32() << 16u32)
+            | (adf[i * 4u64 + 2u64].to_u32() << 8u32)
+            | adf[i * 4u64 + 3u64].to_u32()
+        let next = sum + w
+        if next < sum { sum = next + 1u32 } else { sum = next }
+        i += 1u64
+    }
+    let ck = sum ^ 0xFFFFFFFFu32
+    adf[4u64] = ((ck >> 24u32) & 0xFFu32).to_u8()
+    adf[5u64] = ((ck >> 16u32) & 0xFFu32).to_u8()
+    adf[6u64] = ((ck >> 8u32) & 0xFFu32).to_u8()
+    adf[7u64] = (ck & 0xFFu32).to_u8()
+}
+
+priv fn kick_hunk_hello() -> Vec<u8> {
+    let h = Vec.new<u8>()
+    // HUNK_HEADER, empty names, one hunk of 8 bytes, CODE, BRA self after writing a marker is overkill:
+    // CODE: move.l #$C0FFEE00,$00025000 ; bra.s *
+    let words: [u32; 16] = [
+        1011u32, 0u32, 1u32, 0u32, 0u32, 8u32,
+        1001u32, 8u32,
+        0x23FCu32, 0xC0FFEEu32, 0x00025000u32, 0x60FEu32,
+        0u32, 0u32, 0u32, 0u32
+    ]
+    // The CODE payload above is 16 bytes but size says 8 longs. Build explicitly.
+    let out = Vec.new<u8>()
+    let vals: [u32; 14] = [
+        1011u32, 0u32,
+        1u32, 0u32, 0u32,
+        8u32,
+        1001u32, 8u32,
+        0x23FC00C0u32, 0xFFEE0002u32, 0x500060FEu32, 0x4E714E71u32,
+        0x4E714E71u32, 1010u32
+    ]
+    let i = 0u64
+    while i < vals.len() {
+        let v = vals[i]
+        out.push(((v >> 24u32) & 0xFFu32).to_u8())
+        out.push(((v >> 16u32) & 0xFFu32).to_u8())
+        out.push(((v >> 8u32) & 0xFFu32).to_u8())
+        out.push((v & 0xFFu32).to_u8())
+        i += 1u64
+    }
+    out
+}
+
+test "BloodKick LoadSeg runs a tiny hunk" {
+    let m = kick_boot()
+    let image = kick_hunk_hello()
+    let seg = dos_loadseg_bytes(mut m.bus, image.view_of())
+    assert seg != 0u32
+    m.cpu.a[7u64] = 0x00007FF0u32
+    m.cpu.pc = (seg << 2u32) + 4u32
+    m.run_frames(1u64)
+    assert m.bus.read32(0x00025000u32) == 0x00C0FFEEu32
+}
+
+test "BloodKick DOS boot LoadSegs a Startup-Sequence command" {
+    let seq = std.bytes.of_str("Hello\n")
+    let files: [OfsFile; 2] = [
+        OfsFile { name: "Startup-Sequence", data: seq },
+        OfsFile { name: "Hello", data: kick_hunk_hello() }
+    ]
+    let adf = ofs_adf("BootTest", files)
+    kick_put_boot(mut adf)
+    let m = Amiga.new_bloodkick()
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(8u64)
+    assert m.bus.bk.booted_disk
+    assert m.bus.bk.unimpl_seen == 0u64
+    m.cpu.a[1u64] = 0x00010040u32
+    let _ = exec_findresident(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == BK_DOS_RESIDENT
+    let _ = dos_boot(mut m.cpu, mut m.bus)
+    m.run_frames(1u64)
+    assert m.bus.read32(0x00025000u32) == 0x00C0FFEEu32
+}
+
+test "BloodKick utility FindTagItem and UMult32" {
+    let m = kick_boot()
+    let tags = 0x00023000u32
+    m.bus.write32(tags, 0x80001001u32)
+    m.bus.write32(tags + 4u32, 42u32)
+    m.bus.write32(tags + 8u32, 0u32)
+    m.bus.write32(tags + 12u32, 0u32)
+    m.cpu.d[0u64] = 0x80001001u32
+    m.cpu.a[0u64] = tags
+    let _ = utility_trap(TRAP_UTIL_FINDTAG, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == tags
+    m.cpu.d[0u64] = 7u32
+    m.cpu.d[1u64] = 6u32
+    let _ = utility_trap(TRAP_UTIL_UMULT32, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 42u32
+}
+
+priv fn kick_blank_adf() -> Vec<u8> {
+    let adf = Vec.filled<u8>(ADF_SIZE, 0u8)
+    let i = 0u64
+    while i < 512u64 {
+        adf[i] = ((i * 5u64) + 9u64).to_u8()
+        i += 1u64
+    }
+    adf
+}
+
+priv fn kick_open_trackdisk(mut m: Amiga, req: u32, port: u32) {
+    let name = 0x00022000u32
+    let text = "trackdisk.device"
+    let i = 0u64
+    while i < text.len() {
+        m.bus.write8(name + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(name + text.len().to_u32(), 0u8)
+    m.cpu.a[0u64] = name
+    m.cpu.a[1u64] = req
+    m.cpu.d[0u64] = 0u32
+    let _ = devices_open(mut m.cpu, mut m.bus)
+    m.bus.write32(req + MN_REPLYPORT, port)
+}
+
+test "BloodKick TD_MOTOR returns previous state and toggles motor" {
+    let m = kick_boot()
+    let req = 0x00022100u32
+    kick_open_trackdisk(mut m, req, 0u32)
+    m.bus.write16(req + IO_COMMAND, TD_MOTOR)
+    m.bus.write32(req + IO_LENGTH, 1u32)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read32(req + IO_ACTUAL) == 0u32
+    assert m.bus.floppy.drive[0u64].motor
+    m.bus.write32(req + IO_LENGTH, 0u32)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read32(req + IO_ACTUAL) == 1u32
+    assert !m.bus.floppy.drive[0u64].motor
+}
+
+test "BloodKick TD_CHANGESTATE GETDRIVETYPE GETNUMTRACKS" {
+    let m = kick_boot()
+    let req = 0x00022100u32
+    kick_open_trackdisk(mut m, req, 0u32)
+    m.bus.write16(req + IO_COMMAND, TD_CHANGESTATE)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read32(req + IO_ACTUAL) == 1u32
+    assert m.insert_adf(0u64, kick_blank_adf(), true)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read32(req + IO_ACTUAL) == 0u32
+    m.bus.write16(req + IO_COMMAND, TD_GETDRIVETYPE)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read32(req + IO_ACTUAL) == DRIVE3_5
+    m.bus.write16(req + IO_COMMAND, TD_GETNUMTRACKS)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read32(req + IO_ACTUAL) == 160u32
+}
+
+test "BloodKick ETD_READ copies sector data" {
+    let m = kick_boot()
+    assert m.insert_adf(0u64, kick_blank_adf(), true)
+    let req = 0x00022100u32
+    let dst = 0x00023000u32
+    kick_open_trackdisk(mut m, req, 0u32)
+    m.bus.write16(req + IO_COMMAND, CMD_READ | TDF_EXTCOM)
+    m.bus.write32(req + IO_DATA, dst)
+    m.bus.write32(req + IO_LENGTH, 512u32)
+    m.bus.write32(req + IO_OFFSET, 0u32)
+    m.bus.write32(req + IOTD_COUNT, 1u32)
+    m.cpu.a[1u64] = req
+    let _ = devices_doio(mut m.cpu, mut m.bus)
+    assert m.bus.read8(req + IO_ERROR) == 0u8
+    assert m.bus.read32(req + IO_ACTUAL) == 512u32
+    assert m.bus.read8(dst) == 9u8
+    assert m.bus.read8(dst + 1u32) == 14u8
+}
+
+test "BloodKick SendIO WaitIO completes trackdisk TD_CHANGESTATE" {
+    let m = kick_boot()
+    let _ = exec_createmsgport(mut m.cpu, mut m.bus)
+    let port = m.cpu.d[0u64]
+    m.cpu.a[0u64] = port
+    m.cpu.d[0u64] = IOEXTD_SIZE
+    let _ = exec_createioreq(mut m.cpu, mut m.bus)
+    let req = m.cpu.d[0u64]
+    kick_open_trackdisk(mut m, req, port)
+    m.bus.write16(req + IO_COMMAND, TD_CHANGESTATE)
+    let code = 0x00024200u32
+    let flag = 0x00024240u32
+    m.bus.write16(code, 0x2C79u16)
+    m.bus.write32(code + 2u32, 4u32)
+    m.bus.write16(code + 6u32, 0x227Cu16)
+    m.bus.write32(code + 8u32, req)
+    m.bus.write16(code + 12u32, 0x4EAEu16)
+    m.bus.write16(code + 14u32, 0xFE32u16) // SendIO = -462
+    m.bus.write16(code + 16u32, 0x227Cu16)
+    m.bus.write32(code + 18u32, req)
+    m.bus.write16(code + 22u32, 0x4EAEu16)
+    m.bus.write16(code + 24u32, 0xFE26u16) // WaitIO = -474
+    m.bus.write16(code + 26u32, 0x23FCu16)
+    m.bus.write32(code + 28u32, 0x00C0FFEEu32)
+    m.bus.write32(code + 32u32, flag)
+    m.bus.write16(code + 36u32, 0x60FEu16)
+    m.bus.write32(flag, 0u32)
+    m.cpu.a[7u64] = 0x00007FF0u32
+    m.cpu.pc = code
+    m.cpu.sr = 0x2000u16
+    m.run_frames(2u64)
+    assert m.bus.read32(flag) == 0x00C0FFEEu32
+    assert m.cpu.d[0u64] == 0u32
+    assert m.bus.read32(req + IO_ACTUAL) == 1u32
+}
+
+test "BloodKick disk.resource OpenResource GetUnit GiveUnit GetUnitID" {
+    let m = kick_boot()
+    let name = 0x00022000u32
+    let text = "disk.resource"
+    let i = 0u64
+    while i < text.len() {
+        m.bus.write8(name + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(name + text.len().to_u32(), 0u8)
+    m.cpu.a[1u64] = name
+    let _ = exec_openresource(mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == BK_DISK_RES
+    let unit = 0x00022200u32
+    m.cpu.a[1u64] = unit
+    let _ = extras_trap(TRAP_DISK_GETUNIT, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+    let _ = extras_trap(TRAP_DISK_GIVEUNIT, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 0u32
+    let _ = extras_trap(TRAP_DISK_GETUNITID, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == DRT_AMIGA
+    m.cpu.a[1u64] = unit
+    let _ = extras_trap(TRAP_DISK_GETUNIT, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == unit
+}

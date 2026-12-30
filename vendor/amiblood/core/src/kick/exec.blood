@@ -1,0 +1,285 @@
+namespace amiga_core
+
+// Clean-room exec.library for BloodKick 40.68.
+// Public NDK 3.1 LVO offsets, register conventions, and struct layouts only.
+
+pub const MEMF_PUBLIC: u32 = 1u32
+pub const MEMF_CHIP: u32 = 2u32
+pub const MEMF_FAST: u32 = 4u32
+pub const MEMF_CLEAR: u32 = 0x10000u32
+pub const MEMF_LARGEST: u32 = 0x20000u32
+pub const MEMF_TOTAL: u32 = 0x80000u32
+pub const MEM_BLOCKSIZE: u32 = 8u32
+
+pub const LN_SUCC: u32 = 0u32
+pub const LN_PRED: u32 = 4u32
+pub const LN_TYPE: u32 = 8u32
+pub const LN_PRI: u32 = 9u32
+pub const LN_NAME: u32 = 10u32
+pub const NODE_SIZE: u32 = 14u32
+
+pub const LH_HEAD: u32 = 0u32
+pub const LH_TAIL: u32 = 4u32
+pub const LH_TAILPRED: u32 = 8u32
+pub const LH_TYPE: u32 = 12u32
+pub const LIST_SIZE: u32 = 14u32
+
+pub const TC_SIGALLOC: u32 = 18u32
+pub const TC_SIGWAIT: u32 = 22u32
+pub const TC_SIGRECVD: u32 = 26u32
+pub const TASK_SIZE: u32 = 92u32
+
+pub const MP_FLAGS: u32 = 14u32
+pub const MP_SIGBIT: u32 = 15u32
+pub const MP_SIGTASK: u32 = 16u32
+pub const MP_MSGLIST: u32 = 20u32
+pub const MSGPORT_SIZE: u32 = 34u32
+
+pub const MN_REPLYPORT: u32 = 14u32
+pub const MN_LENGTH: u32 = 18u32
+
+pub const IS_DATA: u32 = 14u32
+pub const IS_CODE: u32 = 18u32
+
+pub const EXB_INTVECTS: u32 = 84u32
+pub const EXB_THISTASK: u32 = 276u32
+pub const EXB_PORTLIST: u32 = 392u32
+
+@overflow(wrap)
+pub fn bk_alloc(mut bus: Bus, size: u32, reqs: u32) -> u32 {
+    mem_alloc(mut bus, size, reqs)
+}
+
+pub fn exec_new_list(mut bus: Bus, list: u32) {
+    bus.write32(list + LH_HEAD, list + 4u32)
+    bus.write32(list + LH_TAIL, 0u32)
+    bus.write32(list + LH_TAILPRED, list)
+}
+
+pub fn exec_cold_init(mut bus: Bus) {
+    // Dummy boot task at BK_THIS_TASK. Signals 16..31 start allocated, matching public Exec practice.
+    let i = 0u32
+    while i < TASK_SIZE {
+        bus.write8(BK_THIS_TASK + i, 0u8)
+        i += 1u32
+    }
+    bus.write8(BK_THIS_TASK + LN_TYPE, 1u8) // NT_TASK
+    bus.write8(BK_THIS_TASK + 15u32, 2u8)   // TS_RUN
+    bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0xFFFF0000u32)
+    bus.write32(BK_EXEC_BASE + EXB_THISTASK, BK_THIS_TASK)
+    exec_new_list(mut bus, BK_EXEC_BASE + EXB_PORTLIST)
+    bus.bk.this_task = BK_THIS_TASK
+    exec_mem_init(mut bus)
+    tasks_cold_init(mut bus)
+}
+
+pub fn exec_vblank(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    bus.bk.vblank_count += 1u32
+    bus.bk.eclock = bus.bk.eclock + 14188u32 // ~709379 Hz PAL E-clock / 50 Hz
+    bus.custom.intreq = bus.custom.intreq & (INT_VERTB ^ 0xFFFFu16)
+    devices_timer_vblank(mut bus)
+    intuition_vblank(mut bus)
+    irq_on_vblank(mut cpu, mut bus)
+    tasks_on_vblank(mut cpu, mut bus)
+    20u32
+}
+
+pub fn exec_irq_resume(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    irq_resume_servers(mut cpu, mut bus)
+}
+
+@overflow(wrap)
+@overflow(wrap)
+pub fn exec_findresident(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let want = read_cstr(mut bus, cpu.a[1u64])
+    cpu.d[0u64] = 0u32
+    let table = bus.read32(BK_EXEC_BASE + 300u32)
+    if table == 0u32 || want.len() == 0u64 { return 16u32 }
+    let i = 0u32
+    while i < 8u32 {
+        let tag = bus.read32(table + i * 4u32)
+        if tag == 0u32 { break }
+        let name_ptr = bus.read32(tag + 14u32)
+        if read_cstr(mut bus, name_ptr) == want {
+            cpu.d[0u64] = tag
+            return 20u32
+        }
+        i += 1u32
+    }
+    20u32
+}
+
+@overflow(wrap)
+pub fn exec_supervisor(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    // Public Supervisor(A5): enter supervisor, run userFunc, userFunc ends with RTE.
+    let target = cpu.a[5u64]
+    if target == 0u32 { return 16u32 }
+    let ret = bus.read32(cpu.a[7u64])
+    cpu.a[7u64] = cpu.a[7u64] + 4u32
+    let old_sr = cpu.sr
+    cpu.set_sr(old_sr | SR_S)
+    if cpu.cpu020 {
+        cpu.a[7u64] = cpu.a[7u64] - 2u32
+        bus.write16(cpu.a[7u64], 0u16)
+    }
+    cpu.a[7u64] = cpu.a[7u64] - 4u32
+    bus.write32(cpu.a[7u64], ret)
+    cpu.a[7u64] = cpu.a[7u64] - 2u32
+    bus.write16(cpu.a[7u64], old_sr)
+    cpu.pc = target
+    16u32
+}
+
+pub fn exec_initresident(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    // Public InitResident(A1=resident, D1=segList). M2 returns the library base in D0.
+    let tag = cpu.a[1u64]
+    cpu.d[0u64] = 0u32
+    if tag == 0u32 { return 12u32 }
+    let name = read_cstr(mut bus, bus.read32(tag + 14u32))
+    cpu.d[0u64] = if name == "dos.library" { BK_DOS_BASE }
+        else if name == "expansion.library" { BK_EXP_BASE }
+        else { 0u32 }
+    16u32
+}
+
+pub fn exec_wait_poll(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    if !bus.bk.waiting {
+        return 8u32
+    }
+    let task = if bus.bk.this_task != 0u32 { bus.bk.this_task } else { BK_THIS_TASK }
+    let recvd = bus.read32(task + TC_SIGRECVD)
+    let hit = recvd & bus.bk.wait_mask
+    if hit != 0u32 {
+        bus.write32(task + TC_SIGRECVD, recvd & (hit ^ 0xFFFFFFFFu32))
+        bus.write32(task + TC_SIGWAIT, 0u32)
+        bus.write8(task + 15u32, 2u8) // TS_RUN
+        cpu.d[0u64] = hit
+        cpu.pc = bus.bk.wait_return
+        bus.bk.waiting = false
+        return 12u32
+    }
+    if bus.bk.disable_cnt == 0i32 {
+        bus.custom.intena = bus.custom.intena | INT_MASTER
+        cpu.sr = cpu.sr & 0xF8FFu16
+    }
+    8u32
+}
+
+priv fn exec_unimpl(mut cpu: Cpu, mut bus: Bus, trap_id: u16) -> u32 {
+    bk_log_unimpl(mut bus, cpu, trap_id)
+    cpu.d[0u64] = 0u32
+    8u32
+}
+
+@overflow(wrap)
+pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    match trap_id {
+        TRAP_EXEC_DISABLE => {
+            bus.bk.disable_cnt += 1i32
+            bus.custom.intena = bus.custom.intena & (INT_MASTER ^ 0xFFFFu16)
+            12u32
+        },
+        TRAP_EXEC_ENABLE => {
+            bus.bk.disable_cnt -= 1i32
+            if bus.bk.disable_cnt <= 0i32 {
+                bus.bk.disable_cnt = 0i32
+                bus.custom.intena = bus.custom.intena | INT_MASTER
+            }
+            12u32
+        },
+        TRAP_EXEC_FORBID => { bus.bk.forbid_cnt += 1i32; 8u32 },
+        TRAP_EXEC_PERMIT => {
+            if bus.bk.forbid_cnt > 0i32 { bus.bk.forbid_cnt -= 1i32 }
+            tasks_on_permit(mut cpu, mut bus)
+            8u32
+        },
+        TRAP_EXEC_SUPERVISOR => {
+            exec_supervisor(mut cpu, mut bus)
+        },
+        TRAP_EXEC_ALLOCMEM => { exec_allocmem(mut cpu, mut bus) },
+        TRAP_EXEC_ALLOCVEC => { exec_allocvec(mut cpu, mut bus) },
+        TRAP_EXEC_ALLOCABS => { exec_allocabs(mut cpu, mut bus) },
+        TRAP_EXEC_FREEMEM => { exec_freemem(mut cpu, mut bus) },
+        TRAP_EXEC_FREEVEC => { exec_freevec(mut cpu, mut bus) },
+        TRAP_EXEC_AVAILMEM => { exec_availmem(mut cpu, mut bus) },
+        TRAP_EXEC_TYPEOFMEM => { exec_typeofmem(mut cpu, mut bus) },
+        TRAP_EXEC_OPENLIB | TRAP_EXEC_OLDOPENLIB => {
+            let name = read_cstr(mut bus, cpu.a[1u64])
+            cpu.d[0u64] = if name == "graphics.library" { BK_GFX_BASE }
+                else if name == "dos.library" { BK_DOS_BASE }
+                else if name == "intuition.library" { BK_INTUI_BASE }
+                else if name == "exec.library" { BK_EXEC_BASE }
+                else if name == "utility.library" { BK_UTIL_BASE }
+                else if name == "expansion.library" { BK_EXP_BASE }
+                else if name == "layers.library" { BK_LAYERS_BASE }
+                else if name == "gadtools.library" { BK_GADTOOLS_BASE }
+                else if name == "icon.library" { BK_ICON_BASE }
+                else if name == "keymap.library" { BK_KEYMAP_BASE }
+                else if name == "diskfont.library" { BK_DISKFONT_BASE }
+                else if name == "mathffp.library" { BK_MATHFFP_BASE }
+                else if name == "mathieeesingbas.library" { BK_MATHIEEE_BASE }
+                else { 0u32 }
+            if cpu.d[0u64] == 0u32 {
+                bk_log_unimpl(mut bus, cpu, trap_id)
+            }
+            24u32
+        },
+        TRAP_EXEC_CLOSELIB => { 8u32 },
+        TRAP_EXEC_OPENDEV => {
+            devices_open(mut cpu, mut bus)
+        },
+        TRAP_EXEC_CLOSEDEV => { 8u32 },
+        TRAP_EXEC_DOIO => { exec_doio(mut cpu, mut bus) },
+        TRAP_EXEC_SENDIO => { exec_sendio(mut cpu, mut bus) },
+        TRAP_EXEC_WAITIO => { exec_waitio(mut cpu, mut bus) },
+        TRAP_EXEC_CHECKIO => { exec_checkio(mut cpu, mut bus) },
+        TRAP_EXEC_ABORTIO => { exec_abortio(mut cpu, mut bus) },
+        TRAP_EXEC_ADDTASK => { exec_addtask(mut cpu, mut bus) },
+        TRAP_EXEC_REMTASK => { exec_remtask(mut cpu, mut bus) },
+        TRAP_EXEC_SETTASKPRI => { exec_settaskpri(mut cpu, mut bus) },
+        TRAP_EXEC_FINDTASK => { exec_findtask_name(mut cpu, mut bus) },
+        TRAP_EXEC_COPYMEM | TRAP_EXEC_COPYMEMQUICK => {
+            let src = cpu.a[0u64]
+            let dst = cpu.a[1u64]
+            let len = cpu.d[0u64]
+            for i in 0u32..len {
+                let b = bus.read8(src + i)
+                bus.write8(dst + i, b)
+            }
+            20u32
+        },
+        TRAP_EXEC_CACHECLEAR => { 8u32 },
+        TRAP_EXEC_INSERT => { exec_insert(mut cpu, mut bus) },
+        TRAP_EXEC_ADDHEAD => { exec_addhead(mut cpu, mut bus) },
+        TRAP_EXEC_ADDTAIL => { exec_addtail(mut cpu, mut bus) },
+        TRAP_EXEC_REMOVE => { exec_remove(mut cpu, mut bus) },
+        TRAP_EXEC_REMHEAD => { exec_remhead(mut cpu, mut bus) },
+        TRAP_EXEC_REMTAIL => { exec_remtail(mut cpu, mut bus) },
+        TRAP_EXEC_ENQUEUE => { exec_enqueue(mut cpu, mut bus) },
+        TRAP_EXEC_FINDNAME => { exec_findname(mut cpu, mut bus) },
+        TRAP_EXEC_SETSIGNAL => { exec_setsignal(mut cpu, mut bus) },
+        TRAP_EXEC_WAIT => { exec_wait(mut cpu, mut bus) },
+        TRAP_EXEC_SIGNAL => { exec_signal(mut cpu, mut bus) },
+        TRAP_EXEC_ALLOCSIGNAL => { exec_allocsignal(mut cpu, mut bus) },
+        TRAP_EXEC_FREESIGNAL => { exec_freesignal(mut cpu, mut bus) },
+        TRAP_EXEC_ADDPORT => { exec_addport(mut cpu, mut bus) },
+        TRAP_EXEC_REMPORT => { exec_remport(mut cpu, mut bus) },
+        TRAP_EXEC_PUTMSG => { exec_putmsg(mut cpu, mut bus) },
+        TRAP_EXEC_GETMSG => { exec_getmsg(mut cpu, mut bus) },
+        TRAP_EXEC_REPLYMSG => { exec_replymsg(mut cpu, mut bus) },
+        TRAP_EXEC_WAITPORT => { exec_waitport(mut cpu, mut bus) },
+        TRAP_EXEC_FINDPORT => { exec_findport(mut cpu, mut bus) },
+        TRAP_EXEC_CREATEMSGPORT => { exec_createmsgport(mut cpu, mut bus) },
+        TRAP_EXEC_DELETEMSGPORT => { exec_deletemsgport(mut cpu, mut bus) },
+        TRAP_EXEC_CREATEIOREQ => { exec_createioreq(mut cpu, mut bus) },
+        TRAP_EXEC_DELETEIOREQ => { exec_deleteioreq(mut cpu, mut bus) },
+        TRAP_EXEC_SETINTVECTOR => { exec_setintvector(mut cpu, mut bus) },
+        TRAP_EXEC_ADDINTSERVER => { exec_addintserver(mut cpu, mut bus) },
+        TRAP_EXEC_REMINTSERVER => { exec_remintserver(mut cpu, mut bus) },
+        TRAP_EXEC_CAUSE => { exec_cause(mut cpu, mut bus) },
+        TRAP_EXEC_OPENRESOURCE => { exec_openresource(mut cpu, mut bus) },
+        TRAP_EXEC_FINDRESIDENT => { exec_findresident(mut cpu, mut bus) },
+        TRAP_EXEC_INITRESIDENT => { exec_initresident(mut cpu, mut bus) },
+        _ => { 0u32 },
+    }
+}

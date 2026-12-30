@@ -1,0 +1,620 @@
+namespace amiga_core
+
+// Clean-room graphics.library for BloodKick 40.68.
+// Public NDK 3.1 struct layouts, LVO offsets, and autodoc register conventions only.
+
+pub const VIEW_VIEWPORT: u32 = 0u32
+pub const VIEW_LOFCPR: u32 = 4u32
+pub const VIEW_SHFCPR: u32 = 8u32
+pub const VIEW_DYOFFSET: u32 = 12u32
+pub const VIEW_DXOFFSET: u32 = 14u32
+pub const VIEW_MODES: u32 = 16u32
+pub const VIEW_SIZE: u32 = 18u32
+
+pub const VP_NEXT: u32 = 0u32
+pub const VP_COLORMAP: u32 = 4u32
+pub const VP_DSPINS: u32 = 8u32
+pub const VP_DWIDTH: u32 = 24u32
+pub const VP_DHEIGHT: u32 = 26u32
+pub const VP_DXOFFSET: u32 = 28u32
+pub const VP_DYOFFSET: u32 = 30u32
+pub const VP_MODES: u32 = 32u32
+pub const VP_RASINFO: u32 = 36u32
+pub const VIEWPORT_SIZE: u32 = 40u32
+
+pub const RI_NEXT: u32 = 0u32
+pub const RI_BITMAP: u32 = 4u32
+pub const RI_RXOFFSET: u32 = 8u32
+pub const RI_RYOFFSET: u32 = 10u32
+pub const RASINFO_SIZE: u32 = 12u32
+
+pub const CM_FLAGS: u32 = 0u32
+pub const CM_TYPE: u32 = 1u32
+pub const CM_COUNT: u32 = 2u32
+pub const CM_COLORTABLE: u32 = 4u32
+pub const COLORMAP_SIZE: u32 = 36u32
+
+pub const CPR_NEXT: u32 = 0u32
+pub const CPR_START: u32 = 4u32
+pub const CPR_MAXCOUNT: u32 = 8u32
+pub const CPRLIST_SIZE: u32 = 10u32
+
+pub const BK_VIEW_COPPER: u32 = 0x0000D000u32
+pub const BK_VIEW_COPPER_WORDS: u32 = 96u32
+
+@overflow(wrap)
+priv fn vp_colormap(mut bus: Bus, vp: u32) -> u32 {
+    if vp == 0u32 { return 0u32 }
+    bus.read32(vp + VP_COLORMAP)
+}
+
+@overflow(wrap)
+priv fn cm_table(mut bus: Bus, cm: u32) -> u32 {
+    if cm == 0u32 { return 0u32 }
+    bus.read32(cm + CM_COLORTABLE)
+}
+
+@overflow(wrap)
+priv fn cm_count(mut bus: Bus, cm: u32) -> u32 {
+    if cm == 0u32 { return 0u32 }
+    bus.read16(cm + CM_COUNT).to_u32()
+}
+
+@overflow(wrap)
+priv fn rgb4_pack(r: u32, g: u32, b: u32) -> u16 {
+    (((r & 0xFu32).to_u16()) << 8u16) | (((g & 0xFu32).to_u16()) << 4u16) | ((b & 0xFu32).to_u16())
+}
+
+@overflow(wrap)
+priv fn write_hw_rgb4(mut bus: Bus, idx: u32, rgb: u16) {
+    if idx < 32u32 {
+        bus.custom.write16(0x0180u16 + (idx.to_u16() * 2u16), rgb & 0x0FFFu16)
+    }
+}
+
+@overflow(wrap)
+priv fn set_cm_rgb4(mut bus: Bus, cm: u32, idx: u32, rgb: u16) {
+    let table = cm_table(mut bus, cm)
+    let count = cm_count(mut bus, cm)
+    if table != 0u32 && idx < count {
+        bus.write16(table + idx * 2u32, rgb & 0x0FFFu16)
+    }
+    write_hw_rgb4(mut bus, idx, rgb)
+}
+
+@overflow(wrap)
+pub fn gfx_get_colormap(mut bus: Bus, entries: u32) -> u32 {
+    let count = if entries == 0u32 { 32u32 } else { entries }
+    let cm = bk_alloc(mut bus, COLORMAP_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+    if cm == 0u32 { return 0u32 }
+    let table = bk_alloc(mut bus, count * 2u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if table == 0u32 { return 0u32 }
+    bus.write8(cm + CM_TYPE, 0u8)
+    bus.write16(cm + CM_COUNT, count.to_u16())
+    bus.write32(cm + CM_COLORTABLE, table)
+    cm
+}
+
+@overflow(wrap)
+pub fn gfx_free_colormap(mut bus: Bus, cm: u32) {
+    if cm == 0u32 { return }
+    let table = cm_table(mut bus, cm)
+    let count = cm_count(mut bus, cm)
+    if table != 0u32 {
+        mem_free_pub(mut bus, table, count * 2u32)
+    }
+    mem_free_pub(mut bus, cm, COLORMAP_SIZE)
+}
+
+@overflow(wrap)
+priv fn gfx_freemem(mut bus: Bus, block: u32, size: u32) {
+    if block == 0u32 || size == 0u32 { return }
+    // Reuse exec FreeMem by writing the same MemHeader lists AllocMem uses.
+    let rounded = (size + 7u32) & 0xFFFFFFF8u32
+    if rounded == 0u32 { return }
+    let mh = if block >= BK_CHIP_HEAP_START && (block + rounded) <= BK_CHIP_HEAP_END {
+        BK_CHIP_MH
+    } else if block >= BK_FAST_HEAP_START && (block + rounded) <= BK_FAST_HEAP_END {
+        BK_FAST_MH
+    } else {
+        0u32
+    }
+    if mh == 0u32 { return }
+    let prev = 0u32
+    let curr = bus.read32(mh + 16u32)
+    let guard = 0u32
+    while curr != 0u32 && curr < block && guard < 0x200000u32 {
+        prev = curr
+        curr = bus.read32(curr)
+        guard += 1u32
+    }
+    if prev != 0u32 {
+        let prev_end = prev + bus.read32(prev + 4u32)
+        if prev_end > block { return }
+    }
+    if curr != 0u32 && block + rounded > curr { return }
+    let merged = rounded
+    let next = curr
+    if curr != 0u32 && block + rounded == curr {
+        merged = rounded + bus.read32(curr + 4u32)
+        next = bus.read32(curr)
+    }
+    if prev != 0u32 && prev + bus.read32(prev + 4u32) == block {
+        bus.write32(prev + 4u32, bus.read32(prev + 4u32) + merged)
+        bus.write32(prev, next)
+    } else {
+        bus.write32(block, next)
+        bus.write32(block + 4u32, merged)
+        if prev == 0u32 {
+            bus.write32(mh + 16u32, block)
+        } else {
+            bus.write32(prev, block)
+        }
+    }
+    bus.write32(mh + 28u32, bus.read32(mh + 28u32) + rounded)
+}
+
+@overflow(wrap)
+pub fn gfx_alloc_raster(mut bus: Bus, width: u32, height: u32) -> u32 {
+    let size = gfx_rassize(width, height)
+    bk_alloc(mut bus, size, MEMF_CHIP | MEMF_CLEAR)
+}
+
+@overflow(wrap)
+pub fn gfx_free_raster(mut bus: Bus, plane: u32, width: u32, height: u32) {
+    gfx_freemem(mut bus, plane, gfx_rassize(width, height))
+}
+
+@overflow(wrap)
+pub fn gfx_alloc_bitmap(mut bus: Bus, width: u32, height: u32, depth: u32, flags: u32) -> u32 {
+    let d = if depth == 0u32 { 1u32 } else if depth > 8u32 { 8u32 } else { depth }
+    let bm = bk_alloc(mut bus, BITMAP_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+    if bm == 0u32 { return 0u32 }
+    gfx_init_bitmap(mut bus, bm, d, width, height)
+    let p = 0u32
+    while p < d {
+        let plane = gfx_alloc_raster(mut bus, width, height)
+        if plane == 0u32 { return 0u32 }
+        bus.write32(bm + BM_PLANES + p * 4u32, plane)
+        p += 1u32
+    }
+    if (flags & 1u32) != 0u32 {
+        // BMF_CLEAR already satisfied by MEMF_CLEAR rasters.
+    }
+    bm
+}
+
+@overflow(wrap)
+pub fn gfx_free_bitmap(mut bus: Bus, bm: u32) {
+    if bm == 0u32 { return }
+    let depth = bm_depth(mut bus, bm)
+    let bpr = bm_bpr(mut bus, bm)
+    let rows = bm_rows(mut bus, bm)
+    let p = 0u32
+    while p < depth {
+        let plane = bm_plane(mut bus, bm, p)
+        if plane != 0u32 {
+            gfx_freemem(mut bus, plane, bpr * rows)
+        }
+        p += 1u32
+    }
+    gfx_freemem(mut bus, bm, BITMAP_SIZE)
+}
+
+@overflow(wrap)
+priv fn cop_move(mut bus: Bus, pc: u32, reg: u16, val: u16) -> u32 {
+    bus.write16(pc, reg)
+    bus.write16(pc + 2u32, val)
+    pc + 4u32
+}
+
+@overflow(wrap)
+priv fn view_bitmap(mut bus: Bus, vp: u32) -> u32 {
+    if vp == 0u32 { return 0u32 }
+    let ri = bus.read32(vp + VP_RASINFO)
+    if ri == 0u32 { return 0u32 }
+    bus.read32(ri + RI_BITMAP)
+}
+
+@overflow(wrap)
+pub fn gfx_make_vport(mut bus: Bus, view: u32, vp: u32) -> u32 {
+    if vp == 0u32 { return 1u32 }
+    let bm = view_bitmap(mut bus, vp)
+    let depth = if bm != 0u32 { bm_depth(mut bus, bm) } else { 2u32 }
+    let d = if depth == 0u32 { 1u32 } else { depth }
+    let width = {
+        let w = bus.read16(vp + VP_DWIDTH).to_u32()
+        if w == 0u32 { 320u32 } else { w }
+    }
+    let height = {
+        let h = bus.read16(vp + VP_DHEIGHT).to_u32()
+        if h == 0u32 { 256u32 } else { h }
+    }
+    let hires = width > 400u32
+    let pc = BK_VIEW_COPPER
+    pc = cop_move(mut bus, pc, 0x008Eu16, 0x2C81u16)
+    let vstop = (0x2Cu32 + height) & 0xFFu32
+    let diwstop = ((vstop.to_u16()) << 8u16) | 0x00C1u16
+    pc = cop_move(mut bus, pc, 0x0090u16, diwstop)
+    if hires {
+        pc = cop_move(mut bus, pc, 0x0092u16, 0x003Cu16)
+        pc = cop_move(mut bus, pc, 0x0094u16, 0x00D4u16)
+    } else {
+        pc = cop_move(mut bus, pc, 0x0092u16, 0x0038u16)
+        pc = cop_move(mut bus, pc, 0x0094u16, 0x00D0u16)
+    }
+    let bplcon0 = ((d.to_u16() & 7u16) << 12u16) | 0x0200u16 | (if hires { 0x8000u16 } else { 0u16 }) | (if d > 7u32 { 0x0010u16 } else { 0u16 })
+    pc = cop_move(mut bus, pc, 0x0100u16, bplcon0)
+    pc = cop_move(mut bus, pc, 0x0102u16, 0u16)
+    pc = cop_move(mut bus, pc, 0x0104u16, 0u16)
+    pc = cop_move(mut bus, pc, 0x0108u16, 0u16)
+    pc = cop_move(mut bus, pc, 0x010Au16, 0u16)
+    let p = 0u32
+    while p < d {
+        let plane = if bm != 0u32 { bm_plane(mut bus, bm, p) } else { 0u32 }
+        let pth = 0x00E0u16 + (p.to_u16() * 4u16)
+        let ptl = pth + 2u16
+        pc = cop_move(mut bus, pc, pth, ((plane >> 16u32) & 0xFFFFu32).to_u16())
+        pc = cop_move(mut bus, pc, ptl, (plane & 0xFFFFu32).to_u16())
+        p += 1u32
+    }
+    let cm = vp_colormap(mut bus, vp)
+    let table = cm_table(mut bus, cm)
+    let count = cm_count(mut bus, cm)
+    let ncolors = if count == 0u32 { 1u32 << d } else { count }
+    let ci = 0u32
+    while ci < ncolors && ci < 32u32 {
+        let rgb = if table != 0u32 { bus.read16(table + ci * 2u32) } else if ci == 0u32 { 0x0000u16 } else { 0x0FFFu16 }
+        pc = cop_move(mut bus, pc, 0x0180u16 + ci.to_u16() * 2u16, rgb)
+        write_hw_rgb4(mut bus, ci, rgb)
+        ci += 1u32
+    }
+    bus.write16(pc, 0xFFFFu16)
+    bus.write16(pc + 2u32, 0xFFFEu16)
+
+    let cpr = bk_alloc(mut bus, 12u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if cpr != 0u32 {
+        bus.write32(cpr + CPR_NEXT, 0u32)
+        bus.write32(cpr + CPR_START, BK_VIEW_COPPER)
+        bus.write16(cpr + CPR_MAXCOUNT, BK_VIEW_COPPER_WORDS.to_u16())
+        bus.write32(vp + VP_DSPINS, cpr)
+        if view != 0u32 {
+            bus.write32(view + VIEW_LOFCPR, cpr)
+        }
+    } else {
+        bus.write32(vp + VP_DSPINS, BK_VIEW_COPPER)
+        if view != 0u32 {
+            bus.write32(view + VIEW_LOFCPR, BK_VIEW_COPPER)
+        }
+    }
+    0u32
+}
+
+@overflow(wrap)
+pub fn gfx_mrg_cop(mut bus: Bus, view: u32) -> u32 {
+    if view == 0u32 { return 1u32 }
+    let vp = bus.read32(view + VIEW_VIEWPORT)
+    if vp == 0u32 { return 1u32 }
+    if bus.read32(vp + VP_DSPINS) == 0u32 {
+        let _ = gfx_make_vport(mut bus, view, vp)
+    }
+    let dsp = bus.read32(vp + VP_DSPINS)
+    bus.write32(view + VIEW_LOFCPR, dsp)
+    0u32
+}
+
+@overflow(wrap)
+priv fn copper_start_from_view(mut bus: Bus, view: u32) -> u32 {
+    if view == 0u32 { return BK_SAFE_COPPER }
+    let lof = bus.read32(view + VIEW_LOFCPR)
+    if lof == 0u32 {
+        let vp = bus.read32(view + VIEW_VIEWPORT)
+        if vp != 0u32 {
+            let dsp = bus.read32(vp + VP_DSPINS)
+            if dsp == BK_VIEW_COPPER { return BK_VIEW_COPPER }
+            if dsp != 0u32 {
+                let start = bus.read32(dsp + CPR_START)
+                if start != 0u32 { return start }
+            }
+        }
+        return BK_SAFE_COPPER
+    }
+    if lof == BK_VIEW_COPPER { return BK_VIEW_COPPER }
+    let start = bus.read32(lof + CPR_START)
+    if start != 0u32 { return start }
+    lof
+}
+
+@overflow(wrap)
+pub fn gfx_load_view(mut bus: Bus, view: u32) {
+    if view == 0u32 {
+        bus.write32(BK_GFX_BASE + 34u32, 0u32)
+        bus.custom.cop1lc = BK_SAFE_COPPER
+        bus.custom.cop_pc = BK_SAFE_COPPER
+        return
+    }
+    if bus.read32(view + VIEW_LOFCPR) == 0u32 {
+        let _ = gfx_mrg_cop(mut bus, view)
+    }
+    let cop = copper_start_from_view(mut bus, view)
+    bus.write32(BK_GFX_BASE + 34u32, view)
+    bus.write32(BK_GFX_BASE + 50u32, cop)
+    bus.custom.cop1lc = cop
+    bus.custom.cop_pc = cop
+    bus.custom.cop_waiting = false
+    bus.custom.cop_stopped = false
+    bus.custom.dmacon = bus.custom.dmacon | DMA_MASTER | DMA_COPPER | DMA_BPL
+}
+
+@overflow(wrap)
+priv fn open_font(mut bus: Bus, tattr: u32) -> u32 {
+    let font = gfx_install_topaz(mut bus)
+    if tattr == 0u32 { return font }
+    let name_ptr = bus.read32(tattr + TA_NAME)
+    let ysize = bus.read16(tattr + TA_YSIZE)
+    if name_ptr != 0u32 {
+        let name = read_cstr(mut bus, name_ptr)
+        if name != "topaz.font" && name != "topaz" && name != "Topaz.font" {
+            return 0u32
+        }
+    }
+    if ysize != 0u16 && ysize != 8u16 {
+        return font
+    }
+    font
+}
+
+@overflow(wrap)
+pub fn graphics_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    match trap_id {
+        TRAP_GFX_BLTBITMAP | TRAP_GFX_BLTBITMAP_OLD => {
+            let src = cpu.a[0u64]
+            let dst = cpu.a[1u64]
+            bm_blit_copy(mut bus, src, gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64), dst, gfx_d16(cpu, 2u64), gfx_d16(cpu, 3u64), gfx_d16(cpu, 4u64), gfx_d16(cpu, 5u64), (cpu.d[6u64] & 0xFFu32).to_u8(), (cpu.d[7u64] & 0xFFu32).to_u8())
+            cpu.d[0u64] = 0u32
+            32u32
+        },
+        TRAP_GFX_BLTCLEAR => {
+            gfx_blt_clear(mut bus, cpu.a[1u64], cpu.d[0u64], cpu.d[1u64])
+            16u32
+        },
+        TRAP_GFX_BLTBITMAPRP => {
+            let src = cpu.a[0u64]
+            let rp = cpu.a[1u64]
+            let dst = rp_bitmap(mut bus, rp)
+            let mask = if rp != 0u32 { bus.read8(rp + RP_MASK) } else { 0xFFu8 }
+            bm_blit_copy(mut bus, src, gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64), dst, gfx_d16(cpu, 2u64), gfx_d16(cpu, 3u64), gfx_d16(cpu, 4u64), gfx_d16(cpu, 5u64), (cpu.d[6u64] & 0xFFu32).to_u8(), mask)
+            32u32
+        },
+        TRAP_GFX_INITBITMAP => {
+            gfx_init_bitmap(mut bus, cpu.a[0u64], cpu.d[0u64], cpu.d[1u64], cpu.d[2u64])
+            16u32
+        },
+        TRAP_GFX_ALLOCRASTER => {
+            cpu.d[0u64] = gfx_alloc_raster(mut bus, cpu.d[0u64], cpu.d[1u64])
+            24u32
+        },
+        TRAP_GFX_FREERASTER => {
+            gfx_free_raster(mut bus, cpu.a[0u64], cpu.d[0u64], cpu.d[1u64])
+            16u32
+        },
+        TRAP_GFX_ALLOCBITMAP => {
+            cpu.d[0u64] = gfx_alloc_bitmap(mut bus, cpu.d[0u64], cpu.d[1u64], cpu.d[2u64], cpu.d[3u64])
+            32u32
+        },
+        TRAP_GFX_FREEBITMAP => {
+            gfx_free_bitmap(mut bus, cpu.a[0u64])
+            16u32
+        },
+        TRAP_GFX_INITRASTPORT => {
+            gfx_init_rastport(mut bus, cpu.a[1u64])
+            16u32
+        },
+        TRAP_GFX_SETAPEN => {
+            if cpu.a[1u64] != 0u32 { bus.write8(cpu.a[1u64] + RP_FGPEN, (cpu.d[0u64] & 0xFFu32).to_u8()) }
+            8u32
+        },
+        TRAP_GFX_SETBPEN => {
+            if cpu.a[1u64] != 0u32 { bus.write8(cpu.a[1u64] + RP_BGPEN, (cpu.d[0u64] & 0xFFu32).to_u8()) }
+            8u32
+        },
+        TRAP_GFX_SETDRMD => {
+            if cpu.a[1u64] != 0u32 { bus.write8(cpu.a[1u64] + RP_DRAWMODE, (cpu.d[0u64] & 0xFFu32).to_u8()) }
+            8u32
+        },
+        TRAP_GFX_MOVE => {
+            if cpu.a[1u64] != 0u32 {
+                gfx_wword(mut bus, cpu.a[1u64] + RP_CPX, gfx_d16(cpu, 0u64))
+                gfx_wword(mut bus, cpu.a[1u64] + RP_CPY, gfx_d16(cpu, 1u64))
+            }
+            8u32
+        },
+        TRAP_GFX_DRAW => {
+            let rp = cpu.a[1u64]
+            if rp != 0u32 {
+                let x0 = gfx_rword(mut bus, rp + RP_CPX)
+                let y0 = gfx_rword(mut bus, rp + RP_CPY)
+                let x1 = gfx_d16(cpu, 0u64)
+                let y1 = gfx_d16(cpu, 1u64)
+                rp_draw_line(mut bus, rp, x0, y0, x1, y1)
+                gfx_wword(mut bus, rp + RP_CPX, x1)
+                gfx_wword(mut bus, rp + RP_CPY, y1)
+            }
+            24u32
+        },
+        TRAP_GFX_WRITEPIXEL => {
+            cpu.d[0u64] = rp_write_pixel(mut bus, cpu.a[1u64], gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64)).to_u32()
+            12u32
+        },
+        TRAP_GFX_READPIXEL => {
+            cpu.d[0u64] = rp_read_pixel(mut bus, cpu.a[1u64], gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64)).to_u32()
+            12u32
+        },
+        TRAP_GFX_RECTFILL => {
+            rp_rect_fill(mut bus, cpu.a[1u64], gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64), gfx_d16(cpu, 2u64), gfx_d16(cpu, 3u64))
+            24u32
+        },
+        TRAP_GFX_SETRAST => {
+            rp_set_rast(mut bus, cpu.a[1u64], cpu.d[0u64] & 0xFFu32)
+            24u32
+        },
+        TRAP_GFX_AREAMOVE => {
+            area_reset(mut bus)
+            area_add(mut bus, gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64))
+            if cpu.a[1u64] != 0u32 {
+                gfx_wword(mut bus, cpu.a[1u64] + RP_CPX, gfx_d16(cpu, 0u64))
+                gfx_wword(mut bus, cpu.a[1u64] + RP_CPY, gfx_d16(cpu, 1u64))
+            }
+            12u32
+        },
+        TRAP_GFX_AREADRAW => {
+            area_add(mut bus, gfx_d16(cpu, 0u64), gfx_d16(cpu, 1u64))
+            12u32
+        },
+        TRAP_GFX_AREAEND => {
+            area_end_fill(mut bus, cpu.a[1u64])
+            cpu.d[0u64] = 0u32
+            16u32
+        },
+        TRAP_GFX_TEXT => {
+            rp_text(mut bus, cpu.a[1u64], cpu.a[0u64], cpu.d[0u64] & 0xFFFFu32)
+            24u32
+        },
+        TRAP_GFX_SETFONT => {
+            if cpu.a[1u64] != 0u32 && cpu.a[0u64] != 0u32 {
+                let font = cpu.a[0u64]
+                bus.write32(cpu.a[1u64] + RP_FONT, font)
+                bus.write16(cpu.a[1u64] + RP_TXHEIGHT, bus.read16(font + TF_YSIZE))
+                bus.write16(cpu.a[1u64] + RP_TXWIDTH, bus.read16(font + TF_XSIZE))
+                bus.write16(cpu.a[1u64] + RP_TXBASELINE, bus.read16(font + TF_BASELINE))
+            }
+            12u32
+        },
+        TRAP_GFX_OPENFONT => {
+            cpu.d[0u64] = open_font(mut bus, cpu.a[0u64])
+            16u32
+        },
+        TRAP_GFX_CLOSEFONT => { 8u32 },
+        TRAP_GFX_TEXTLENGTH => {
+            cpu.d[0u64] = rp_text_length(mut bus, cpu.a[1u64], cpu.a[0u64], cpu.d[0u64] & 0xFFFFu32)
+            16u32
+        },
+        TRAP_GFX_INITVIEW => {
+            let view = cpu.a[1u64]
+            if view != 0u32 {
+                let i = 0u32
+                while i < VIEW_SIZE {
+                    bus.write8(view + i, 0u8)
+                    i += 1u32
+                }
+            }
+            12u32
+        },
+        TRAP_GFX_INITVPORT => {
+            let vp = cpu.a[0u64]
+            if vp != 0u32 {
+                let i = 0u32
+                while i < VIEWPORT_SIZE {
+                    bus.write8(vp + i, 0u8)
+                    i += 1u32
+                }
+            }
+            12u32
+        },
+        TRAP_GFX_GETCOLORMAP => {
+            cpu.d[0u64] = gfx_get_colormap(mut bus, cpu.d[0u64])
+            24u32
+        },
+        TRAP_GFX_FREECOLORMAP => {
+            gfx_free_colormap(mut bus, cpu.a[0u64])
+            16u32
+        },
+        TRAP_GFX_LOADRGB4 => {
+            let vp = cpu.a[0u64]
+            let colors = cpu.a[1u64]
+            let count = cpu.d[0u64]
+            let cm = vp_colormap(mut bus, vp)
+            let i = 0u32
+            while i < count && i < 32u32 {
+                let rgb = if colors != 0u32 { bus.read16(colors + i * 2u32) } else { 0u16 }
+                set_cm_rgb4(mut bus, cm, i, rgb)
+                i += 1u32
+            }
+            16u32
+        },
+        TRAP_GFX_SETRGB4 | TRAP_GFX_SETRGB4_OLD => {
+            let vp = cpu.a[0u64]
+            let idx = cpu.d[0u64] & 31u32
+            let rgb = rgb4_pack(cpu.d[1u64], cpu.d[2u64], cpu.d[3u64])
+            set_cm_rgb4(mut bus, vp_colormap(mut bus, vp), idx, rgb)
+            16u32
+        },
+        TRAP_GFX_SETRGB32 | TRAP_GFX_SETRGB32_OLD => {
+            let idx = (cpu.d[0u64] & 255u32)
+            let r = (cpu.d[1u64] >> 24u32) & 0xFFu32
+            let g = (cpu.d[2u64] >> 24u32) & 0xFFu32
+            let b = (cpu.d[3u64] >> 24u32) & 0xFFu32
+            bus.custom.aga_rgb[idx.to_u64()] = 0xFF000000u32 | (r << 16u32) | (g << 8u32) | b
+            if idx < 32u32 {
+                bus.custom.color_argb[idx.to_u64()] = bus.custom.aga_rgb[idx.to_u64()]
+                let rgb4 = rgb4_pack(r >> 4u32, g >> 4u32, b >> 4u32)
+                set_cm_rgb4(mut bus, vp_colormap(mut bus, cpu.a[0u64]), idx, rgb4)
+            }
+            16u32
+        },
+        TRAP_GFX_LOADRGB32 => {
+            let vp = cpu.a[0u64]
+            let table = cpu.a[1u64]
+            let cm = vp_colormap(mut bus, vp)
+            if table != 0u32 {
+                let hdr = bus.read32(table)
+                let count = hdr >> 16u32
+                let start = hdr & 0xFFFFu32
+                let i = 0u32
+                while i < count && (start + i) < 32u32 {
+                    let base = table + 4u32 + i * 12u32
+                    let r = bus.read32(base) >> 24u32
+                    let g = bus.read32(base + 4u32) >> 24u32
+                    let b = bus.read32(base + 8u32) >> 24u32
+                    set_cm_rgb4(mut bus, cm, start + i, rgb4_pack(r >> 4u32, g >> 4u32, b >> 4u32))
+                    i += 1u32
+                }
+            }
+            16u32
+        },
+        TRAP_GFX_GETRGB4 => {
+            let cm = cpu.a[0u64]
+            let idx = cpu.d[0u64]
+            let table = cm_table(mut bus, cm)
+            let count = cm_count(mut bus, cm)
+            if table != 0u32 && idx < count {
+                cpu.d[0u64] = bus.read16(table + idx * 2u32).to_u32()
+            } else {
+                cpu.d[0u64] = 0xFFFFFFFFu32
+            }
+            12u32
+        },
+        TRAP_GFX_MAKEVPORT => {
+            cpu.d[0u64] = gfx_make_vport(mut bus, cpu.a[0u64], cpu.a[1u64])
+            32u32
+        },
+        TRAP_GFX_MRGCOP => {
+            cpu.d[0u64] = gfx_mrg_cop(mut bus, cpu.a[1u64])
+            24u32
+        },
+        TRAP_GFX_LOADVIEW | TRAP_GFX_LOADVIEW_OLD => {
+            gfx_load_view(mut bus, cpu.a[1u64])
+            16u32
+        },
+        TRAP_GFX_WAITTOF | TRAP_GFX_WAITTOF_OLD => { 120u32 },
+        TRAP_GFX_WAITBLIT | TRAP_GFX_WAITBLIT_OLD => { 8u32 },
+        TRAP_GFX_OWNBLIT | TRAP_GFX_OWNBLIT_OLD => { 8u32 },
+        TRAP_GFX_DISOWNBLIT | TRAP_GFX_DISOWNBLIT_OLD => { 8u32 },
+        TRAP_GFX_VBEAMPOS | TRAP_GFX_VBEAMPOS_OLD => {
+            cpu.d[0u64] = bus.custom.vpos
+            8u32
+        },
+        TRAP_GFX_WAITBOVP => { 16u32 },
+        _ => { 0u32 },
+    }
+}

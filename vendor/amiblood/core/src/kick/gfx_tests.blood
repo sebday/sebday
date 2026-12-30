@@ -1,0 +1,398 @@
+namespace amiga_core
+
+priv fn gfx_boot() -> Amiga {
+    let m = Amiga.new_bloodkick()
+    m.reset()
+    m.run_frames(2u64)
+    m
+}
+
+priv fn gfx_put_cstr(mut m: Amiga, addr: u32, s: str) {
+    let i = 0u64
+    while i < s.len() {
+        m.bus.write8(addr + i.to_u32(), s.byte(i))
+        i += 1u64
+    }
+    m.bus.write8(addr + s.len().to_u32(), 0u8)
+}
+
+priv fn gfx_park_cpu(mut m: Amiga) {
+    m.bus.write16(0x00030000u32, 0x60FEu16)
+    m.cpu.pc = 0x00030000u32
+    m.cpu.sr = 0x2000u16
+}
+
+test "BloodKick InitBitMap AllocRaster RastPort pixels lines and blit" {
+    let m = gfx_boot()
+    let bm = 0x00021000u32
+    let rp = 0x00021040u32
+    m.cpu.a[0u64] = bm
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 64u32
+    m.cpu.d[2u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_INITBITMAP, mut m.cpu, mut m.bus)
+    assert m.bus.read16(bm + BM_BYTESPERROW) == 8u16
+    assert m.bus.read16(bm + BM_ROWS) == 32u16
+    assert m.bus.read8(bm + BM_DEPTH) == 2u8
+
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    let p0 = m.cpu.d[0u64]
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    let p1 = m.cpu.d[0u64]
+    assert p0 != 0u32
+    assert p1 != 0u32
+    m.bus.write32(bm + BM_PLANES, p0)
+    m.bus.write32(bm + BM_PLANES + 4u32, p1)
+
+    m.cpu.a[1u64] = rp
+    let _ = graphics_trap(TRAP_GFX_INITRASTPORT, mut m.cpu, mut m.bus)
+    m.bus.write32(rp + RP_BITMAP, bm)
+    m.cpu.a[1u64] = rp
+    m.cpu.d[0u64] = 3u32
+    let _ = graphics_trap(TRAP_GFX_SETAPEN, mut m.cpu, mut m.bus)
+    assert m.bus.read32(rp + RP_BITMAP) == bm
+    assert m.bus.read8(rp + RP_FGPEN) == 3u8
+    m.cpu.d[0u64] = 4u32
+    m.cpu.d[1u64] = 4u32
+    m.cpu.d[2u64] = 20u32
+    m.cpu.d[3u64] = 12u32
+    let _ = graphics_trap(TRAP_GFX_RECTFILL, mut m.cpu, mut m.bus)
+    assert bm_get_pixel(mut m.bus, bm, 10i32, 8i32) == 3i32
+    m.cpu.a[1u64] = rp
+    m.cpu.d[0u64] = 10u32
+    m.cpu.d[1u64] = 8u32
+    let _ = graphics_trap(TRAP_GFX_READPIXEL, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 3u32
+
+    m.cpu.d[0u64] = 1u32
+    let _ = graphics_trap(TRAP_GFX_SETAPEN, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_WRITEPIXEL, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_READPIXEL, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 1u32
+
+    m.cpu.d[0u64] = 0u32
+    m.cpu.d[1u64] = 20u32
+    let _ = graphics_trap(TRAP_GFX_MOVE, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 30u32
+    m.cpu.d[1u64] = 20u32
+    let _ = graphics_trap(TRAP_GFX_DRAW, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 15u32
+    m.cpu.d[1u64] = 20u32
+    let _ = graphics_trap(TRAP_GFX_READPIXEL, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 1u32
+
+    let dst = 0x00021100u32
+    m.cpu.a[0u64] = dst
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 64u32
+    m.cpu.d[2u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_INITBITMAP, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    let d0 = m.cpu.d[0u64]
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    let d1 = m.cpu.d[0u64]
+    m.bus.write32(dst + BM_PLANES, d0)
+    m.bus.write32(dst + BM_PLANES + 4u32, d1)
+    m.cpu.a[0u64] = bm
+    m.cpu.a[1u64] = dst
+    m.cpu.d[0u64] = 0u32
+    m.cpu.d[1u64] = 0u32
+    m.cpu.d[2u64] = 0u32
+    m.cpu.d[3u64] = 0u32
+    m.cpu.d[4u64] = 64u32
+    m.cpu.d[5u64] = 32u32
+    m.cpu.d[6u64] = 0xC0u32
+    m.cpu.d[7u64] = 0xFFu32
+    let _ = graphics_trap(TRAP_GFX_BLTBITMAP, mut m.cpu, mut m.bus)
+    assert bm_get_pixel(mut m.bus, dst, 10i32, 8i32) == 3i32
+    assert bm_get_pixel(mut m.bus, dst, 2i32, 2i32) == 1i32
+}
+
+test "BloodKick OpenFont Topaz 8 Text JAM1 and JAM2" {
+    let m = gfx_boot()
+    let name = 0x00022000u32
+    let tattr = 0x00022020u32
+    let strp = 0x00022040u32
+    gfx_put_cstr(mut m, name, "topaz.font")
+    gfx_put_cstr(mut m, strp, "A")
+    m.bus.write32(tattr + TA_NAME, name)
+    m.bus.write16(tattr + TA_YSIZE, 8u16)
+    m.cpu.a[0u64] = tattr
+    let _ = graphics_trap(TRAP_GFX_OPENFONT, mut m.cpu, mut m.bus)
+    let font = m.cpu.d[0u64]
+    assert font != 0u32
+    assert m.bus.read16(font + TF_YSIZE) == 8u16
+    assert m.bus.read16(font + TF_XSIZE) == 8u16
+    assert m.bus.read16(font + TF_BASELINE) == 6u16
+    assert m.bus.read8(font + TF_LOCHAR) == 32u8
+    assert m.bus.read8(font + TF_HICHAR) == 126u8
+    assert m.bus.read32(font + TF_CHARDATA) != 0u32
+    assert m.bus.read32(font + TF_CHARLOC) != 0u32
+
+    let bm = 0x00022100u32
+    let rp = 0x00022140u32
+    m.cpu.a[0u64] = bm
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 64u32
+    m.cpu.d[2u64] = 16u32
+    let _ = graphics_trap(TRAP_GFX_INITBITMAP, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 16u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    m.bus.write32(bm + BM_PLANES, m.cpu.d[0u64])
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 16u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    m.bus.write32(bm + BM_PLANES + 4u32, m.cpu.d[0u64])
+    m.cpu.a[1u64] = rp
+    let _ = graphics_trap(TRAP_GFX_INITRASTPORT, mut m.cpu, mut m.bus)
+    m.bus.write32(rp + RP_BITMAP, bm)
+    m.cpu.a[0u64] = font
+    m.cpu.a[1u64] = rp
+    let _ = graphics_trap(TRAP_GFX_SETFONT, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 1u32
+    let _ = graphics_trap(TRAP_GFX_SETAPEN, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_SETBPEN, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = JAM2.to_u32()
+    let _ = graphics_trap(TRAP_GFX_SETDRMD, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 0u32
+    m.cpu.d[1u64] = 6u32
+    let _ = graphics_trap(TRAP_GFX_MOVE, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = strp
+    m.cpu.a[1u64] = rp
+    m.cpu.d[0u64] = 1u32
+    let _ = graphics_trap(TRAP_GFX_TEXT, mut m.cpu, mut m.bus)
+
+    // Topaz 'A' has a set pixel on the crossbar and a clear pixel in the cell.
+    let ink = 0i32
+    let paper = 0i32
+    let y = 0i32
+    while y < 8i32 {
+        let x = 0i32
+        while x < 8i32 {
+            let pen = bm_get_pixel(mut m.bus, bm, x, y)
+            if pen == 1i32 { ink += 1i32 }
+            if pen == 2i32 { paper += 1i32 }
+            x += 1i32
+        }
+        y += 1i32
+    }
+    assert ink > 4i32
+    assert paper > 4i32
+
+    m.cpu.d[0u64] = JAM1.to_u32()
+    let _ = graphics_trap(TRAP_GFX_SETDRMD, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 16u32
+    m.cpu.d[1u64] = 6u32
+    let _ = graphics_trap(TRAP_GFX_MOVE, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = strp
+    m.cpu.d[0u64] = 1u32
+    let _ = graphics_trap(TRAP_GFX_TEXT, mut m.cpu, mut m.bus)
+    let jam1_ink = 0i32
+    y = 0i32
+    while y < 8i32 {
+        let x = 16i32
+        while x < 24i32 {
+            if bm_get_pixel(mut m.bus, bm, x, y) == 1i32 { jam1_ink += 1i32 }
+            x += 1i32
+        }
+        y += 1i32
+    }
+    assert jam1_ink > 4i32
+}
+
+test "BloodKick MakeVPort MrgCop LoadView renders rect and Topaz into framebuffer" {
+    let m = gfx_boot()
+    let bm = 0x00023000u32
+    let rp = 0x00023040u32
+    let view = 0x000230C0u32
+    let vp = 0x000230E0u32
+    let ri = 0x00023120u32
+    let colors = 0x00023140u32
+    let name = 0x00023160u32
+    let tattr = 0x00023180u32
+    let text = 0x000231A0u32
+
+    m.cpu.a[0u64] = bm
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 320u32
+    m.cpu.d[2u64] = 256u32
+    let _ = graphics_trap(TRAP_GFX_INITBITMAP, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 320u32
+    m.cpu.d[1u64] = 256u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    let p0 = m.cpu.d[0u64]
+    m.cpu.d[0u64] = 320u32
+    m.cpu.d[1u64] = 256u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    let p1 = m.cpu.d[0u64]
+    assert p0 != 0u32
+    assert p1 != 0u32
+    m.bus.write32(bm + BM_PLANES, p0)
+    m.bus.write32(bm + BM_PLANES + 4u32, p1)
+
+    m.cpu.a[1u64] = rp
+    let _ = graphics_trap(TRAP_GFX_INITRASTPORT, mut m.cpu, mut m.bus)
+    m.bus.write32(rp + RP_BITMAP, bm)
+    m.cpu.a[1u64] = rp
+    m.cpu.d[0u64] = 0u32
+    let _ = graphics_trap(TRAP_GFX_SETRAST, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 1u32
+    let _ = graphics_trap(TRAP_GFX_SETAPEN, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 40u32
+    m.cpu.d[1u64] = 40u32
+    m.cpu.d[2u64] = 90u32
+    m.cpu.d[3u64] = 70u32
+    let _ = graphics_trap(TRAP_GFX_RECTFILL, mut m.cpu, mut m.bus)
+
+    gfx_put_cstr(mut m, name, "topaz.font")
+    gfx_put_cstr(mut m, text, "BK")
+    m.bus.write32(tattr + TA_NAME, name)
+    m.bus.write16(tattr + TA_YSIZE, 8u16)
+    m.cpu.a[0u64] = tattr
+    let _ = graphics_trap(TRAP_GFX_OPENFONT, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = m.cpu.d[0u64]
+    m.cpu.a[1u64] = rp
+    let _ = graphics_trap(TRAP_GFX_SETFONT, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_SETAPEN, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 0u32
+    let _ = graphics_trap(TRAP_GFX_SETBPEN, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = JAM1.to_u32()
+    let _ = graphics_trap(TRAP_GFX_SETDRMD, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 48u32
+    m.cpu.d[1u64] = 100u32
+    let _ = graphics_trap(TRAP_GFX_MOVE, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = text
+    m.cpu.a[1u64] = rp
+    m.cpu.d[0u64] = 2u32
+    let _ = graphics_trap(TRAP_GFX_TEXT, mut m.cpu, mut m.bus)
+
+    m.cpu.a[1u64] = view
+    let _ = graphics_trap(TRAP_GFX_INITVIEW, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = vp
+    let _ = graphics_trap(TRAP_GFX_INITVPORT, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 4u32
+    let _ = graphics_trap(TRAP_GFX_GETCOLORMAP, mut m.cpu, mut m.bus)
+    let cm = m.cpu.d[0u64]
+    assert cm != 0u32
+    m.bus.write32(view + VIEW_VIEWPORT, vp)
+    m.bus.write32(vp + VP_COLORMAP, cm)
+    m.bus.write16(vp + VP_DWIDTH, 320u16)
+    m.bus.write16(vp + VP_DHEIGHT, 256u16)
+    m.bus.write32(vp + VP_RASINFO, ri)
+    m.bus.write32(ri + RI_BITMAP, bm)
+    m.bus.write16(colors, 0x0000u16)
+    m.bus.write16(colors + 2u32, 0x0F00u16)
+    m.bus.write16(colors + 4u32, 0x00F0u16)
+    m.bus.write16(colors + 6u32, 0x0FFFu16)
+    m.cpu.a[0u64] = vp
+    m.cpu.a[1u64] = colors
+    m.cpu.d[0u64] = 4u32
+    let _ = graphics_trap(TRAP_GFX_LOADRGB4, mut m.cpu, mut m.bus)
+    m.cpu.a[0u64] = view
+    m.cpu.a[1u64] = vp
+    let _ = graphics_trap(TRAP_GFX_MAKEVPORT, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+    m.cpu.a[1u64] = view
+    let _ = graphics_trap(TRAP_GFX_MRGCOP, mut m.cpu, mut m.bus)
+    let _ = graphics_trap(TRAP_GFX_LOADVIEW, mut m.cpu, mut m.bus)
+    assert m.bus.custom.cop1lc != 0u32
+    assert (m.bus.custom.dmacon & (DMA_MASTER | DMA_COPPER | DMA_BPL)) == (DMA_MASTER | DMA_COPPER | DMA_BPL)
+
+    gfx_park_cpu(mut m)
+    m.run_frames(2u64)
+
+    // Lores pixels occupy two framebuffer columns. Bitmap (50,50) is inside the red rect.
+    let rect_px = m.bus.custom.fb[50u64 * FB_W + 100u64]
+    let red = ocs_to_argb(0x0F00u16)
+    assert rect_px == red
+
+    // Find a green Topaz ink pixel from "BK" drawn at baseline y=100, x=48.
+    let green = ocs_to_argb(0x00F0u16)
+    let found = false
+    let fy = 94u64
+    while fy < 102u64 {
+        let fx = 96u64
+        while fx < 128u64 {
+            if m.bus.custom.fb[fy * FB_W + fx] == green {
+                found = true
+            }
+            fx += 1u64
+        }
+        fy += 1u64
+    }
+    assert found
+    assert m.bus.custom.fb[0u64] != 0u32 || m.bus.custom.color_argb[0u64] == ocs_to_argb(0u16)
+}
+
+test "BloodKick layers NewLayerInfo CreateUpfront WhichLayer Delete Dispose" {
+    let m = gfx_boot()
+    let bm = 0x00024000u32
+    m.cpu.a[0u64] = bm
+    m.cpu.d[0u64] = 1u32
+    m.cpu.d[1u64] = 64u32
+    m.cpu.d[2u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_INITBITMAP, mut m.cpu, mut m.bus)
+    m.cpu.d[0u64] = 64u32
+    m.cpu.d[1u64] = 32u32
+    let _ = graphics_trap(TRAP_GFX_ALLOCRASTER, mut m.cpu, mut m.bus)
+    m.bus.write32(bm + BM_PLANES, m.cpu.d[0u64])
+
+    let _ = layers_trap(TRAP_LAYERS_NEWLAYERINFO, mut m.cpu, mut m.bus)
+    let li = m.cpu.d[0u64]
+    assert li != 0u32
+    m.cpu.a[0u64] = li
+    let _ = layers_trap(TRAP_LAYERS_INITLAYERS, mut m.cpu, mut m.bus)
+
+    m.cpu.a[0u64] = li
+    m.cpu.a[1u64] = bm
+    m.cpu.a[2u64] = 0u32
+    m.cpu.d[0u64] = 10u32
+    m.cpu.d[1u64] = 8u32
+    m.cpu.d[2u64] = 40u32
+    m.cpu.d[3u64] = 24u32
+    m.cpu.d[4u64] = LAYERSIMPLE
+    let _ = layers_trap(TRAP_LAYERS_CREATEUPFRONT, mut m.cpu, mut m.bus)
+    let layer = m.cpu.d[0u64]
+    assert layer != 0u32
+    assert m.bus.read32(li + LI_TOPLAYER) == layer
+    assert m.bus.read32(layer + LY_RP) != 0u32
+
+    m.cpu.a[0u64] = li
+    m.cpu.d[0u64] = 20u32
+    m.cpu.d[1u64] = 12u32
+    let _ = layers_trap(TRAP_LAYERS_WHICHLAYER, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == layer
+    m.cpu.d[0u64] = 2u32
+    m.cpu.d[1u64] = 2u32
+    let _ = layers_trap(TRAP_LAYERS_WHICHLAYER, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 0u32
+
+    m.cpu.a[0u64] = li
+    m.cpu.a[1u64] = layer
+    let _ = layers_trap(TRAP_LAYERS_DELETELAYER, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] != 0u32
+    assert m.bus.read32(li + LI_TOPLAYER) == 0u32
+    m.cpu.a[0u64] = li
+    let _ = layers_trap(TRAP_LAYERS_DISPOSELAYERINFO, mut m.cpu, mut m.bus)
+
+    m.cpu.a[1u64] = 0x00025000u32
+    gfx_put_cstr(mut m, 0x00025000u32, "layers.library")
+    m.cpu.d[0u64] = 0u32
+    let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == BK_LAYERS_BASE
+}

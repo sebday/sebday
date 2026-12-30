@@ -1,0 +1,446 @@
+namespace amigabos
+
+// Authentic 640x256 PAL HiRes Amiga Workbench 3.1 / MagicWB Intuition graphics & icons.
+// Stretched 1:2 vertically to 4:3 by the CRT/SDL host — exact A1200 HiRes non-interlaced geometry.
+
+pub const OS_W: u64 = 640u64
+pub const OS_H: u64 = 256u64
+pub const TOPBAR_H: i32 = 11i32
+pub const WIN_TITLE_H: i32 = 11i32
+
+// Palette IDs
+pub const PAL_WB31: u8 = 0u8
+pub const PAL_MAGICWB: u8 = 1u8
+
+// Icon art types
+pub const ICON_DISK: u8 = 0u8
+pub const ICON_RAM: u8 = 1u8
+pub const ICON_DRAWER: u8 = 2u8
+pub const ICON_DOC: u8 = 3u8
+pub const ICON_SHELL: u8 = 4u8
+pub const ICON_PREFS: u8 = 5u8
+pub const ICON_SHED: u8 = 6u8
+pub const ICON_GAME: u8 = 7u8
+pub const ICON_ABOUT: u8 = 8u8
+
+@derive(Copy)
+pub struct Palette {
+    pub bg: u32,       // Color 0: Workbench grey (#AAAAAA)
+    pub ink: u32,      // Color 1: Pure black (#000000)
+    pub shine: u32,    // Color 2: Pure white (#FFFFFF)
+    pub blue: u32,     // Color 3: Workbench 3.1 steel blue (#6688BB)
+    pub mid: u32,      // Subtle muted tone for MagicWB / inactive details
+    pub ptr_red: u32,  // Hardware sprite color 17: classic red-orange pointer tip
+    pub ptr_skin: u32, // Hardware sprite color 19: classic peach pointer body
+}
+
+pub fn make_palette(id: u8) -> Palette {
+    if id == PAL_MAGICWB {
+        Palette {
+            bg:       0xFF959595u32,
+            ink:      0xFF000000u32,
+            shine:    0xFFFFFFFFu32,
+            blue:     0xFF3B67A2u32,
+            mid:      0xFF7B7B7Bu32,
+            ptr_red:  0xFFEE4400u32,
+            ptr_skin: 0xFFFFCCAAu32,
+        }
+    } else {
+        // Exact 4-colour Amiga Workbench 3.1 screen palette + hardware mouse sprite colours
+        Palette {
+            bg:       0xFFAAAAAAu32,
+            ink:      0xFF000000u32,
+            shine:    0xFFFFFFFFu32,
+            blue:     0xFF6688BBu32,
+            mid:      0xFF888888u32,
+            ptr_red:  0xFFEE4400u32,
+            ptr_skin: 0xFFFFCCAAu32,
+        }
+    }
+}
+
+pub fn put_px(mut fb: Vec<u32>, x: i32, y: i32, col: u32) {
+    if x >= 0i32 && y >= 0i32 && x < OS_W.to_i32() && y < OS_H.to_i32() {
+        fb[y.to_u64() * OS_W + x.to_u64()] = col
+    }
+}
+
+pub fn fill_rect(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, col: u32) {
+    if w <= 0i32 || h <= 0i32 { return }
+    let x0 = if x < 0i32 { 0i32 } else { x }
+    let y0 = if y < 0i32 { 0i32 } else { y }
+    let x1 = if x + w > OS_W.to_i32() { OS_W.to_i32() } else { x + w }
+    let y1 = if y + h > OS_H.to_i32() { OS_H.to_i32() } else { y + h }
+    let py = y0
+    while py < y1 {
+        let base = py.to_u64() * OS_W
+        let px = x0
+        while px < x1 {
+            fb[base + px.to_u64()] = col
+            px += 1i32
+        }
+        py += 1i32
+    }
+}
+
+pub fn draw_hline(mut fb: Vec<u32>, x: i32, y: i32, w: i32, col: u32) {
+    fill_rect(mut fb, x, y, w, 1i32, col)
+}
+
+pub fn draw_vline(mut fb: Vec<u32>, x: i32, y: i32, h: i32, col: u32) {
+    fill_rect(mut fb, x, y, 1i32, h, col)
+}
+
+pub fn draw_rect_outline(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, col: u32) {
+    draw_hline(mut fb, x, y, w, col)
+    draw_hline(mut fb, x, y + h - 1i32, w, col)
+    draw_vline(mut fb, x, y, h, col)
+    draw_vline(mut fb, x + w - 1i32, y, h, col)
+}
+
+/// Classic Workbench 3.1 3D raised bevel box (white top/left, black bottom/right).
+pub fn draw_bevel_raised(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, fill: u32, pal: Palette) {
+    fill_rect(mut fb, x, y, w, h, fill)
+    draw_hline(mut fb, x, y, w, pal.shine)
+    draw_vline(mut fb, x, y, h, pal.shine)
+    draw_hline(mut fb, x, y + h - 1i32, w, pal.ink)
+    draw_vline(mut fb, x + w - 1i32, y, h, pal.ink)
+}
+
+/// Classic Workbench 3.1 3D recessed/sunken bevel box (black top/left, white bottom/right).
+pub fn draw_bevel_sunken(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, fill: u32, pal: Palette) {
+    fill_rect(mut fb, x, y, w, h, fill)
+    draw_hline(mut fb, x, y, w, pal.ink)
+    draw_vline(mut fb, x, y, h, pal.ink)
+    draw_hline(mut fb, x, y + h - 1i32, w, pal.shine)
+    draw_vline(mut fb, x + w - 1i32, y, h, pal.shine)
+}
+
+/// Classic Workbench 3.1 double-bevel gadget button with centered Topaz 8 label.
+pub fn draw_gadget_btn(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, label: str, active: bool, pal: Palette) {
+    if active {
+        draw_bevel_sunken(mut fb, x, y, w, h, pal.blue, pal)
+        let tw = label.len().to_i32() * 8i32
+        let tx = x + (w - tw) / 2i32
+        let ty = y + (h - 8i32) / 2i32
+        draw_text_clipped(mut fb, tx, ty, label, pal.shine, x + w - 2i32, y + h - 1i32)
+    } else {
+        draw_bevel_raised(mut fb, x, y, w, h, pal.bg, pal)
+        let tw = label.len().to_i32() * 8i32
+        let tx = x + (w - tw) / 2i32
+        let ty = y + (h - 8i32) / 2i32
+        draw_text_clipped(mut fb, tx, ty, label, pal.ink, x + w - 2i32, y + h - 1i32)
+    }
+}
+
+/// Authentic Workbench 3.1 Intuition Window Chrome:
+/// Solid blue (#6688BB) active titlebar with crisp BLACK Topaz 8 title text,
+/// close gadget (left), zoom + depth gadgets (right), right vertical scrollbar with
+/// up/down arrows, bottom horizontal scrollbar with left/right arrows & sizing corner.
+pub fn draw_window_chrome(
+    mut fb: Vec<u32>,
+    x: i32, y: i32, w: i32, h: i32,
+    title: str,
+    active: bool,
+    scroll_pos: i32,
+    scroll_max: i32,
+    pal: Palette,
+) {
+    let title_bg = if active { pal.blue } else { pal.bg }
+    let th = WIN_TITLE_H
+
+    // Crisp outer Workbench 3.1 window bevel (NO drop shadow — pure Intuition 3.1!)
+    draw_bevel_raised(mut fb, x, y, w, h, pal.bg, pal)
+
+    // Title bar (11px tall)
+    fill_rect(mut fb, x + 1i32, y + 1i32, w - 2i32, th - 1i32, title_bg)
+    draw_hline(mut fb, x + 1i32, y + th, w - 2i32, pal.ink)
+
+    // Close gadget (top-left 18x10): authentic vertical hollow black box inside raised bevel
+    draw_bevel_raised(mut fb, x + 1i32, y + 1i32, 18i32, th - 1i32, title_bg, pal)
+    draw_rect_outline(mut fb, x + 7i32, y + 3i32, 5i32, 5i32, pal.ink)
+
+    // Depth gadget (top-right 21x10): overlapping back square + white front square
+    let dx = x + w - 22i32
+    draw_bevel_raised(mut fb, dx, y + 1i32, 21i32, th - 1i32, title_bg, pal)
+    draw_rect_outline(mut fb, dx + 3i32, y + 2i32, 10i32, 5i32, pal.ink)
+    fill_rect(mut fb, dx + 7i32, y + 4i32, 10i32, 5i32, pal.shine)
+    draw_rect_outline(mut fb, dx + 7i32, y + 4i32, 10i32, 5i32, pal.ink)
+
+    // Zoom gadget (left of depth gadget, 21x10): outer black square + smaller inner top-left square
+    let zx = dx - 21i32
+    draw_bevel_raised(mut fb, zx, y + 1i32, 21i32, th - 1i32, title_bg, pal)
+    draw_rect_outline(mut fb, zx + 4i32, y + 2i32, 12i32, 7i32, pal.ink)
+    fill_rect(mut fb, zx + 5i32, y + 3i32, 6i32, 3i32, pal.shine)
+    draw_rect_outline(mut fb, zx + 4i32, y + 2i32, 7i32, 4i32, pal.ink)
+
+    // Authentic Workbench 3.1 window title: crisp regular Topaz 8 in PURE BLACK on blue/grey!
+    draw_text_clipped(mut fb, x + 24i32, y + 2i32, title, pal.ink, zx - 4i32, y + th)
+
+    // Right vertical scrollbar (17px wide) + bottom horizontal scrollbar (9px tall)
+    let sb_w = 17i32
+    let sb_h = 9i32
+    let cy = y + th + 1i32
+    let ch = h - th - 2i32 - sb_h
+    let cw = w - 3i32 - sb_w
+
+    // Inner client border lines (authentic crisp 1px black/white bevel)
+    draw_vline(mut fb, x + 1i32, cy, ch, pal.ink)
+    draw_hline(mut fb, x + 1i32, cy + ch, cw + 1i32, pal.shine)
+
+    // Right scrollbar column
+    let sbx = x + w - sb_w - 1i32
+    let arrow_h = 10i32
+    let track_h = ch - arrow_h * 2i32
+    if track_h > 10i32 {
+        draw_bevel_sunken(mut fb, sbx, cy, sb_w, track_h, pal.bg, pal)
+        let inner_h = track_h - 4i32
+        let knob_h = if scroll_max <= 0i32 {
+            inner_h
+        } else {
+            let kh = (inner_h * ch) / (ch + scroll_max * 10i32)
+            if kh < 12i32 { 12i32 } else if kh > inner_h { inner_h } else { kh }
+        }
+        let knob_off = if scroll_max <= 0i32 {
+            0i32
+        } else {
+            ((inner_h - knob_h) * scroll_pos) / scroll_max
+        }
+        // Solid blue/grey proportional slider knob (exact WB 3.1 style!)
+        fill_rect(mut fb, sbx + 3i32, cy + 2i32 + knob_off, sb_w - 6i32, knob_h, title_bg)
+
+        // Up arrow gadget
+        let uy = cy + track_h
+        draw_bevel_raised(mut fb, sbx, uy, sb_w, arrow_h, pal.bg, pal)
+        put_px(mut fb, sbx + 8i32, uy + 3i32, pal.ink)
+        draw_hline(mut fb, sbx + 7i32, uy + 4i32, 3i32, pal.ink)
+        draw_hline(mut fb, sbx + 6i32, uy + 5i32, 5i32, pal.ink)
+        draw_hline(mut fb, sbx + 5i32, uy + 6i32, 7i32, pal.ink)
+
+        // Down arrow gadget
+        let dy0 = uy + arrow_h
+        draw_bevel_raised(mut fb, sbx, dy0, sb_w, arrow_h, pal.bg, pal)
+        draw_hline(mut fb, sbx + 5i32, dy0 + 3i32, 7i32, pal.ink)
+        draw_hline(mut fb, sbx + 6i32, dy0 + 4i32, 5i32, pal.ink)
+        draw_hline(mut fb, sbx + 7i32, dy0 + 5i32, 3i32, pal.ink)
+        put_px(mut fb, sbx + 8i32, dy0 + 6i32, pal.ink)
+    }
+
+    // Bottom horizontal scrollbar + left/right arrows + sizing corner gadget
+    let by = y + h - sb_h - 1i32
+    let har_w = 14i32
+    let htrack_w = cw - har_w * 2i32
+    if htrack_w > 16i32 {
+        draw_bevel_sunken(mut fb, x + 2i32, by, htrack_w, sb_h, pal.bg, pal)
+        fill_rect(mut fb, x + 4i32, by + 2i32, htrack_w - 4i32, sb_h - 4i32, title_bg)
+
+        // Left arrow
+        let lx = x + 2i32 + htrack_w
+        draw_bevel_raised(mut fb, lx, by, har_w, sb_h, pal.bg, pal)
+        put_px(mut fb, lx + 4i32, by + 4i32, pal.ink)
+        draw_vline(mut fb, lx + 5i32, by + 3i32, 3i32, pal.ink)
+        draw_vline(mut fb, lx + 6i32, by + 2i32, 5i32, pal.ink)
+
+        // Right arrow
+        let rx = lx + har_w
+        draw_bevel_raised(mut fb, rx, by, har_w, sb_h, pal.bg, pal)
+        draw_vline(mut fb, rx + 5i32, by + 2i32, 5i32, pal.ink)
+        draw_vline(mut fb, rx + 6i32, by + 3i32, 3i32, pal.ink)
+        put_px(mut fb, rx + 7i32, by + 4i32, pal.ink)
+    }
+
+    // Bottom-right sizing gadget (classic WB 3.1 diagonal corner mark)
+    draw_bevel_raised(mut fb, sbx, by, sb_w, sb_h, pal.bg, pal)
+    put_px(mut fb, sbx + 12i32, by + 3i32, pal.ink)
+    draw_hline(mut fb, sbx + 11i32, by + 4i32, 2i32, pal.ink)
+    draw_hline(mut fb, sbx + 10i32, by + 5i32, 3i32, pal.ink)
+    draw_hline(mut fb, sbx + 9i32, by + 6i32, 4i32, pal.ink)
+}
+
+/// Draws an authentic 44x24 Workbench 3.1 4-colour icon + crisp black Topaz 8 label underneath.
+/// (44x24 in 640x256 displays as 44x48 on 4:3 — exact Workbench 3.1 icon geometry!)
+pub fn draw_wb_icon(mut fb: Vec<u32>, x: i32, y: i32, kind: u8, label: str, selected: bool, pal: Palette) {
+    let w = 44i32
+    let h = 24i32
+
+    // Exact Workbench 3.1 icon frame (white top/left, black bottom/right; sunken when selected)
+    if selected {
+        draw_bevel_sunken(mut fb, x, y, w, h, pal.blue, pal)
+    } else {
+        draw_bevel_raised(mut fb, x, y, w, h, pal.bg, pal)
+    }
+
+    if kind == ICON_DISK || kind == ICON_RAM {
+        // Authentic Workbench 3.1 3.5" floppy disk with iconic Amiga checkmark on white label!
+        let shell = if selected { pal.shine } else { pal.ink }
+        let inner = if selected { pal.ink } else { pal.shine }
+        // Floppy casing
+        fill_rect(mut fb, x + 5i32, y + 2i32, 34i32, 20i32, shell)
+        // Top-right corner notch
+        fill_rect(mut fb, x + 36i32, y + 2i32, 3i32, 2i32, pal.bg)
+        // Metal sliding shutter (top)
+        fill_rect(mut fb, x + 13i32, y + 2i32, 18i32, 7i32, inner)
+        fill_rect(mut fb, x + 24i32, y + 3i32, 4i32, 5i32, shell)
+        // Bottom white disk label with Amiga double-tick checkmark
+        fill_rect(mut fb, x + 10i32, y + 11i32, 24i32, 10i32, inner)
+        // Classic Workbench 3.1 checkmark inside label
+        put_px(mut fb, x + 17i32, y + 16i32, shell)
+        put_px(mut fb, x + 18i32, y + 17i32, shell)
+        put_px(mut fb, x + 19i32, y + 18i32, shell)
+        put_px(mut fb, x + 20i32, y + 19i32, shell)
+        put_px(mut fb, x + 21i32, y + 18i32, shell)
+        put_px(mut fb, x + 22i32, y + 17i32, shell)
+        put_px(mut fb, x + 23i32, y + 16i32, shell)
+        put_px(mut fb, x + 24i32, y + 15i32, shell)
+        put_px(mut fb, x + 25i32, y + 14i32, shell)
+        put_px(mut fb, x + 26i32, y + 13i32, shell)
+        // Second stroke of the Amiga checkmark
+        put_px(mut fb, x + 21i32, y + 16i32, shell)
+        put_px(mut fb, x + 22i32, y + 18i32, shell)
+        put_px(mut fb, x + 23i32, y + 19i32, shell)
+        put_px(mut fb, x + 24i32, y + 18i32, shell)
+        put_px(mut fb, x + 25i32, y + 17i32, shell)
+        put_px(mut fb, x + 26i32, y + 16i32, shell)
+        put_px(mut fb, x + 27i32, y + 15i32, shell)
+        put_px(mut fb, x + 28i32, y + 14i32, shell)
+        put_px(mut fb, x + 29i32, y + 13i32, shell)
+    } else if kind == ICON_DRAWER {
+        // Authentic Workbench 3.1 4-colour filing drawer (pops open when selected!)
+        let dy = if selected { 2i32 } else { 0i32 }
+        // Top perspective lid
+        fill_rect(mut fb, x + 7i32, y + 4i32, 30i32, 4i32, pal.shine)
+        draw_rect_outline(mut fb, x + 7i32, y + 4i32, 30i32, 5i32, pal.ink)
+        // Drawer front face
+        fill_rect(mut fb, x + 5i32, y + 8i32 + dy, 34i32, 12i32, pal.blue)
+        draw_rect_outline(mut fb, x + 5i32, y + 8i32 + dy, 34i32, 12i32, pal.ink)
+        draw_hline(mut fb, x + 6i32, y + 9i32 + dy, 32i32, pal.shine)
+        // White pull handle
+        fill_rect(mut fb, x + 16i32, y + 13i32 + dy, 12i32, 3i32, pal.shine)
+        draw_rect_outline(mut fb, x + 16i32, y + 13i32 + dy, 12i32, 3i32, pal.ink)
+    } else if kind == ICON_DOC || kind == ICON_ABOUT {
+        // Authentic Workbench 3.1 dog-eared document / MultiView note icon
+        fill_rect(mut fb, x + 10i32, y + 2i32, 24i32, 20i32, pal.shine)
+        draw_rect_outline(mut fb, x + 10i32, y + 2i32, 24i32, 20i32, pal.ink)
+        // Folded corner
+        fill_rect(mut fb, x + 28i32, y + 2i32, 6i32, 5i32, pal.bg)
+        draw_vline(mut fb, x + 28i32, y + 2i32, 5i32, pal.ink)
+        draw_hline(mut fb, x + 28i32, y + 6i32, 6i32, pal.ink)
+        if kind == ICON_ABOUT {
+            fill_rect(mut fb, x + 15i32, y + 8i32, 14i32, 10i32, pal.blue)
+            draw_text(mut fb, x + 19i32, y + 9i32, "i", pal.shine)
+        } else {
+            draw_hline(mut fb, x + 13i32, y + 8i32, 12i32, pal.ink)
+            draw_hline(mut fb, x + 13i32, y + 11i32, 17i32, pal.blue)
+            draw_hline(mut fb, x + 13i32, y + 14i32, 15i32, pal.ink)
+            draw_hline(mut fb, x + 13i32, y + 17i32, 13i32, pal.ink)
+        }
+    } else if kind == ICON_SHELL {
+        // Authentic Workbench 3.1 AmigaShell `1>` icon (4-colour: white/blue/black/grey!)
+        fill_rect(mut fb, x + 5i32, y + 3i32, 34i32, 18i32, pal.shine)
+        draw_rect_outline(mut fb, x + 5i32, y + 3i32, 34i32, 18i32, pal.ink)
+        fill_rect(mut fb, x + 6i32, y + 4i32, 32i32, 4i32, pal.blue)
+        draw_hline(mut fb, x + 6i32, y + 8i32, 32i32, pal.ink)
+        draw_text(mut fb, x + 9i32, y + 11i32, "1>", pal.ink)
+        fill_rect(mut fb, x + 27i32, y + 11i32, 6i32, 7i32, pal.blue)
+    } else if kind == ICON_PREFS {
+        // Authentic Workbench 3.1 Preferences switches icon (4-colour)
+        fill_rect(mut fb, x + 6i32, y + 3i32, 32i32, 18i32, pal.shine)
+        draw_rect_outline(mut fb, x + 6i32, y + 3i32, 32i32, 18i32, pal.ink)
+        draw_hline(mut fb, x + 10i32, y + 8i32, 24i32, pal.ink)
+        fill_rect(mut fb, x + 14i32, y + 6i32, 6i32, 5i32, pal.blue)
+        draw_rect_outline(mut fb, x + 14i32, y + 6i32, 6i32, 5i32, pal.ink)
+        draw_hline(mut fb, x + 10i32, y + 15i32, 24i32, pal.ink)
+        fill_rect(mut fb, x + 24i32, y + 13i32, 6i32, 5i32, pal.blue)
+        draw_rect_outline(mut fb, x + 24i32, y + 13i32, 6i32, 5i32, pal.ink)
+    } else if kind == ICON_SHED {
+        // 3D Studio wireframe icon in crisp 4-colour WB 3.1 style
+        fill_rect(mut fb, x + 6i32, y + 3i32, 32i32, 18i32, pal.shine)
+        draw_rect_outline(mut fb, x + 6i32, y + 3i32, 32i32, 18i32, pal.ink)
+        fill_rect(mut fb, x + 10i32, y + 6i32, 15i32, 10i32, pal.blue)
+        draw_rect_outline(mut fb, x + 10i32, y + 6i32, 15i32, 10i32, pal.ink)
+        draw_rect_outline(mut fb, x + 17i32, y + 9i32, 16i32, 9i32, pal.ink)
+        fill_rect(mut fb, x + 18i32, y + 10i32, 6i32, 5i32, pal.shine)
+    } else {
+        // ICON_GAME: Authentic Workbench 3.1 4-colour game floppy/cartridge box!
+        let shell = if selected { pal.blue } else { pal.ink }
+        fill_rect(mut fb, x + 10i32, y + 2i32, 24i32, 20i32, shell)
+        draw_rect_outline(mut fb, x + 10i32, y + 2i32, 24i32, 20i32, pal.ink)
+        // Top blue banner strip + white game label art
+        fill_rect(mut fb, x + 12i32, y + 4i32, 20i32, 5i32, pal.blue)
+        draw_hline(mut fb, x + 14i32, y + 6i32, 16i32, pal.shine)
+        fill_rect(mut fb, x + 12i32, y + 11i32, 20i32, 9i32, pal.shine)
+        // Classic joystick glyph inside the white game label
+        fill_rect(mut fb, x + 16i32, y + 16i32, 12i32, 3i32, pal.ink)
+        fill_rect(mut fb, x + 21i32, y + 13i32, 2i32, 4i32, pal.ink)
+        fill_rect(mut fb, x + 20i32, y + 12i32, 4i32, 2i32, pal.blue)
+    }
+
+    // Authentic Workbench 3.1 centered label: pure BLACK Topaz 8 directly on grey (no drop shadow!)
+    let tw = label.len().to_i32() * 8i32
+    let lx = x + (w - tw) / 2i32
+    let ly = y + h + 2i32
+    if selected {
+        fill_rect(mut fb, lx - 2i32, ly - 1i32, tw + 4i32, 9i32, pal.blue)
+        draw_text(mut fb, lx, ly, label, pal.shine)
+    } else {
+        draw_text(mut fb, lx, ly, label, pal.ink)
+    }
+}
+
+/// Iconic Amiga Workbench 3.1 hardware sprite arrow mouse pointer (red-orange tip, peach body, black outline).
+pub fn draw_pointer(mut fb: Vec<u32>, mx: i32, my: i32, pal: Palette) {
+    // 11 rows (stretches to 22px tall on 4:3 CRT): 1=black, 2=peach, 3=red-orange tip
+    let rows: [u32; 11] = [
+        0x33100000u32,
+        0x33310000u32,
+        0x13331000u32,
+        0x12333100u32,
+        0x12233100u32,
+        0x12222210u32,
+        0x12222111u32,
+        0x12212100u32,
+        0x11101210u32,
+        0x00000121u32,
+        0x00000011u32,
+    ]
+    for r in 0i32..11i32 {
+        let bits = rows[r.to_u64()]
+        for c in 0i32..8i32 {
+            let v = (bits >> ((7i32 - c) * 4i32).to_u32()) & 0xFu32
+            if v == 1u32 {
+                put_px(mut fb, mx + c, my + r, pal.ink)
+            } else if v == 2u32 {
+                put_px(mut fb, mx + c, my + r, pal.ptr_skin)
+            } else if v == 3u32 {
+                put_px(mut fb, mx + c, my + r, pal.ptr_red)
+            }
+        }
+    }
+}
+
+/// Authentic A1200 Kickstart power-on self-test sequence (dark grey -> light grey -> white -> Workbench).
+pub fn draw_boot_sequence(mut fb: Vec<u32>, frame: u64, pal: Palette) {
+    if frame < 14u64 {
+        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), 0xFF3A3A3Au32)
+    } else if frame < 28u64 {
+        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), 0xFF888888u32)
+    } else if frame < 40u64 {
+        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), 0xFFDDDDDDu32)
+    } else {
+        // Classic Workbench 3.1 initial white topbar + grey boot screen
+        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), pal.bg)
+        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), TOPBAR_H, pal.shine)
+        draw_hline(mut fb, 0i32, TOPBAR_H - 1i32, OS_W.to_i32(), pal.ink)
+        draw_text(mut fb, 8i32, 1i32, "AmigaDOS  //  BloodKick 40.68  (A1200 68EC020 AGA)", pal.ink)
+        draw_bevel_raised(mut fb, 112i32, 86i32, 416i32, 82i32, pal.bg, pal)
+        fill_rect(mut fb, 113i32, 87i32, 414i32, WIN_TITLE_H - 1i32, pal.blue)
+        draw_hline(mut fb, 113i32, 87i32 + WIN_TITLE_H - 1i32, 414i32, pal.ink)
+        draw_text(mut fb, 122i32, 88i32, "BloodBench release 3.1b  (ROM 40.68)", pal.ink)
+        draw_text(mut fb, 126i32, 108i32, "CPU: MC68EC020 AGA   2MB Chip + 8MB Fast", pal.ink)
+        draw_text(mut fb, 126i32, 122i32, "Mounting BloodBench:  Games:  Posts:  RAM:", pal.ink)
+        let prog = ((frame - 40u64) * 384u64) / 35u64
+        let pw = if prog > 384u64 { 384i32 } else { prog.to_i32() }
+        draw_bevel_sunken(mut fb, 126i32, 140i32, 388i32, 11i32, pal.shine, pal)
+        fill_rect(mut fb, 128i32, 142i32, pw, 7i32, pal.blue)
+    }
+}

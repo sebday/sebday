@@ -1,0 +1,814 @@
+namespace amiga_core
+
+// Clean-room read-only AmigaDOS filesystem for BloodKick 40.68.
+// OFS/FFS layouts, hash function, RDB partition blocks, and NDK error codes
+// come from public RKRM / NDK documentation only.
+
+pub const DOS_BLK: u32 = 512u32
+pub const DOS_ROOT_FLOPPY: u32 = 880u32
+pub const DOS_HASH_SIZE: u32 = 72u32
+pub const DOS_VOL_DF0: u32 = 0u32
+pub const DOS_VOL_DF1: u32 = 1u32
+pub const DOS_VOL_DH0: u32 = 2u32
+pub const DOS_VOL_RAM: u32 = 3u32
+
+pub const ERROR_NO_FREE_STORE: u32 = 103u32
+pub const ERROR_OBJECT_IN_USE: u32 = 202u32
+pub const ERROR_OBJECT_EXISTS: u32 = 203u32
+pub const ERROR_DIR_NOT_FOUND: u32 = 204u32
+pub const ERROR_OBJECT_NOT_FOUND: u32 = 205u32
+pub const ERROR_BAD_STREAM_NAME: u32 = 206u32
+pub const ERROR_OBJECT_WRONG_TYPE: u32 = 212u32
+pub const ERROR_DISK_WRITE_PROTECTED: u32 = 214u32
+pub const ERROR_SEEK_ERROR: u32 = 219u32
+pub const ERROR_NO_MORE_ENTRIES: u32 = 232u32
+
+pub const ACCESS_READ: i32 = -2i32
+pub const MODE_NEWFILE: u32 = 1006u32
+pub const MODE_READWRITE: u32 = 1004u32
+
+pub const ST_ROOT: i32 = 1i32
+pub const ST_USERDIR: i32 = 2i32
+pub const ST_FILE: i32 = -3i32
+pub const T_HEADER: u32 = 2u32
+pub const T_LIST: u32 = 16u32
+pub const T_DATA: u32 = 8u32
+
+// Chip RAM workspace below the bootblock. Magic marks a live DOS session.
+pub const DOS_WS: u32 = 0x0000B000u32
+pub const DOS_WS_MAGIC: u32 = 0x444F5333u32
+
+pub const DOS_W_MAGIC: u32 = 0u32
+pub const DOS_W_BOOTVOL: u32 = 4u32
+pub const DOS_W_CURVOL: u32 = 8u32
+pub const DOS_W_CURKEY: u32 = 12u32
+pub const DOS_W_CURLOCK: u32 = 16u32
+pub const DOS_W_INPUT: u32 = 20u32
+pub const DOS_W_OUTPUT: u32 = 24u32
+pub const DOS_W_ARGPTR: u32 = 28u32
+pub const DOS_W_DH0_START: u32 = 32u32
+pub const DOS_W_DH0_BLOCKS: u32 = 36u32
+pub const DOS_W_DH0_ROOT: u32 = 40u32
+pub const DOS_W_DH0_TYPE: u32 = 44u32
+pub const DOS_W_MOUNTED: u32 = 48u32
+pub const DOS_W_PROGVOL: u32 = 52u32
+pub const DOS_W_PROGKEY: u32 = 56u32
+pub const DOS_W_LAUNCHED: u32 = 60u32
+
+pub const DOS_ASSIGN_BASE: u32 = 0x100u32
+pub const DOS_ASSIGN_STRIDE: u32 = 40u32
+pub const DOS_ASSIGN_MAX: u32 = 16u32
+
+pub const DOS_LOCK_BASE: u32 = 0x400u32
+pub const DOS_LOCK_STRIDE: u32 = 32u32
+pub const DOS_LOCK_MAX: u32 = 32u32
+
+pub const DOS_FH_BASE: u32 = 0x800u32
+pub const DOS_FH_STRIDE: u32 = 32u32
+pub const DOS_FH_MAX: u32 = 32u32
+
+pub const DOS_RAM_BASE: u32 = 0xC00u32
+pub const DOS_RAM_STRIDE: u32 = 48u32
+pub const DOS_RAM_MAX: u32 = 32u32
+
+pub const DOS_SEG_BASE: u32 = 0x1200u32
+pub const DOS_SEG_STRIDE: u32 = 16u32
+pub const DOS_SEG_MAX: u32 = 48u32
+
+pub const FIB_DISKKEY: u32 = 0u32
+pub const FIB_DIRTYPE: u32 = 4u32
+pub const FIB_NAME: u32 = 8u32
+pub const FIB_PROTECT: u32 = 116u32
+pub const FIB_ENTRYTYPE: u32 = 120u32
+pub const FIB_SIZE: u32 = 124u32
+pub const FIB_NUMBLOCKS: u32 = 128u32
+pub const FIB_DATE: u32 = 132u32
+pub const FIB_COMMENT: u32 = 144u32
+
+@overflow(wrap)
+pub fn dos_ws_r32(mut bus: Bus, off: u32) -> u32 {
+    bus.read32(DOS_WS + off)
+}
+
+@overflow(wrap)
+pub fn dos_ws_w32(mut bus: Bus, off: u32, v: u32) {
+    bus.write32(DOS_WS + off, v)
+}
+
+@overflow(wrap)
+pub fn dos_ws_r8(mut bus: Bus, off: u32) -> u8 {
+    bus.read8(DOS_WS + off)
+}
+
+@overflow(wrap)
+pub fn dos_ws_w8(mut bus: Bus, off: u32, v: u8) {
+    bus.write8(DOS_WS + off, v)
+}
+
+pub fn dos_set_ioerr(mut bus: Bus, err: u32) {
+    bus.bk.dos_ioerr = err
+}
+
+pub fn dos_upper(c: u8, intl: bool) -> u8 {
+    if c >= 97u8 && c <= 122u8 { return c - 32u8 }
+    if intl && c >= 224u8 && c <= 254u8 && c != 247u8 { return c - 32u8 }
+    c
+}
+
+pub fn dos_str_eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    while i < a.len() {
+        if dos_upper(a.byte(i), true) != dos_upper(b.byte(i), true) { return false }
+        i += 1u64
+    }
+    true
+}
+
+@overflow(wrap)
+pub fn dos_hash_name(name: str, intl: bool) -> u32 {
+    let h = name.len().to_u32()
+    let i = 0u64
+    while i < name.len() {
+        h = (h * 13u32 + dos_upper(name.byte(i), intl).to_u32()) & 0x7FFu32
+        i += 1u64
+    }
+    h % DOS_HASH_SIZE
+}
+
+pub fn dos_floppy_ready(bus: Bus, unit: u64) -> bool {
+    unit < bus.floppy.drive.len() && bus.floppy.drive[unit].inserted && bus.floppy.drive[unit].data.len() >= 1024u64
+}
+
+pub fn dos_floppy_is_dos(bus: Bus, unit: u64) -> bool {
+    if !dos_floppy_ready(bus, unit) { return false }
+    let d = bus.floppy.drive[unit].data.view_of()
+    d[0u64] == 0x44u8 && d[1u64] == 0x4Fu8 && d[2u64] == 0x53u8
+}
+
+@overflow(wrap)
+priv fn ide_u32(bus: Bus, block: u32, off: u32) -> u32 {
+    let at = block.to_u64() * 512u64 + off.to_u64()
+    if at + 3u64 >= bus.ide.image.len() { return 0u32 }
+    (bus.ide.image[at].to_u32() << 24u32) | (bus.ide.image[at + 1u64].to_u32() << 16u32) | (bus.ide.image[at + 2u64].to_u32() << 8u32) | bus.ide.image[at + 3u64].to_u32()
+}
+
+@overflow(wrap)
+priv fn ide_u8(bus: Bus, block: u32, off: u32) -> u8 {
+    let at = block.to_u64() * 512u64 + off.to_u64()
+    if at >= bus.ide.image.len() { return 0u8 }
+    bus.ide.image[at]
+}
+
+pub fn dos_scan_rdb(mut bus: Bus) -> bool {
+    dos_ws_w32(mut bus, DOS_W_DH0_START, 0u32)
+    dos_ws_w32(mut bus, DOS_W_DH0_BLOCKS, 0u32)
+    dos_ws_w32(mut bus, DOS_W_DH0_ROOT, 0u32)
+    dos_ws_w32(mut bus, DOS_W_DH0_TYPE, 0u32)
+    if !bus.ide.present || bus.ide.image.len() < 1024u64 { return false }
+    let rdsk = 0xFFFFFFFFu32
+    let i = 0u32
+    while i < 16u32 {
+        if ide_u32(bus, i, 0u32) == 0x5244534Bu32 {
+            rdsk = i
+            break
+        }
+        i += 1u32
+    }
+    if rdsk == 0xFFFFFFFFu32 {
+        // Raw DOS volume occupying the whole image.
+        if ide_u8(bus, 0u32, 0u32) == 0x44u8 && ide_u8(bus, 0u32, 1u32) == 0x4Fu8 && ide_u8(bus, 0u32, 2u32) == 0x53u8 {
+            let blocks = (bus.ide.image.len() / 512u64).to_u32()
+            dos_ws_w32(mut bus, DOS_W_DH0_START, 0u32)
+            dos_ws_w32(mut bus, DOS_W_DH0_BLOCKS, blocks)
+            dos_ws_w32(mut bus, DOS_W_DH0_ROOT, blocks / 2u32)
+            let dt = (ide_u8(bus, 0u32, 0u32).to_u32() << 24u32) | (ide_u8(bus, 0u32, 1u32).to_u32() << 16u32) | (ide_u8(bus, 0u32, 2u32).to_u32() << 8u32) | ide_u8(bus, 0u32, 3u32).to_u32()
+            dos_ws_w32(mut bus, DOS_W_DH0_TYPE, dt)
+            return true
+        }
+        return false
+    }
+    let part = ide_u32(bus, rdsk, 28u32)
+    let steps = 0u32
+    let chosen = 0xFFFFFFFFu32
+    let chosen_pri = 0x80000000u32
+    while part != 0u32 && part != 0xFFFFFFFFu32 && steps < 16u32 {
+        if ide_u32(bus, part, 0u32) == 0x50415254u32 {
+            let surfaces = ide_u32(bus, part, 140u32)
+            let blk_per_trk = ide_u32(bus, part, 148u32)
+            let low = ide_u32(bus, part, 164u32)
+            let high = ide_u32(bus, part, 168u32)
+            let dos_type = ide_u32(bus, part, 192u32)
+            let boot_pri = ide_u32(bus, part, 188u32)
+            if surfaces != 0u32 && blk_per_trk != 0u32 && high >= low && (dos_type & 0xFFFFFF00u32) == 0x444F5300u32 {
+                let start = low * surfaces * blk_per_trk
+                let blocks = (high - low + 1u32) * surfaces * blk_per_trk
+                if chosen == 0xFFFFFFFFu32 || boot_pri > chosen_pri {
+                    chosen = part
+                    chosen_pri = boot_pri
+                    dos_ws_w32(mut bus, DOS_W_DH0_START, start)
+                    dos_ws_w32(mut bus, DOS_W_DH0_BLOCKS, blocks)
+                    dos_ws_w32(mut bus, DOS_W_DH0_ROOT, blocks / 2u32)
+                    dos_ws_w32(mut bus, DOS_W_DH0_TYPE, dos_type)
+                }
+            }
+        }
+        part = ide_u32(bus, part, 16u32)
+        steps += 1u32
+    }
+    chosen != 0xFFFFFFFFu32
+}
+
+@overflow(wrap)
+pub fn dos_vol_blocks(mut bus: Bus, vol: u32) -> u32 {
+    if vol == DOS_VOL_DF0 || vol == DOS_VOL_DF1 {
+        let unit = vol.to_u64()
+        if !dos_floppy_ready(bus, unit) { return 0u32 }
+        (bus.floppy.drive[unit].data.len() / 512u64).to_u32()
+    } else if vol == DOS_VOL_DH0 {
+        dos_ws_r32(mut bus, DOS_W_DH0_BLOCKS)
+    } else {
+        0u32
+    }
+}
+
+@overflow(wrap)
+pub fn dos_vol_u8(mut bus: Bus, vol: u32, block: u32, off: u32) -> u8 {
+    if off >= 512u32 { return 0u8 }
+    if vol == DOS_VOL_DF0 || vol == DOS_VOL_DF1 {
+        let unit = vol.to_u64()
+        if !dos_floppy_ready(bus, unit) { return 0u8 }
+        let at = block.to_u64() * 512u64 + off.to_u64()
+        if at >= bus.floppy.drive[unit].data.len() { return 0u8 }
+        return bus.floppy.drive[unit].data[at]
+    }
+    if vol == DOS_VOL_DH0 {
+        let start = dos_ws_r32(mut bus, DOS_W_DH0_START)
+        return ide_u8(bus, start + block, off)
+    }
+    0u8
+}
+
+@overflow(wrap)
+pub fn dos_vol_u32(mut bus: Bus, vol: u32, block: u32, off: u32) -> u32 {
+    (dos_vol_u8(mut bus, vol, block, off).to_u32() << 24u32)
+        | (dos_vol_u8(mut bus, vol, block, off + 1u32).to_u32() << 16u32)
+        | (dos_vol_u8(mut bus, vol, block, off + 2u32).to_u32() << 8u32)
+        | dos_vol_u8(mut bus, vol, block, off + 3u32).to_u32()
+}
+
+@overflow(wrap)
+pub fn dos_vol_i32(mut bus: Bus, vol: u32, block: u32, off: u32) -> i32 {
+    dos_vol_u32(mut bus, vol, block, off).to_i32()
+}
+
+pub fn dos_vol_dostype(mut bus: Bus, vol: u32) -> u32 {
+    if vol == DOS_VOL_DH0 { return dos_ws_r32(mut bus, DOS_W_DH0_TYPE) }
+    if vol == DOS_VOL_DF0 || vol == DOS_VOL_DF1 {
+        let unit = vol.to_u64()
+        if !dos_floppy_is_dos(bus, unit) { return 0u32 }
+        let d = bus.floppy.drive[unit].data.view_of()
+        return 0x444F5300u32 | d[3u64].to_u32()
+    }
+    if vol == DOS_VOL_RAM { return 0x52414D00u32 }
+    0u32
+}
+
+pub fn dos_vol_ffs(mut bus: Bus, vol: u32) -> bool {
+    (dos_vol_dostype(mut bus, vol) & 1u32) != 0u32
+}
+
+pub fn dos_vol_intl(mut bus: Bus, vol: u32) -> bool {
+    let t = dos_vol_dostype(mut bus, vol) & 0xFFu32
+    t >= 2u32 && t <= 5u32
+}
+
+pub fn dos_vol_root(mut bus: Bus, vol: u32) -> u32 {
+    if vol == DOS_VOL_DH0 {
+        let root = dos_ws_r32(mut bus, DOS_W_DH0_ROOT)
+        if root != 0u32 { return root }
+        let blocks = dos_ws_r32(mut bus, DOS_W_DH0_BLOCKS)
+        if blocks != 0u32 { return blocks / 2u32 }
+        return 0u32
+    }
+    if vol == DOS_VOL_DF0 || vol == DOS_VOL_DF1 {
+        let unit = vol.to_u64()
+        if !dos_floppy_ready(bus, unit) { return 0u32 }
+        let d = bus.floppy.drive[unit].data.view_of()
+        if d.len() >= 12u64 {
+            let hinted = (d[8u64].to_u32() << 24u32) | (d[9u64].to_u32() << 16u32) | (d[10u64].to_u32() << 8u32) | d[11u64].to_u32()
+            if hinted != 0u32 && hinted < (d.len() / 512u64).to_u32() { return hinted }
+        }
+        return DOS_ROOT_FLOPPY
+    }
+    0u32
+}
+
+pub fn dos_entry_name(mut bus: Bus, vol: u32, block: u32) -> str {
+    let n = dos_vol_u8(mut bus, vol, block, 432u32).to_u64()
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    let lim = if n > 30u64 { 30u64 } else { n }
+    while i < lim {
+        out.push_byte(dos_vol_u8(mut bus, vol, block, 433u32 + i.to_u32()))
+        i += 1u64
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+pub fn dos_name_eq_block(mut bus: Bus, vol: u32, block: u32, want: str) -> bool {
+    let intl = dos_vol_intl(mut bus, vol)
+    let n = dos_vol_u8(mut bus, vol, block, 432u32).to_u64()
+    if n != want.len() { return false }
+    let i = 0u64
+    while i < n {
+        let a = dos_vol_u8(mut bus, vol, block, 433u32 + i.to_u32())
+        if dos_upper(a, intl) != dos_upper(want.byte(i), intl) { return false }
+        i += 1u64
+    }
+    true
+}
+
+pub fn dos_lookup_dir(mut bus: Bus, vol: u32, dir: u32, name: str) -> u32 {
+    if name.len() == 0u64 { return dir }
+    let intl = dos_vol_intl(mut bus, vol)
+    let slot = dos_hash_name(name, intl)
+    let block = dos_vol_u32(mut bus, vol, dir, 24u32 + slot * 4u32)
+    let steps = 0u32
+    while block != 0u32 && steps < 256u32 {
+        if dos_name_eq_block(mut bus, vol, block, name) { return block }
+        block = dos_vol_u32(mut bus, vol, block, 496u32)
+        steps += 1u32
+    }
+    0u32
+}
+
+pub fn dos_entry_type(mut bus: Bus, vol: u32, block: u32) -> i32 {
+    dos_vol_i32(mut bus, vol, block, 508u32)
+}
+
+pub fn dos_entry_is_dir(mut bus: Bus, vol: u32, block: u32) -> bool {
+    let t = dos_entry_type(mut bus, vol, block)
+    t == ST_ROOT || t == ST_USERDIR
+}
+
+pub fn dos_entry_parent(mut bus: Bus, vol: u32, block: u32) -> u32 {
+    if block == dos_vol_root(mut bus, vol) { return block }
+    dos_vol_u32(mut bus, vol, block, 500u32)
+}
+
+pub fn dos_entry_size(mut bus: Bus, vol: u32, block: u32) -> u32 {
+    if dos_entry_is_dir(mut bus, vol, block) { return 0u32 }
+    dos_vol_u32(mut bus, vol, block, 324u32)
+}
+
+@overflow(wrap)
+priv fn dos_collect_data_blocks(mut bus: Bus, vol: u32, header: u32) -> Vec<u32> {
+    let blocks = Vec.new<u32>()
+    let hdr = header
+    let steps = 0u32
+    while hdr != 0u32 && steps < 64u32 {
+        let count = dos_vol_u32(mut bus, vol, hdr, 8u32)
+        let n = if count > DOS_HASH_SIZE { DOS_HASH_SIZE } else { count }
+        let i = 0u32
+        while i < n {
+            let b = dos_vol_u32(mut bus, vol, hdr, 308u32 - i * 4u32)
+            if b == 0u32 { break }
+            blocks.push(b)
+            i += 1u32
+        }
+        hdr = dos_vol_u32(mut bus, vol, hdr, 504u32)
+        steps += 1u32
+    }
+    // Synthetic ofs_adf images store the first data pointer at offset 12 and
+    // still fill the standard table. If the table was empty, follow the chain.
+    if blocks.len() == 0u64 {
+        let first = dos_vol_u32(mut bus, vol, header, 16u32)
+        let alt = if first != 0u32 { first } else { dos_vol_u32(mut bus, vol, header, 12u32) }
+        let b = alt
+        let guard = 0u32
+        let ffs = dos_vol_ffs(mut bus, vol)
+        while b != 0u32 && guard < 4096u32 {
+            blocks.push(b)
+            if ffs { break }
+            b = dos_vol_u32(mut bus, vol, b, 16u32)
+            guard += 1u32
+        }
+    }
+    blocks
+}
+
+pub fn dos_read_entry(mut bus: Bus, vol: u32, header: u32) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    if header == 0u32 || dos_entry_is_dir(mut bus, vol, header) { return out }
+    let size = dos_entry_size(mut bus, vol, header)
+    let ffs = dos_vol_ffs(mut bus, vol)
+    let blocks = dos_collect_data_blocks(mut bus, vol, header)
+    let i = 0u64
+    while i < blocks.len() && out.len().to_u32() < size {
+        let b = blocks[i]
+        if ffs {
+            let k = 0u32
+            while k < 512u32 && out.len().to_u32() < size {
+                out.push(dos_vol_u8(mut bus, vol, b, k))
+                k += 1u32
+            }
+        } else {
+            let chunk = dos_vol_u32(mut bus, vol, b, 12u32)
+            let n = if chunk > 488u32 { 488u32 } else { chunk }
+            let k = 0u32
+            while k < n && out.len().to_u32() < size {
+                out.push(dos_vol_u8(mut bus, vol, b, 24u32 + k))
+                k += 1u32
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn dos_ram_find(mut bus: Bus, parent: u32, name: str) -> u32 {
+    let i = 0u32
+    while i < DOS_RAM_MAX {
+        let base = DOS_RAM_BASE + i * DOS_RAM_STRIDE
+        if dos_ws_r32(mut bus, base) != 0u32 && dos_ws_r32(mut bus, base + 4u32) == parent {
+            let nlen = dos_ws_r8(mut bus, base + 16u32).to_u64()
+            if nlen == name.len() {
+                let ok = true
+                let k = 0u64
+                while k < nlen {
+                    if dos_upper(dos_ws_r8(mut bus, base + 17u32 + k.to_u32()), true) != dos_upper(name.byte(k), true) {
+                        ok = false
+                        break
+                    }
+                    k += 1u64
+                }
+                if ok { return i + 1u32 }
+            }
+        }
+        i += 1u32
+    }
+    0u32
+}
+
+pub fn dos_ram_name(mut bus: Bus, key: u32) -> str {
+    if key == 0u32 { return "RAM" }
+    let base = DOS_RAM_BASE + (key - 1u32) * DOS_RAM_STRIDE
+    let nlen = dos_ws_r8(mut bus, base + 16u32).to_u64()
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    while i < nlen {
+        out.push_byte(dos_ws_r8(mut bus, base + 17u32 + i.to_u32()))
+        i += 1u64
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+pub fn dos_ram_is_dir(mut bus: Bus, key: u32) -> bool {
+    if key == 0u32 { return true }
+    let base = DOS_RAM_BASE + (key - 1u32) * DOS_RAM_STRIDE
+    dos_ws_r32(mut bus, base) != 0u32 && dos_ws_r32(mut bus, base + 8u32) != 0u32
+}
+
+pub fn dos_ram_size(mut bus: Bus, key: u32) -> u32 {
+    if key == 0u32 { return 0u32 }
+    dos_ws_r32(mut bus, DOS_RAM_BASE + (key - 1u32) * DOS_RAM_STRIDE + 12u32)
+}
+
+pub fn dos_ram_data(mut bus: Bus, key: u32) -> u32 {
+    if key == 0u32 { return 0u32 }
+    dos_ws_r32(mut bus, DOS_RAM_BASE + (key - 1u32) * DOS_RAM_STRIDE + 40u32)
+}
+
+pub fn dos_ram_parent(mut bus: Bus, key: u32) -> u32 {
+    if key == 0u32 { return 0u32 }
+    dos_ws_r32(mut bus, DOS_RAM_BASE + (key - 1u32) * DOS_RAM_STRIDE + 4u32)
+}
+
+pub fn dos_ram_alloc_slot(mut bus: Bus) -> u32 {
+    let i = 0u32
+    while i < DOS_RAM_MAX {
+        let base = DOS_RAM_BASE + i * DOS_RAM_STRIDE
+        if dos_ws_r32(mut bus, base) == 0u32 { return i + 1u32 }
+        i += 1u32
+    }
+    0u32
+}
+
+pub fn dos_ram_create(mut bus: Bus, parent: u32, name: str, is_dir: bool) -> u32 {
+    if name.len() == 0u64 || name.len() > 30u64 { return 0u32 }
+    if dos_ram_find(mut bus, parent, name) != 0u32 { return 0u32 }
+    let key = dos_ram_alloc_slot(mut bus)
+    if key == 0u32 { return 0u32 }
+    let base = DOS_RAM_BASE + (key - 1u32) * DOS_RAM_STRIDE
+    dos_ws_w32(mut bus, base, 1u32)
+    dos_ws_w32(mut bus, base + 4u32, parent)
+    dos_ws_w32(mut bus, base + 8u32, if is_dir { 1u32 } else { 0u32 })
+    dos_ws_w32(mut bus, base + 12u32, 0u32)
+    dos_ws_w8(mut bus, base + 16u32, name.len().to_u8())
+    let i = 0u64
+    while i < name.len() {
+        dos_ws_w8(mut bus, base + 17u32 + i.to_u32(), name.byte(i))
+        i += 1u64
+    }
+    dos_ws_w32(mut bus, base + 40u32, 0u32)
+    key
+}
+
+pub fn dos_ram_read(mut bus: Bus, key: u32) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    if key == 0u32 || dos_ram_is_dir(mut bus, key) { return out }
+    let size = dos_ram_size(mut bus, key)
+    let ptr = dos_ram_data(mut bus, key)
+    let i = 0u32
+    while i < size {
+        out.push(bus.read8(ptr + i))
+        i += 1u32
+    }
+    out
+}
+
+pub fn dos_assign_set(mut bus: Bus, name: str, vol: u32, key: u32) {
+    let slot = 0xFFFFFFFFu32
+    let i = 0u32
+    while i < DOS_ASSIGN_MAX {
+        let base = DOS_ASSIGN_BASE + i * DOS_ASSIGN_STRIDE
+        if dos_ws_r32(mut bus, base) != 0u32 {
+            let nlen = dos_ws_r8(mut bus, base + 4u32).to_u64()
+            if nlen == name.len() {
+                let same = true
+                let k = 0u64
+                while k < nlen {
+                    if dos_upper(dos_ws_r8(mut bus, base + 5u32 + k.to_u32()), true) != dos_upper(name.byte(k), true) {
+                        same = false
+                        break
+                    }
+                    k += 1u64
+                }
+                if same { slot = i; break }
+            }
+        } else if slot == 0xFFFFFFFFu32 {
+            slot = i
+        }
+        i += 1u32
+    }
+    if slot == 0xFFFFFFFFu32 { return }
+    let base = DOS_ASSIGN_BASE + slot * DOS_ASSIGN_STRIDE
+    dos_ws_w32(mut bus, base, 1u32)
+    let n = if name.len() > 15u64 { 15u64 } else { name.len() }
+    dos_ws_w8(mut bus, base + 4u32, n.to_u8())
+    let k = 0u64
+    while k < n {
+        dos_ws_w8(mut bus, base + 5u32 + k.to_u32(), name.byte(k))
+        k += 1u64
+    }
+    dos_ws_w32(mut bus, base + 24u32, vol)
+    dos_ws_w32(mut bus, base + 28u32, key)
+}
+
+pub fn dos_assign_lookup(mut bus: Bus, name: str) -> (bool, u32, u32) {
+    let i = 0u32
+    while i < DOS_ASSIGN_MAX {
+        let base = DOS_ASSIGN_BASE + i * DOS_ASSIGN_STRIDE
+        if dos_ws_r32(mut bus, base) != 0u32 {
+            let nlen = dos_ws_r8(mut bus, base + 4u32).to_u64()
+            if nlen == name.len() {
+                let same = true
+                let k = 0u64
+                while k < nlen {
+                    if dos_upper(dos_ws_r8(mut bus, base + 5u32 + k.to_u32()), true) != dos_upper(name.byte(k), true) {
+                        same = false
+                        break
+                    }
+                    k += 1u64
+                }
+                if same {
+                    return (true, dos_ws_r32(mut bus, base + 24u32), dos_ws_r32(mut bus, base + 28u32))
+                }
+            }
+        }
+        i += 1u32
+    }
+    (false, 0u32, 0u32)
+}
+
+priv fn dos_slice(s: str, a: u64, b: u64) -> str {
+    if a >= s.len() { return "" }
+    let end = if b > s.len() { s.len() } else { b }
+    if end <= a { return "" }
+    s[a..end].clone()
+}
+
+pub fn dos_path_colon(path: str) -> u64 {
+    let i = 0u64
+    while i < path.len() {
+        if path.byte(i) == 58u8 { return i }
+        i += 1u64
+    }
+    0xFFFFFFFFu64
+}
+
+// Resolve an AmigaDOS path to (ok, volume, key, is_dir).
+pub fn dos_resolve(mut bus: Bus, path: str) -> (bool, u32, u32, bool) {
+    let vol = dos_ws_r32(mut bus, DOS_W_CURVOL)
+    let key = dos_ws_r32(mut bus, DOS_W_CURKEY)
+    let rest = path.clone()
+    if path.len() == 0u64 {
+        let is_dir = if vol == DOS_VOL_RAM { dos_ram_is_dir(mut bus, key) } else { dos_entry_is_dir(mut bus, vol, key) }
+        return (true, vol, key, is_dir)
+    }
+    let colon = dos_path_colon(path)
+    if colon != 0xFFFFFFFFu64 {
+        let dev = dos_slice(path, 0u64, colon)
+        rest = dos_slice(path, colon + 1u64, path.len())
+        if dos_str_eq_ci(dev, "DF0") {
+            vol = DOS_VOL_DF0
+            key = dos_vol_root(mut bus, vol)
+        } else if dos_str_eq_ci(dev, "DF1") {
+            vol = DOS_VOL_DF1
+            key = dos_vol_root(mut bus, vol)
+        } else if dos_str_eq_ci(dev, "DH0") {
+            vol = DOS_VOL_DH0
+            key = dos_vol_root(mut bus, vol)
+        } else if dos_str_eq_ci(dev, "RAM") {
+            vol = DOS_VOL_RAM
+            key = 0u32
+        } else {
+            let found = dos_assign_lookup(mut bus, dev)
+            if !found.0 {
+                dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+                return (false, 0u32, 0u32, false)
+            }
+            vol = found.1
+            key = found.2
+        }
+        if vol != DOS_VOL_RAM && dos_vol_blocks(mut bus, vol) == 0u32 {
+            dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+            return (false, 0u32, 0u32, false)
+        }
+    }
+    // Leading slash walks to the parent directory.
+    let at = 0u64
+    while at < rest.len() && rest.byte(at) == 47u8 {
+        if vol == DOS_VOL_RAM {
+            key = dos_ram_parent(mut bus, key)
+        } else {
+            key = dos_entry_parent(mut bus, vol, key)
+        }
+        at += 1u64
+    }
+    let part = std.bytes.Bytes.new()
+    while at <= rest.len() {
+        let end = at == rest.len()
+        let ch = if end { 47u8 } else { rest.byte(at) }
+        if ch == 47u8 {
+            let name = try { part.to_str()? } catch { std.Malformed => "" }
+            if name.len() > 0u64 {
+                if name == ".." {
+                    if vol == DOS_VOL_RAM { key = dos_ram_parent(mut bus, key) }
+                    else { key = dos_entry_parent(mut bus, vol, key) }
+                } else if vol == DOS_VOL_RAM {
+                    let next = dos_ram_find(mut bus, key, name)
+                    if next == 0u32 {
+                        dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+                        return (false, 0u32, 0u32, false)
+                    }
+                    key = next
+                } else {
+                    if !dos_entry_is_dir(mut bus, vol, key) {
+                        dos_set_ioerr(mut bus, ERROR_DIR_NOT_FOUND)
+                        return (false, 0u32, 0u32, false)
+                    }
+                    let next = dos_lookup_dir(mut bus, vol, key, name)
+                    if next == 0u32 {
+                        dos_set_ioerr(mut bus, ERROR_OBJECT_NOT_FOUND)
+                        return (false, 0u32, 0u32, false)
+                    }
+                    key = next
+                }
+            }
+            part = std.bytes.Bytes.new()
+        } else {
+            part.push_byte(ch)
+        }
+        if end { break }
+        at += 1u64
+    }
+    let is_dir = if vol == DOS_VOL_RAM { dos_ram_is_dir(mut bus, key) } else { dos_entry_is_dir(mut bus, vol, key) }
+    (true, vol, key, is_dir)
+}
+
+pub fn dos_read_object(mut bus: Bus, vol: u32, key: u32) -> Vec<u8> {
+    if vol == DOS_VOL_RAM { return dos_ram_read(mut bus, key) }
+    dos_read_entry(mut bus, vol, key)
+}
+
+pub fn dos_object_size(mut bus: Bus, vol: u32, key: u32) -> u32 {
+    if vol == DOS_VOL_RAM { return dos_ram_size(mut bus, key) }
+    dos_entry_size(mut bus, vol, key)
+}
+
+pub fn dos_object_name(mut bus: Bus, vol: u32, key: u32) -> str {
+    if vol == DOS_VOL_RAM { return dos_ram_name(mut bus, key) }
+    if key == dos_vol_root(mut bus, vol) {
+        return dos_entry_name(mut bus, vol, key)
+    }
+    dos_entry_name(mut bus, vol, key)
+}
+
+pub fn dos_object_is_dir(mut bus: Bus, vol: u32, key: u32) -> bool {
+    if vol == DOS_VOL_RAM { return dos_ram_is_dir(mut bus, key) }
+    dos_entry_is_dir(mut bus, vol, key)
+}
+
+// Next directory entry after `after_key` (0 = start). Returns 0 at end.
+pub fn dos_dir_next(mut bus: Bus, vol: u32, dir: u32, after_key: u32) -> u32 {
+    if vol == DOS_VOL_RAM {
+        let seen = after_key == 0u32
+        let i = 1u32
+        while i <= DOS_RAM_MAX {
+            if dos_ws_r32(mut bus, DOS_RAM_BASE + (i - 1u32) * DOS_RAM_STRIDE) != 0u32 && dos_ram_parent(mut bus, i) == dir {
+                if seen { return i }
+                if i == after_key { seen = true }
+            }
+            i += 1u32
+        }
+        return 0u32
+    }
+    let seen = after_key == 0u32
+    let slot = 0u32
+    while slot < DOS_HASH_SIZE {
+        let block = dos_vol_u32(mut bus, vol, dir, 24u32 + slot * 4u32)
+        let steps = 0u32
+        while block != 0u32 && steps < 256u32 {
+            if seen { return block }
+            if block == after_key { seen = true }
+            block = dos_vol_u32(mut bus, vol, block, 496u32)
+            steps += 1u32
+        }
+        slot += 1u32
+    }
+    0u32
+}
+
+pub fn dos_fill_fib(mut bus: Bus, fib: u32, vol: u32, key: u32) {
+    let i = 0u32
+    while i < 260u32 {
+        bus.write8(fib + i, 0u8)
+        i += 1u32
+    }
+    bus.write32(fib + FIB_DISKKEY, key)
+    let is_dir = dos_object_is_dir(mut bus, vol, key)
+    let sect = if vol == DOS_VOL_RAM {
+        if key == 0u32 { ST_ROOT } else if is_dir { ST_USERDIR } else { ST_FILE }
+    } else {
+        dos_entry_type(mut bus, vol, key)
+    }
+    bus.write32(fib + FIB_DIRTYPE, sect.to_u32())
+    bus.write32(fib + FIB_ENTRYTYPE, sect.to_u32())
+    let name = dos_object_name(mut bus, vol, key)
+    let n = if name.len() > 107u64 { 107u64 } else { name.len() }
+    let k = 0u64
+    while k < n {
+        bus.write8(fib + FIB_NAME + k.to_u32(), name.byte(k))
+        k += 1u64
+    }
+    bus.write8(fib + FIB_NAME + n.to_u32(), 0u8)
+    bus.write32(fib + FIB_SIZE, dos_object_size(mut bus, vol, key))
+    if vol != DOS_VOL_RAM && !is_dir {
+        bus.write32(fib + FIB_NUMBLOCKS, dos_vol_u32(mut bus, vol, key, 8u32))
+        bus.write32(fib + FIB_PROTECT, dos_vol_u32(mut bus, vol, key, 320u32))
+    }
+}
+
+pub fn dos_fill_info(mut bus: Bus, info: u32, vol: u32) {
+    let i = 0u32
+    while i < 36u32 {
+        bus.write8(info + i, 0u8)
+        i += 1u32
+    }
+    let blocks = if vol == DOS_VOL_RAM { 1024u32 } else { dos_vol_blocks(mut bus, vol) }
+    bus.write32(info + 4u32, vol)
+    bus.write32(info + 8u32, 80u32) // ID_WRITE_PROTECTED
+    bus.write32(info + 12u32, blocks)
+    bus.write32(info + 16u32, blocks / 2u32)
+    bus.write32(info + 20u32, 512u32)
+    bus.write32(info + 24u32, dos_vol_dostype(mut bus, vol))
+}
+
+pub fn dos_cstr(mut bus: Bus, addr: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    if addr == 0u32 { return "" }
+    let i = 0u32
+    while i < 255u32 {
+        let b = bus.read8(addr + i)
+        if b == 0u8 { break }
+        out.push_byte(b)
+        i += 1u32
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+pub fn dos_bptr_addr(bptr: u32) -> u32 {
+    bptr << 2u32
+}

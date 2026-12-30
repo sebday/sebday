@@ -1,0 +1,667 @@
+namespace amiga_core
+
+// Clean-room trackdisk.device and timer.device for BloodKick 40.68.
+// Public NDK 3.1 io.h / devices/timer.h / devices/trackdisk.h conventions.
+
+pub const CMD_READ: u16 = 2u16
+pub const CMD_WRITE: u16 = 3u16
+pub const CMD_UPDATE: u16 = 4u16
+pub const CMD_CLEAR: u16 = 5u16
+pub const CMD_STOP: u16 = 6u16
+pub const CMD_START: u16 = 7u16
+pub const CMD_FLUSH: u16 = 8u16
+pub const TD_MOTOR: u16 = 9u16
+pub const TD_SEEK: u16 = 10u16
+pub const TD_FORMAT: u16 = 11u16
+pub const TD_REMOVE: u16 = 12u16
+pub const TD_CHANGENUM: u16 = 13u16
+pub const TD_CHANGESTATE: u16 = 14u16
+pub const TD_PROTSTATUS: u16 = 15u16
+pub const TD_RAWREAD: u16 = 16u16
+pub const TD_RAWWRITE: u16 = 17u16
+pub const TD_GETDRIVETYPE: u16 = 18u16
+pub const TD_GETNUMTRACKS: u16 = 19u16
+pub const TD_ADDCHANGEINT: u16 = 20u16
+pub const TD_REMCHANGEINT: u16 = 21u16
+pub const TD_GETGEOMETRY: u16 = 22u16
+pub const TDF_EXTCOM: u16 = 0x8000u16
+pub const TD_SECTOR: u32 = 512u32
+pub const TD_TRACK_BYTES: u32 = 5632u32
+pub const DRIVE3_5: u32 = 1u32
+pub const TDERR_WriteProt: u8 = 28u8
+pub const TDERR_DiskChanged: u8 = 29u8
+pub const TDERR_BadUnitNum: u8 = 32u8
+pub const IOTD_COUNT: u32 = 48u32
+pub const IOEXTD_SIZE: u32 = 56u32
+pub const TR_ADDREQUEST: u16 = 9u16
+pub const TR_GETSYSTIME: u16 = 10u16
+pub const TR_SETSYSTIME: u16 = 11u16
+
+pub const UNIT_MICROHZ: u32 = 0u32
+pub const UNIT_VBLANK: u32 = 1u32
+pub const UNIT_ECLOCK: u32 = 2u32
+pub const UNIT_WAITUNTIL: u32 = 3u32
+pub const UNIT_WAITECLOCK: u32 = 4u32
+
+pub const IOF_QUICK: u8 = 1u8
+// M1 pending convention: a queued timer request has io_Flags bit 7 (0x80) set.
+// Exec CheckIO currently returns the request immediately, so delay-0 requests
+// complete inside BeginIO. A non-zero delay stays marked pending until
+// devices_timer_vblank finishes it (io_Error=0, bit 7 cleared, removed from
+// bus.bk.timer_pending). Completing means the request is no longer pending so
+// WaitIO/CheckIO can succeed. timer_pending holds packed pairs:
+// [request pointer, remaining PAL frames, ...].
+pub const TIMER_PENDING: u8 = 0x80u8
+
+pub const IO_DEVICE: u32 = 20u32
+pub const IO_UNIT: u32 = 24u32
+pub const IO_COMMAND: u32 = 28u32
+pub const IO_FLAGS: u32 = 30u32
+pub const IO_ERROR: u32 = 31u32
+pub const IO_ACTUAL: u32 = 32u32
+pub const IO_LENGTH: u32 = 36u32
+pub const IO_DATA: u32 = 40u32
+pub const IO_OFFSET: u32 = 44u32
+pub const IOSTD_SIZE: u32 = 48u32
+pub const TIMERREQ_SIZE: u32 = 40u32
+pub const TR_TIME: u32 = 32u32
+pub const TV_SECS: u32 = 0u32
+pub const TV_MICRO: u32 = 4u32
+
+pub const PAL_VBLANK_HZ: u32 = 50u32
+pub const PAL_FRAME_MICRO: u32 = 20000u32
+pub const PAL_ECLOCK_HZ: u32 = 709379u32
+pub const PAL_ECLOCK_PER_VBLANK: u32 = 14188u32
+pub const MICROS_PER_SEC: u32 = 1000000u32
+@overflow(wrap)
+pub fn devices_open(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let name = read_cstr(mut bus, cpu.a[0u64])
+    let ioreq = cpu.a[1u64]
+    let unit = cpu.d[0u64]
+    if name == "timer.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_TIMER_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else if name == "scsi.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_SCSI_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else if name == "input.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_INPUT_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else if name == "keyboard.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_KBD_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else if name == "gameport.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_GAMEPORT_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else {
+        // Default to trackdisk.device for bootblock OpenDevice callers that leave A0 unset.
+        bus.write32(ioreq + IO_DEVICE, BK_TD_DEV)
+        bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+        if name.len() > 0u64 && name != "trackdisk.device" {
+            bk_log_unimpl(mut bus, cpu, TRAP_EXEC_OPENDEV)
+            cpu.d[0u64] = 0xFFu32
+            bus.write8(ioreq + IO_ERROR, 0xFFu8)
+        }
+    }
+    24u32
+}
+
+@overflow(wrap)
+priv fn td_unit_index(mut bus: Bus, req: u32) -> u64 {
+    bus.read32(req + IO_UNIT).to_u64() & 3u64
+}
+
+@overflow(wrap)
+pub fn td_changenum_of(mut bus: Bus, unit: u64) -> u32 {
+    if unit < bus.bk.td_changenum.len() {
+        let n = bus.bk.td_changenum[unit]
+        if n != 0u32 { return n }
+    }
+    if unit < bus.floppy.drive.len() && bus.floppy.drive[unit].inserted { 1u32 } else { 0u32 }
+}
+
+@overflow(wrap)
+priv fn td_raw_track(off: u32) -> u32 {
+    // Autodoc: io_Offset is the track number. RKRM: io_Offset is TRACK_SIZE * track.
+    if off < 160u32 { return off }
+    if (off % TD_TRACK_BYTES) == 0u32 { return off / TD_TRACK_BYTES }
+    if (off % 12668u32) == 0u32 { return off / 12668u32 }
+    off / TD_TRACK_BYTES
+}
+
+@overflow(wrap)
+priv fn td_fail(mut cpu: Cpu, mut bus: Bus, req: u32, err: u8) {
+    bus.write8(req + IO_ERROR, err)
+    cpu.d[0u64] = err.to_u32()
+    bus.write32(req + IO_ACTUAL, 0u32)
+}
+
+@overflow(wrap)
+priv fn td_reply(mut bus: Bus, req: u32) {
+    if req == 0u32 { return }
+    let reply = bus.read32(req + MN_REPLYPORT)
+    if reply != 0u32 {
+        bus.write8(req + LN_TYPE, NT_REPLYMSG)
+        timer_addtail(mut bus, reply + MP_MSGLIST, req)
+        let action = bus.read8(reply + MP_FLAGS) & PF_ACTION
+        if action == PA_SIGNAL {
+            let bit = bus.read8(reply + MP_SIGBIT)
+            let task = bus.read32(reply + MP_SIGTASK)
+            if task != 0u32 && bit <= 31u8 {
+                let recvd = bus.read32(task + TC_SIGRECVD)
+                bus.write32(task + TC_SIGRECVD, recvd | (1u32 << bit.to_u32()))
+            }
+        }
+    } else {
+        bus.write8(req + LN_TYPE, NT_REPLYMSG)
+    }
+}
+
+@overflow(wrap)
+priv fn td_finish(mut bus: Bus, req: u32) {
+    let flags = bus.read8(req + IO_FLAGS)
+    if (flags & IOF_QUICK) != 0u8 {
+        bus.write8(req + LN_TYPE, NT_REPLYMSG)
+        return
+    }
+    td_reply(mut bus, req)
+}
+
+@overflow(wrap)
+priv fn td_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
+    let unit = td_unit_index(mut bus, req)
+    let cmd = bus.read16(req + IO_COMMAND)
+    let ext = (cmd & TDF_EXTCOM) != 0u16
+    let base = cmd & (TDF_EXTCOM ^ 0xFFFFu16)
+    bus.write8(req + IO_ERROR, 0u8)
+    cpu.d[0u64] = 0u32
+    if unit >= bus.floppy.drive.len() {
+        td_fail(mut cpu, mut bus, req, TDERR_BadUnitNum)
+        return
+    }
+    if ext {
+        let want = bus.read32(req + IOTD_COUNT)
+        let have = td_changenum_of(mut bus, unit)
+        if have != want {
+            td_fail(mut cpu, mut bus, req, TDERR_DiskChanged)
+            return
+        }
+    }
+    if base == CMD_READ {
+        if !bus.floppy.drive[unit].inserted {
+            td_fail(mut cpu, mut bus, req, TDERR_DiskChanged)
+            return
+        }
+        let len = bus.read32(req + IO_LENGTH)
+        let dst = bus.read32(req + IO_DATA)
+        let off = bus.read32(req + IO_OFFSET)
+        let src = bus.floppy.drive[unit].data.clone()
+        let copied = td_copy_out(mut bus, src.view_of(), off, dst, len, true)
+        bus.write32(req + IO_ACTUAL, copied)
+        bus.floppy.drive[unit].motor = true
+    } else if base == TD_RAWREAD {
+        if !bus.floppy.drive[unit].inserted {
+            td_fail(mut cpu, mut bus, req, TDERR_DiskChanged)
+            return
+        }
+        let len = bus.read32(req + IO_LENGTH)
+        let dst = bus.read32(req + IO_DATA)
+        let track = td_raw_track(bus.read32(req + IO_OFFSET))
+        let cyl = track / 2u32
+        let head = track & 1u32
+        bus.floppy.drive[unit].cyl = if cyl > 79u32 { 79u32 } else { cyl }
+        bus.floppy.drive[unit].motor = true
+        let mfm = mfm_encode_track(bus.floppy.drive[unit].data.view_of(), bus.floppy.drive[unit].cyl, head)
+        let copied = td_copy_out(mut bus, mfm.view_of(), 0u32, dst, len, true)
+        bus.write32(req + IO_ACTUAL, copied)
+    } else if base == CMD_WRITE || base == TD_FORMAT || base == TD_RAWWRITE {
+        if !bus.floppy.drive[unit].inserted {
+            td_fail(mut cpu, mut bus, req, TDERR_DiskChanged)
+        } else if bus.floppy.drive[unit].wprot {
+            td_fail(mut cpu, mut bus, req, TDERR_WriteProt)
+        } else {
+            bus.write32(req + IO_ACTUAL, bus.read32(req + IO_LENGTH))
+        }
+    } else if base == TD_MOTOR {
+        let prev = if bus.floppy.drive[unit].motor { 1u32 } else { 0u32 }
+        bus.floppy.drive[unit].motor = bus.read32(req + IO_LENGTH) != 0u32
+        bus.write32(req + IO_ACTUAL, prev)
+    } else if base == TD_SEEK {
+        let off = bus.read32(req + IO_OFFSET)
+        let cyl = off / (2u32 * 11u32 * TD_SECTOR)
+        bus.floppy.drive[unit].cyl = if cyl > 79u32 { 79u32 } else { cyl }
+        bus.write32(req + IO_ACTUAL, 0u32)
+    } else if base == TD_CHANGENUM {
+        bus.write32(req + IO_ACTUAL, td_changenum_of(mut bus, unit))
+    } else if base == TD_CHANGESTATE {
+        bus.write32(req + IO_ACTUAL, if bus.floppy.drive[unit].inserted { 0u32 } else { 1u32 })
+    } else if base == TD_PROTSTATUS {
+        bus.write32(req + IO_ACTUAL, if bus.floppy.drive[unit].wprot { 1u32 } else { 0u32 })
+    } else if base == TD_GETDRIVETYPE {
+        bus.write32(req + IO_ACTUAL, DRIVE3_5)
+    } else if base == TD_GETNUMTRACKS {
+        bus.write32(req + IO_ACTUAL, 160u32)
+    } else if base == TD_GETGEOMETRY {
+        td_getgeometry(mut bus, req)
+    } else if base == TD_ADDCHANGEINT {
+        bus.bk.td_changeint = bus.read32(req + IO_DATA)
+        bus.write32(req + IO_ACTUAL, 0u32)
+    } else if base == TD_REMCHANGEINT || base == TD_REMOVE {
+        if base == TD_REMCHANGEINT {
+            bus.bk.td_changeint = 0u32
+        }
+        bus.write32(req + IO_ACTUAL, 0u32)
+    } else if base == CMD_UPDATE || base == CMD_CLEAR || base == CMD_STOP || base == CMD_START || base == CMD_FLUSH {
+        bus.write32(req + IO_ACTUAL, 0u32)
+    } else {
+        bus.write32(req + IO_ACTUAL, 0u32)
+        if cmd != 0u16 {
+            bk_log_unimpl(mut bus, cpu, TRAP_EXEC_DOIO)
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn devices_doio(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let req = cpu.a[1u64]
+    let device = bus.read32(req + IO_DEVICE)
+    if device == BK_TIMER_DEV {
+        return timer_beginio(mut cpu, mut bus)
+    }
+    if device == BK_SCSI_DEV {
+        scsi_execute(mut cpu, mut bus, req)
+        return 40u32
+    }
+    if device == BK_INPUT_DEV || device == BK_KBD_DEV || device == BK_GAMEPORT_DEV {
+        input_execute(mut cpu, mut bus, req)
+        return 24u32
+    }
+    td_execute(mut cpu, mut bus, req)
+    td_finish(mut bus, req)
+    40u32
+}
+
+@overflow(wrap)
+pub fn td_beginio(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    devices_doio(mut cpu, mut bus)
+    16u32
+}
+
+@overflow(wrap)
+pub fn td_abortio(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    cpu.d[0u64] = 0u32
+    8u32
+}
+
+@overflow(wrap)
+priv fn td_copy_out(mut bus: Bus, src: [u8], off: u32, dst: u32, len: u32, inserted: bool) -> u32 {
+    let copied = 0u32
+    if !inserted || dst == 0u32 { return 0u32 }
+    while copied < len && (off + copied).to_u64() < src.len() {
+        bus.write8(dst + copied, src[(off + copied).to_u64()])
+        copied += 1u32
+    }
+    copied
+}
+
+priv fn td_getgeometry(mut bus: Bus, req: u32) {
+    let dst = bus.read32(req + IO_DATA)
+    if dst == 0u32 { return }
+    bus.write32(dst + 0u32, 512u32)
+    bus.write32(dst + 4u32, 1760u32)
+    bus.write32(dst + 8u32, 80u32)
+    bus.write32(dst + 12u32, 22u32)
+    bus.write32(dst + 16u32, 2u32)
+    bus.write32(dst + 20u32, 11u32)
+    bus.write32(dst + 24u32, 3u32) // MEMF_PUBLIC | MEMF_CHIP
+    bus.write8(dst + 28u32, 0u8)
+    bus.write8(dst + 29u32, 1u8) // DGF_REMOVABLE
+    bus.write16(dst + 30u32, 0u16)
+    bus.write32(req + IO_ACTUAL, 32u32)
+}
+
+@overflow(wrap)
+priv fn timer_unit_num(mut bus: Bus, req: u32) -> u32 {
+    // OpenDevice stores the unit number in the io_Unit pointer field.
+    bus.read32(req + IO_UNIT) & 0xFFu32
+}
+
+@overflow(wrap)
+priv fn timer_write_timeval(mut bus: Bus, dest: u32, secs: u32, micro: u32) {
+    if dest == 0u32 { return }
+    bus.write32(dest + TV_SECS, secs)
+    bus.write32(dest + TV_MICRO, micro)
+}
+
+@overflow(wrap)
+priv fn timer_sys_secs(bus: Bus) -> u32 {
+    bus.bk.vblank_count / PAL_VBLANK_HZ
+}
+
+@overflow(wrap)
+priv fn timer_sys_micro(bus: Bus) -> u32 {
+    (bus.bk.vblank_count % PAL_VBLANK_HZ) * PAL_FRAME_MICRO
+}
+
+@overflow(wrap)
+priv fn timer_get_systime(mut bus: Bus, dest: u32) {
+    timer_write_timeval(mut bus, dest, timer_sys_secs(bus), timer_sys_micro(bus))
+}
+
+@overflow(wrap)
+priv fn timer_add_time(mut bus: Bus, dest: u32, src: u32) {
+    if dest == 0u32 || src == 0u32 { return }
+    let secs = bus.read32(dest + TV_SECS) + bus.read32(src + TV_SECS)
+    let micro = bus.read32(dest + TV_MICRO) + bus.read32(src + TV_MICRO)
+    let carry = micro / MICROS_PER_SEC
+    timer_write_timeval(mut bus, dest, secs + carry, micro % MICROS_PER_SEC)
+}
+
+@overflow(wrap)
+priv fn timer_sub_time(mut bus: Bus, dest: u32, src: u32) {
+    if dest == 0u32 || src == 0u32 { return }
+    let src_secs = bus.read32(src + TV_SECS)
+    let src_micro = bus.read32(src + TV_MICRO)
+    let secs = bus.read32(dest + TV_SECS)
+    let micro = bus.read32(dest + TV_MICRO)
+    let next_micro = micro - src_micro
+    let next_secs = secs - src_secs
+    if micro < src_micro {
+        timer_write_timeval(mut bus, dest, next_secs - 1u32, next_micro + MICROS_PER_SEC)
+    } else {
+        timer_write_timeval(mut bus, dest, next_secs, next_micro)
+    }
+}
+
+@overflow(wrap)
+priv fn timer_cmp_time(mut bus: Bus, dest: u32, src: u32) -> u32 {
+    // Public CmpTime: -1 if dest is later, 0 if equal, 1 if src is later.
+    if dest == 0u32 || src == 0u32 { return 0u32 }
+    let dest_secs = bus.read32(dest + TV_SECS)
+    let dest_micro = bus.read32(dest + TV_MICRO)
+    let src_secs = bus.read32(src + TV_SECS)
+    let src_micro = bus.read32(src + TV_MICRO)
+    if dest_secs > src_secs { return 0xFFFFFFFFu32 }
+    if dest_secs < src_secs { return 1u32 }
+    if dest_micro > src_micro { return 0xFFFFFFFFu32 }
+    if dest_micro < src_micro { return 1u32 }
+    0u32
+}
+
+@overflow(wrap)
+priv fn timer_read_eclock(mut cpu: Cpu, mut bus: Bus) {
+    let dest = cpu.a[0u64]
+    if dest != 0u32 {
+        bus.write32(dest + TV_SECS, 0u32)
+        bus.write32(dest + TV_MICRO, bus.bk.eclock)
+    }
+    cpu.d[0u64] = PAL_ECLOCK_HZ
+}
+
+@overflow(wrap)
+priv fn timer_frames_from_microhz(secs: u32, micro: u32) -> u32 {
+    let total = secs.to_u64() * 1000000u64 + micro.to_u64()
+    if total == 0u64 { return 0u32 }
+    let frames = (total + 19999u64) / 20000u64
+    if frames == 0u64 { 1u32 } else { frames.to_u32() }
+}
+
+@overflow(wrap)
+priv fn timer_frames_from_vblank(secs: u32, micro: u32) -> u32 {
+    secs * PAL_VBLANK_HZ + micro / PAL_FRAME_MICRO
+}
+
+@overflow(wrap)
+priv fn timer_frames_from_eclock(hi: u32, lo: u32) -> u32 {
+    let ticks = hi.to_u64() * 4294967296u64 + lo.to_u64()
+    if ticks == 0u64 { return 0u32 }
+    let frames = (ticks + PAL_ECLOCK_PER_VBLANK.to_u64() - 1u64) / PAL_ECLOCK_PER_VBLANK.to_u64()
+    if frames == 0u64 { 1u32 } else { frames.to_u32() }
+}
+
+@overflow(wrap)
+priv fn timer_now_vblanks(bus: Bus) -> u32 {
+    bus.bk.vblank_count
+}
+
+@overflow(wrap)
+priv fn timer_target_vblanks(secs: u32, micro: u32) -> u32 {
+    secs * PAL_VBLANK_HZ + micro / PAL_FRAME_MICRO
+}
+
+@overflow(wrap)
+priv fn timer_delay_frames(mut bus: Bus, req: u32) -> u32 {
+    let unit = timer_unit_num(mut bus, req)
+    let secs = bus.read32(req + TR_TIME + TV_SECS)
+    let micro = bus.read32(req + TR_TIME + TV_MICRO)
+    if unit == UNIT_VBLANK {
+        return timer_frames_from_vblank(secs, micro)
+    }
+    if unit == UNIT_WAITUNTIL {
+        let target = timer_target_vblanks(secs, micro)
+        let now = timer_now_vblanks(bus)
+        if target <= now { return 0u32 }
+        return target - now
+    }
+    if unit == UNIT_ECLOCK {
+        return timer_frames_from_eclock(secs, micro)
+    }
+    if unit == UNIT_WAITECLOCK {
+        let target = micro
+        let now = bus.bk.eclock
+        if secs == 0u32 && target <= now { return 0u32 }
+        if secs == 0u32 {
+            return timer_frames_from_eclock(0u32, target - now)
+        }
+        return timer_frames_from_eclock(secs, target)
+    }
+    timer_frames_from_microhz(secs, micro)
+}
+
+@overflow(wrap)
+priv fn timer_addtail(mut bus: Bus, list: u32, node: u32) {
+    if list == 0u32 || node == 0u32 { return }
+    let pred = bus.read32(list + LH_TAILPRED)
+    if pred == 0u32 { return }
+    bus.write32(node + LN_SUCC, list + 4u32)
+    bus.write32(node + LN_PRED, pred)
+    bus.write32(pred + LN_SUCC, node)
+    bus.write32(list + LH_TAILPRED, node)
+}
+
+@overflow(wrap)
+priv fn timer_reply(mut bus: Bus, req: u32) {
+    if req == 0u32 { return }
+    let reply = bus.read32(req + MN_REPLYPORT)
+    if reply != 0u32 {
+        bus.write8(req + LN_TYPE, NT_REPLYMSG)
+        timer_addtail(mut bus, reply + MP_MSGLIST, req)
+        let action = bus.read8(reply + MP_FLAGS) & PF_ACTION
+        if action == PA_SIGNAL {
+            let bit = bus.read8(reply + MP_SIGBIT)
+            let task = bus.read32(reply + MP_SIGTASK)
+            if task != 0u32 && bit <= 31u8 {
+                let recvd = bus.read32(task + TC_SIGRECVD)
+                bus.write32(task + TC_SIGRECVD, recvd | (1u32 << bit.to_u32()))
+            }
+        }
+    } else {
+        bus.write8(req + LN_TYPE, NT_FREEMSG)
+    }
+}
+
+@overflow(wrap)
+priv fn timer_clear_pending_flag(mut bus: Bus, req: u32) {
+    if req == 0u32 { return }
+    let flags = bus.read8(req + IO_FLAGS)
+    bus.write8(req + IO_FLAGS, flags & (TIMER_PENDING ^ 0xFFu8))
+}
+
+@overflow(wrap)
+priv fn timer_drop_pending_at(mut bus: Bus, idx: u64) {
+    if idx < bus.bk.timer_pending.len() {
+        try {
+            let _gone = bus.bk.timer_pending.remove(idx)?
+        } catch {
+            NotFound => ()
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn timer_unqueue(mut bus: Bus, req: u32) -> bool {
+    let i = 0u64
+    while i + 1u64 < bus.bk.timer_pending.len() {
+        if bus.bk.timer_pending[i] == req {
+            timer_drop_pending_at(mut bus, i)
+            timer_drop_pending_at(mut bus, i)
+            return true
+        }
+        i += 2u64
+    }
+    false
+}
+
+@overflow(wrap)
+priv fn timer_complete(mut bus: Bus, req: u32, reply: bool) {
+    if req == 0u32 { return }
+    bus.write8(req + IO_ERROR, 0u8)
+    timer_clear_pending_flag(mut bus, req)
+    let _ = timer_unqueue(mut bus, req)
+    if reply {
+        timer_reply(mut bus, req)
+    }
+}
+
+@overflow(wrap)
+priv fn timer_queue(mut bus: Bus, req: u32, frames: u32) {
+    let flags = bus.read8(req + IO_FLAGS)
+    bus.write8(req + IO_FLAGS, (flags | TIMER_PENDING) & (IOF_QUICK ^ 0xFFu8))
+    bus.write8(req + IO_ERROR, 0u8)
+    bus.write8(req + LN_TYPE, NT_MESSAGE)
+    bus.bk.timer_pending.push(req)
+    bus.bk.timer_pending.push(frames)
+}
+
+@overflow(wrap)
+priv fn timer_finish_now(mut bus: Bus, req: u32) {
+    let flags = bus.read8(req + IO_FLAGS)
+    let quick = (flags & IOF_QUICK) != 0u8
+    timer_complete(mut bus, req, !quick)
+}
+
+@overflow(wrap)
+pub fn devices_timer_vblank(mut bus: Bus) {
+    let i = 0u64
+    while i + 1u64 < bus.bk.timer_pending.len() {
+        let req = bus.bk.timer_pending[i]
+        let left = bus.bk.timer_pending[i + 1u64]
+        if left <= 1u32 {
+            bus.write8(req + IO_ERROR, 0u8)
+            timer_clear_pending_flag(mut bus, req)
+            timer_reply(mut bus, req)
+            timer_drop_pending_at(mut bus, i)
+            timer_drop_pending_at(mut bus, i)
+        } else {
+            bus.bk.timer_pending[i + 1u64] = left - 1u32
+            i += 2u64
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn timer_beginio(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let req = cpu.a[1u64]
+    if req == 0u32 {
+        cpu.d[0u64] = 0u32
+        return 16u32
+    }
+    let cmd = bus.read16(req + IO_COMMAND)
+    if cmd == TR_GETSYSTIME {
+        timer_get_systime(mut bus, req + TR_TIME)
+        timer_finish_now(mut bus, req)
+        cpu.d[0u64] = 0u32
+        return 16u32
+    }
+    if cmd == TR_SETSYSTIME {
+        let secs = bus.read32(req + TR_TIME + TV_SECS)
+        let micro = bus.read32(req + TR_TIME + TV_MICRO)
+        bus.bk.vblank_count = secs * PAL_VBLANK_HZ + micro / PAL_FRAME_MICRO
+        bus.bk.eclock = bus.bk.vblank_count * PAL_ECLOCK_PER_VBLANK
+        timer_finish_now(mut bus, req)
+        cpu.d[0u64] = 0u32
+        return 16u32
+    }
+    if cmd == TR_ADDREQUEST {
+        let frames = timer_delay_frames(mut bus, req)
+        if frames == 0u32 {
+            timer_finish_now(mut bus, req)
+        } else {
+            timer_queue(mut bus, req, frames)
+        }
+        cpu.d[0u64] = 0u32
+        return 16u32
+    }
+    // CMD_READ / CMD_WRITE and the other standard device commands succeed as no-ops.
+    timer_finish_now(mut bus, req)
+    cpu.d[0u64] = 0u32
+    16u32
+}
+
+@overflow(wrap)
+pub fn timer_abortio(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let req = cpu.a[1u64]
+    if req != 0u32 {
+        let _ = timer_unqueue(mut bus, req)
+        timer_clear_pending_flag(mut bus, req)
+        bus.write8(req + IO_ERROR, 0u8)
+    }
+    cpu.d[0u64] = 0u32
+    8u32
+}
+
+@overflow(wrap)
+pub fn devices_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    match trap_id {
+        TRAP_TD_BEGINIO => { td_beginio(mut cpu, mut bus) },
+        TRAP_TD_ABORTIO => { td_abortio(mut cpu, mut bus) },
+        TRAP_SCSI_BEGINIO => { scsi_beginio(mut cpu, mut bus) },
+        TRAP_SCSI_ABORTIO => { scsi_abortio(mut cpu, mut bus) },
+        TRAP_INPUT_BEGINIO | TRAP_KBD_BEGINIO | TRAP_GAMEPORT_BEGINIO => { input_beginio(mut cpu, mut bus) },
+        TRAP_TIMER_BEGINIO => { timer_beginio(mut cpu, mut bus) },
+        TRAP_TIMER_ABORTIO => { timer_abortio(mut cpu, mut bus) },
+        TRAP_TIMER_ADDTIME => {
+            timer_add_time(mut bus, cpu.a[0u64], cpu.a[1u64])
+            12u32
+        },
+        TRAP_TIMER_SUBTIME => {
+            timer_sub_time(mut bus, cpu.a[0u64], cpu.a[1u64])
+            12u32
+        },
+        TRAP_TIMER_CMPTIME => {
+            cpu.d[0u64] = timer_cmp_time(mut bus, cpu.a[0u64], cpu.a[1u64])
+            12u32
+        },
+        TRAP_TIMER_READECLK => {
+            timer_read_eclock(mut cpu, mut bus)
+            12u32
+        },
+        TRAP_TIMER_GETSYSTIME => {
+            timer_get_systime(mut bus, cpu.a[0u64])
+            12u32
+        },
+        _ => { 0u32 },
+    }
+}

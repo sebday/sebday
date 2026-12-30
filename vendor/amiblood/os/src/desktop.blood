@@ -1,0 +1,1385 @@
+namespace amigabos
+
+// Authentic Amiga Workbench 3.1 Intuition Desktop, Backdrop Window, Window Manager,
+// Strict RMB Menu Bar, MultiView Reader, AmigaShell, and Prefs (640x256 PAL HiRes).
+
+// Window kinds
+pub const WIN_DRAWER: u8 = 0u8
+pub const WIN_TEXT: u8 = 1u8
+pub const WIN_SHELL: u8 = 2u8
+pub const WIN_PREFS: u8 = 3u8
+pub const WIN_ABOUT_REQ: u8 = 4u8
+
+// Display shaders (shared with host)
+pub const SHADER_SHARP: u8 = 0u8
+pub const SHADER_CRT: u8 = 1u8
+pub const SHADER_HD: u8 = 2u8
+
+// ROM backends for emulated A1200 screen
+pub const ROM_BLOODKICK: u8 = 0u8
+pub const ROM_KICK31: u8 = 1u8
+
+// Typed host actions emitted by amigabos
+pub enum OsAction {
+    None
+    OpenShed
+    BootAdf(u8)         // >=1 real Amiga ADF game index
+    OpenReader(str)     // clean HTML reader URL for a blog post
+    SetShader(u8)
+    SetRom(u8)          // 0=BloodKick 40.68, 1=Kickstart 3.1
+    SetMuted(bool)
+    FloppyClick
+    ColdBoot
+    FlipScreen
+}
+
+pub struct DeskIcon {
+    pub x: i32,
+    pub y: i32,
+    pub kind: u8,
+    pub label: str,
+    pub volume: str,    // Volume opened on double-click (if drawer/disk)
+    pub app_id: u8,     // Or app launched on double-click
+    pub selected: bool,
+}
+
+pub struct Window {
+    pub id: u32,
+    pub kind: u8,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub saved_x: i32,
+    pub saved_y: i32,
+    pub saved_w: i32,
+    pub saved_h: i32,
+    pub maximized: bool,
+    pub title: str,
+    pub volume: str,        // WIN_DRAWER
+    pub slug: str,          // WIN_TEXT
+    pub raw_text: str,      // WIN_TEXT original text for re-wrapping on maximize/restore
+    pub lines: Vec<str>,    // WIN_TEXT / WIN_SHELL wrapped lines
+    pub scroll: i32,
+    pub selected_item: i32, // WIN_DRAWER selected entry index (-1 = none)
+    pub open: bool,
+}
+
+pub struct AmigaBos {
+    pub fb: Vec<u32>,
+    pub vfs: Vfs,
+    pub icons: Vec<DeskIcon>,
+    pub windows: Vec<Window>,
+    pub next_win_id: u32,
+    pub active_win: u32,
+    pub palette_id: u8,
+    pub shader_id: u8,
+    pub rom_id: u8,
+    pub muted: bool,
+
+    // Boot animation (0..75 frames = 1.5s at 50 Hz)
+    pub boot_frame: u64,
+    pub booted: bool,
+
+    // Pointer & interaction state (640x256 PAL HiRes coordinates)
+    pub mx: i32,
+    pub my: i32,
+    pub lmb: bool,
+    pub rmb: bool,
+    pub tick: u64,
+    pub last_click_tick: u64,
+    pub last_click_target: i32,  // >=0 desktop icon, <=-100 drawer item
+    pub drag_win: u32,
+    pub drag_icon: i32,
+    pub drag_ox: i32,
+    pub drag_oy: i32,
+
+    // Strict Right-Click-Hold Workbench Menu Bar
+    pub menu_open: bool,
+    pub menu_col: i32,   // 0=Workbench, 1=Window, 2=Tools, 3=Display
+    pub menu_row: i32,   // hovered item inside dropdown
+
+    // AmigaDOS Shell state
+    pub shell_cwd: str,
+    pub shell_input: str,
+
+    // Pending actions for host (SDL2 or blood-web)
+    pub actions: Vec<OsAction>,
+}
+
+fn lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..s.len() {
+        let c = s.byte(i)
+        if c >= 65u8 && c <= 90u8 {
+            out.push_byte(c + 32u8)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed => s.clone() }
+}
+
+fn trim_str(s: str) -> str {
+    let lo: u64 = 0u64
+    let hi: u64 = s.len()
+    while lo < hi && (s.byte(lo) == 32u8 || s.byte(lo) == 9u8) { lo += 1u64 }
+    while hi > lo && (s.byte(hi - 1u64) == 32u8 || s.byte(hi - 1u64) == 9u8) { hi -= 1u64 }
+    s[lo..hi].clone()
+}
+
+fn wrap_text(text: str, max_cols: u64) -> Vec<str> {
+    let cols = if max_cols < 12u64 { 12u64 } else { max_cols }
+    let out: Vec<str> = []
+    let line = std.bytes.Bytes.new()
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if b == 13u8 { continue }
+        if b == 10u8 {
+            let s = try { line.to_str()? } catch { std.Malformed => "" }
+            out.push(s)
+            line.clear()
+        } else {
+            line.push_byte(b)
+            if line.len() > cols {
+                let s = try { line.to_str()? } catch { std.Malformed => "" }
+                let cut = cols
+                let sp = cols
+                while sp > 0u64 {
+                    if s.byte(sp) == 32u8 {
+                        cut = sp
+                        break
+                    }
+                    sp -= 1u64
+                }
+                if cut < cols && cut > 0u64 {
+                    out.push(s[0u64..cut].clone())
+                    let rest = s[cut + 1u64..s.len()].clone()
+                    line.clear()
+                    for r in 0u64..rest.len() {
+                        line.push_byte(rest.byte(r))
+                    }
+                } else {
+                    out.push(s[0u64..cols].clone())
+                    let rest = s[cols..s.len()].clone()
+                    line.clear()
+                    for r in 0u64..rest.len() {
+                        line.push_byte(rest.byte(r))
+                    }
+                }
+            }
+        }
+    }
+    if line.len() > 0u64 {
+        let s = try { line.to_str()? } catch { std.Malformed => "" }
+        out.push(s)
+    }
+    if out.len() == 0u64 { out.push("") }
+    out
+}
+
+fn format_commas(n: u64) -> str {
+    let s = "${n}"
+    let len = s.len()
+    if len <= 3u64 { return s }
+    let b = std.bytes.Bytes.new()
+    for i in 0u64..len {
+        let rem = len - i
+        if i > 0u64 && (rem % 3u64) == 0u64 {
+            b.push_byte(44u8)
+        }
+        b.push_byte(s.byte(i))
+    }
+    try { b.to_str()? } catch { std.Malformed => s }
+}
+
+// Authentic BloodBench 3.1b desktop icon arrangement inside the backdrop window:
+// Column 0 (left): Ram Disk, BloodBench (SYS:), Posts
+// Columns 1..4: Real Amiga games populated from disk
+fn default_desktop_icons(vfs: Vfs) -> Vec<DeskIcon> {
+    let icons: Vec<DeskIcon> = []
+    // Column 0: Classic Amiga left column (x = 26)
+    icons.push(DeskIcon { x: 26i32, y: 28i32,  kind: ICON_RAM,    label: "Ram Disk",   volume: "RAM:",   app_id: APP_NONE, selected: false })
+    icons.push(DeskIcon { x: 26i32, y: 70i32,  kind: ICON_DISK,   label: "BloodBench", volume: "SYS:",   app_id: APP_NONE, selected: false })
+    icons.push(DeskIcon { x: 26i32, y: 112i32, kind: ICON_DRAWER, label: "Posts",      volume: "Posts:", app_id: APP_NONE, selected: false })
+
+    // Columns 1..4: Real Amiga games (filled column-by-column like WB 3.1 .backdrop!)
+    let slot: i32 = 0i32
+    for i in 0u64..vfs.entries.len() {
+        let e = vfs.entries[i]
+        if e.volume == "Games:" && e.kind == ENTRY_APP {
+            let col = slot / 5i32
+            let row = slot % 5i32
+            if col < 4i32 {
+                let ix = 148i32 + col * 120i32
+                let iy = 28i32 + row * 42i32
+                let lbl = if e.name.len() > 14u64 { e.name[0u64..14u64].clone() } else { e.name.clone() }
+                icons.push(DeskIcon {
+                    x: ix, y: iy, kind: e.icon, label: lbl,
+                    volume: "", app_id: e.app_id, selected: false,
+                })
+                slot += 1i32
+            }
+        }
+    }
+    icons
+}
+
+pub fn AmigaBos.new() -> AmigaBos {
+    let vfs = Vfs.new()
+    let icons = default_desktop_icons(vfs)
+    AmigaBos {
+        fb: Vec.filled<u32>(OS_W * OS_H, 0xFFAAAAAAu32),
+        vfs: move vfs,
+        icons: move icons,
+        windows: [],
+        next_win_id: 1u32,
+        active_win: 0u32,
+        palette_id: PAL_WB31,
+        shader_id: SHADER_SHARP,
+        rom_id: ROM_BLOODKICK,
+        muted: false,
+        boot_frame: 0u64,
+        booted: false,
+        mx: 320i32,
+        my: 128i32,
+        lmb: false,
+        rmb: false,
+        tick: 0u64,
+        last_click_tick: 0u64,
+        last_click_target: -1i32,
+        drag_win: 0u32,
+        drag_icon: -1i32,
+        drag_ox: 0i32,
+        drag_oy: 0i32,
+        menu_open: false,
+        menu_col: 0i32,
+        menu_row: -1i32,
+        shell_cwd: "RAM:",
+        shell_input: "",
+        actions: [],
+    }
+}
+
+/// Call after populating real games via `os.vfs.add_adf_game(...)` to lay them out on the Workbench.
+pub fn AmigaBos.refresh_desktop_icons(mut os: AmigaBos) {
+    os.icons = default_desktop_icons(os.vfs)
+}
+
+pub fn AmigaBos.skip_boot(mut os: AmigaBos) {
+    os.boot_frame = 80u64
+    os.booted = true
+}
+
+pub fn AmigaBos.cold_boot(mut os: AmigaBos) {
+    os.boot_frame = 0u64
+    os.booted = false
+    os.menu_open = false
+    os.actions.push(.ColdBoot)
+}
+
+pub fn AmigaBos.take_actions(mut os: AmigaBos) -> Vec<OsAction> {
+    let out: Vec<OsAction> = []
+    for i in 0u64..os.actions.len() {
+        out.push(os.actions[i].clone())
+    }
+    os.actions.clear()
+    out
+}
+
+pub fn AmigaBos.step(mut os: AmigaBos) {
+    os.tick += 1u64
+    if !os.booted {
+        os.boot_frame += 1u64
+        if os.boot_frame == 42u64 || os.boot_frame == 60u64 {
+            os.actions.push(.FloppyClick)
+        }
+        if os.boot_frame >= 75u64 {
+            os.booted = true
+        }
+    }
+}
+
+fn clone_window(w: Window) -> Window {
+    let ls: Vec<str> = []
+    for i in 0u64..w.lines.len() {
+        ls.push(w.lines[i].clone())
+    }
+    Window {
+        id: w.id, kind: w.kind, x: w.x, y: w.y, w: w.w, h: w.h,
+        saved_x: w.saved_x, saved_y: w.saved_y, saved_w: w.saved_w, saved_h: w.saved_h,
+        maximized: w.maximized,
+        title: w.title.clone(), volume: w.volume.clone(), slug: w.slug.clone(),
+        raw_text: w.raw_text.clone(),
+        lines: move ls, scroll: w.scroll, selected_item: w.selected_item, open: w.open,
+    }
+}
+
+fn AmigaBos.toggle_maximize_window(mut os: AmigaBos, id: u32) {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].id != id { continue }
+        if os.windows[i].maximized {
+            os.windows[i].x = os.windows[i].saved_x
+            os.windows[i].y = os.windows[i].saved_y
+            os.windows[i].w = os.windows[i].saved_w
+            os.windows[i].h = os.windows[i].saved_h
+            os.windows[i].maximized = false
+        } else {
+            os.windows[i].saved_x = os.windows[i].x
+            os.windows[i].saved_y = os.windows[i].y
+            os.windows[i].saved_w = os.windows[i].w
+            os.windows[i].saved_h = os.windows[i].h
+            os.windows[i].x = 1i32
+            os.windows[i].y = TOPBAR_H
+            os.windows[i].w = OS_W.to_i32() - 2i32
+            os.windows[i].h = OS_H.to_i32() - TOPBAR_H
+            os.windows[i].maximized = true
+        }
+        if os.windows[i].kind == WIN_TEXT {
+            let cols = ((os.windows[i].w - 28i32) / 8i32).to_u64()
+            os.windows[i].lines = wrap_text(os.windows[i].raw_text.clone(), cols)
+            let vis = (os.windows[i].h - 26i32) / 9i32
+            let max_s = os.windows[i].lines.len().to_i32() - vis
+            let lim = if max_s > 0i32 { max_s } else { 0i32 }
+            if os.windows[i].scroll > lim {
+                os.windows[i].scroll = lim
+            }
+        }
+        return
+    }
+}
+
+fn AmigaBos.bring_to_front(mut os: AmigaBos, id: u32) {
+    let idx: i32 = -1i32
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].id == id {
+            idx = i.to_i32()
+        }
+    }
+    if idx < 0i32 { return }
+    let u = idx.to_u64()
+    if u + 1u64 < os.windows.len() {
+        let win = clone_window(os.windows[u])
+        let out: Vec<Window> = []
+        for i in 0u64..os.windows.len() {
+            if i != u {
+                out.push(clone_window(os.windows[i]))
+            }
+        }
+        out.push(move win)
+        os.windows = move out
+    }
+    os.active_win = id
+}
+
+fn AmigaBos.close_window(mut os: AmigaBos, id: u32) {
+    let out: Vec<Window> = []
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].id != id {
+            out.push(clone_window(os.windows[i]))
+        }
+    }
+    os.windows = move out
+    if os.active_win == id {
+        os.active_win = if os.windows.len() > 0u64 {
+            os.windows[os.windows.len() - 1u64].id
+        } else {
+            0u32
+        }
+    }
+}
+
+pub fn AmigaBos.open_drawer(mut os: AmigaBos, volume: str, x: i32, y: i32, w: i32, h: i32) {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_DRAWER && os.windows[i].volume == volume {
+            let id = os.windows[i].id
+            os.bring_to_front(id)
+            return
+        }
+    }
+    let id = os.next_win_id
+    os.next_win_id += 1u32
+    os.windows.push(Window {
+        id, kind: WIN_DRAWER, x, y, w, h,
+        saved_x: x, saved_y: y, saved_w: w, saved_h: h, maximized: false,
+        title: volume.clone(),
+        volume: volume.clone(),
+        slug: "",
+        raw_text: "",
+        lines: [],
+        scroll: 0i32,
+        selected_item: -1i32,
+        open: true,
+    })
+    os.active_win = id
+}
+
+pub fn AmigaBos.open_text(mut os: AmigaBos, title: str, slug: str, content: str) {
+    let id = os.next_win_id
+    os.next_win_id += 1u32
+    let off = ((id % 4u32) * 12u32).to_i32()
+    let wx = 72i32 + off
+    let wy = 26i32 + off
+    let w = 476i32
+    let h = 188i32
+    let cols = ((w - 28i32) / 8i32).to_u64()
+    let lines = wrap_text(content.clone(), cols)
+    os.windows.push(Window {
+        id, kind: WIN_TEXT,
+        x: wx, y: wy, w, h,
+        saved_x: wx, saved_y: wy, saved_w: w, saved_h: h, maximized: false,
+        title: "MultiView: ${title}",
+        volume: "",
+        slug: slug.clone(),
+        raw_text: content.clone(),
+        lines: move lines,
+        scroll: 0i32,
+        selected_item: -1i32,
+        open: true,
+    })
+    os.active_win = id
+}
+
+pub fn AmigaBos.open_shell(mut os: AmigaBos, x: i32, y: i32) {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_SHELL {
+            let id = os.windows[i].id
+            os.bring_to_front(id)
+            return
+        }
+    }
+    let id = os.next_win_id
+    os.next_win_id += 1u32
+    let lines: Vec<str> = [
+        "New Shell process 1",
+        "BloodBench 3.1b (BloodKick 40.68) - type 'help' or 'run <game>'",
+    ]
+    os.windows.push(Window {
+        id, kind: WIN_SHELL, x, y, w: 468i32, h: 146i32,
+        saved_x: x, saved_y: y, saved_w: 468i32, saved_h: 146i32, maximized: false,
+        title: "AmigaShell",
+        volume: "",
+        slug: "",
+        raw_text: "",
+        lines: move lines,
+        scroll: 0i32,
+        selected_item: -1i32,
+        open: true,
+    })
+    os.active_win = id
+}
+
+pub fn AmigaBos.open_prefs(mut os: AmigaBos) {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_PREFS {
+            let id = os.windows[i].id
+            os.bring_to_front(id)
+            return
+        }
+    }
+    let id = os.next_win_id
+    os.next_win_id += 1u32
+    os.windows.push(Window {
+        id, kind: WIN_PREFS, x: 132i32, y: 40i32, w: 368i32, h: 164i32,
+        saved_x: 132i32, saved_y: 40i32, saved_w: 368i32, saved_h: 164i32, maximized: false,
+        title: "BloodBench Preferences",
+        volume: "",
+        slug: "",
+        raw_text: "",
+        lines: [],
+        scroll: 0i32,
+        selected_item: -1i32,
+        open: true,
+    })
+    os.active_win = id
+}
+
+pub fn AmigaBos.open_about_req(mut os: AmigaBos) {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_ABOUT_REQ {
+            let id = os.windows[i].id
+            os.bring_to_front(id)
+            return
+        }
+    }
+    let id = os.next_win_id
+    os.next_win_id += 1u32
+    os.windows.push(Window {
+        id, kind: WIN_ABOUT_REQ, x: 136i32, y: 66i32, w: 368i32, h: 112i32,
+        saved_x: 136i32, saved_y: 66i32, saved_w: 368i32, saved_h: 112i32, maximized: false,
+        title: "About",
+        volume: "",
+        slug: "",
+        raw_text: "",
+        lines: [],
+        scroll: 0i32,
+        selected_item: -1i32,
+        open: true,
+    })
+    os.active_win = id
+}
+
+fn AmigaBos.launch_app(mut os: AmigaBos, app_id: u8) {
+    if app_id == APP_SHELL {
+        os.open_shell(86i32, 84i32)
+    } else if app_id == APP_PREFS {
+        os.open_prefs()
+    } else if app_id == APP_SHED {
+        os.actions.push(.OpenShed)
+    } else if app_id == APP_ABOUT {
+        os.open_text("About AmiBench", "", default_amibench_text())
+    } else if app_id >= APP_ADF_BASE {
+        os.actions.push(.BootAdf(app_id - APP_ADF_BASE))
+    }
+}
+
+fn AmigaBos.shell_println(mut os: AmigaBos, line: str) {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_SHELL {
+            let wrapped = wrap_text(line, 52u64)
+            for j in 0u64..wrapped.len() {
+                os.windows[i].lines.push(wrapped[j].clone())
+            }
+            let n = os.windows[i].lines.len().to_i32()
+            let vis = (os.windows[i].h - 26i32) / 9i32
+            os.windows[i].scroll = if n + 1i32 > vis { n + 1i32 - vis } else { 0i32 }
+        }
+    }
+}
+
+fn split_first_word(s: str) -> (str, str) {
+    let t = trim_str(s)
+    for i in 0u64..t.len() {
+        if t.byte(i) == 32u8 || t.byte(i) == 9u8 {
+            return (t[0u64..i].clone(), trim_str(t[i + 1u64..t.len()].clone()))
+        }
+    }
+    (t, "")
+}
+
+fn split_vol_name(arg: str, default_vol: str) -> (str, str) {
+    for i in 0u64..arg.len() {
+        if arg.byte(i) == 58u8 {
+            let vol = arg[0u64..i + 1u64].clone()
+            let rest = arg[i + 1u64..arg.len()].clone()
+            let low = lower_str(vol)
+            let norm = if low == "ram:" { "RAM:" }
+                else if low == "sys:" { "SYS:" }
+                else if low == "posts:" { "Posts:" }
+                else if low == "games:" { "Games:" }
+                else { vol }
+            return (norm, rest)
+        }
+    }
+    (default_vol.clone(), arg.clone())
+}
+
+pub fn AmigaBos.exec_shell_cmd(mut os: AmigaBos, raw: str) {
+    let prompt = "1.${os.shell_cwd}> ${raw}"
+    os.shell_println(prompt)
+    let (cmd_raw, rest) = split_first_word(raw)
+    let cmd = lower_str(cmd_raw)
+    if cmd.len() == 0u64 { return }
+
+    if cmd == "help" || cmd == "?" {
+        os.shell_println("dir, list, cd, type, echo, makedir, delete, avail,")
+        os.shell_println("cpu, version, info, clear, run <game>, games,")
+        os.shell_println("rom [bloodkick|kick31], demo, about, prefs, reboot")
+    } else if cmd == "clear" || cmd == "cls" {
+        for i in 0u64..os.windows.len() {
+            if os.windows[i].kind == WIN_SHELL {
+                os.windows[i].lines.clear()
+                os.windows[i].scroll = 0i32
+            }
+        }
+    } else if cmd == "version" {
+        os.shell_println("BloodKick 40.68, BloodBench release 3.1b (Blood)")
+    } else if cmd == "cpu" {
+        os.shell_println("System: 68EC020 AGA Lisa / Paula 4ch (amiblood)")
+    } else if cmd == "avail" {
+        let ram_used = os.vfs.ram_used_bytes()
+        let fast_free = 8388608u64 - ram_used
+        os.shell_println("Type  Available    In-Use   Maximum")
+        os.shell_println("chip    1966080    131072   2097152")
+        os.shell_println("fast    ${fast_free}      ${ram_used}   8388608")
+    } else if cmd == "info" {
+        os.shell_println("Mounted disks: SYS:  Posts:  Games:  RAM:")
+    } else if cmd == "cd" {
+        if rest.len() == 0u64 {
+            os.shell_println(os.shell_cwd)
+        } else {
+            let (vol, _) = split_vol_name(rest, os.shell_cwd)
+            os.shell_cwd = vol
+        }
+    } else if cmd == "dir" || cmd == "list" || cmd == "ls" {
+        let target_vol = if rest.len() > 0u64 {
+            let (v, _) = split_vol_name(rest, os.shell_cwd)
+            v
+        } else {
+            os.shell_cwd.clone()
+        }
+        os.shell_println("Directory of ${target_vol}")
+        let count: u64 = 0u64
+        for i in 0u64..os.vfs.entries.len() {
+            let e = os.vfs.entries[i]
+            if e.volume == target_vol {
+                let tag = if e.kind == ENTRY_DIR { " (dir)" }
+                    else if e.kind == ENTRY_APP { " [tool]" }
+                    else { " (${e.content.len()} B)" }
+                os.shell_println("  ${e.name}${tag}")
+                count += 1u64
+            }
+        }
+        if count == 0u64 {
+            os.shell_println("  (empty)")
+        }
+    } else if cmd == "type" || cmd == "cat" {
+        if rest.len() == 0u64 {
+            os.shell_println("Usage: type [VOL:]filename")
+        } else {
+            let (vol, name) = split_vol_name(rest, os.shell_cwd)
+            match os.vfs.find(vol, name) {
+                .Some(idx) => {
+                    let body = os.vfs.entries[idx].content.clone()
+                    let ls = wrap_text(body, 52u64)
+                    let max_show = if ls.len() > 10u64 { 10u64 } else { ls.len() }
+                    for j in 0u64..max_show {
+                        os.shell_println(ls[j])
+                    }
+                    if ls.len() > max_show {
+                        os.shell_println("... (open in MultiView to read all ${ls.len()} lines)")
+                    }
+                },
+                .None => os.shell_println("Can't open ${vol}${name}"),
+            }
+        }
+    } else if cmd == "echo" {
+        let redir: i32 = -1i32
+        for i in 0u64..rest.len() {
+            if rest.byte(i) == 62u8 {
+                redir = i.to_i32()
+                break
+            }
+        }
+        if redir >= 0i32 {
+            let txt = trim_str(rest[0u64..redir.to_u64()].clone())
+            let dst = trim_str(rest[redir.to_u64() + 1u64..rest.len()].clone())
+            let (_, fname) = split_vol_name(dst, "RAM:")
+            if fname.len() > 0u64 {
+                os.vfs.write_ram_file(fname.clone(), "${txt}\n")
+                os.shell_println("Wrote RAM:${fname}")
+            }
+        } else {
+            os.shell_println(rest)
+        }
+    } else if cmd == "makedir" || cmd == "mkdir" {
+        if rest.len() == 0u64 {
+            os.shell_println("Usage: makedir name")
+        } else {
+            let (_, dname) = split_vol_name(rest, "RAM:")
+            if os.vfs.make_ram_dir(dname.clone()) {
+                os.shell_println("Created RAM:${dname}")
+            } else {
+                os.shell_println("Already exists: RAM:${dname}")
+            }
+        }
+    } else if cmd == "delete" || cmd == "rm" {
+        let (_, fname) = split_vol_name(rest, "RAM:")
+        if os.vfs.delete_ram(fname.clone()) {
+            os.shell_println("Deleted RAM:${fname}")
+        } else {
+            os.shell_println("Not found in RAM: ${fname}")
+        }
+    } else if cmd == "about" {
+        os.launch_app(APP_ABOUT)
+    } else if cmd == "prefs" {
+        os.launch_app(APP_PREFS)
+    } else if cmd == "shed" || cmd == "3dshed" {
+        os.launch_app(APP_SHED)
+    } else if cmd == "games" {
+        os.open_drawer("Games:", 84i32, 34i32, 464i32, 174i32)
+    } else if cmd == "rom" {
+        let arg = lower_str(rest)
+        if arg == "bloodkick" || arg == "bk" {
+            os.rom_id = ROM_BLOODKICK
+            os.actions.push(.SetRom(ROM_BLOODKICK))
+            os.shell_println("ROM: BloodKick 40.68 (pure Blood)")
+        } else if arg == "kick31" || arg == "kickstart" || arg == "3.1" {
+            os.rom_id = ROM_KICK31
+            os.actions.push(.SetRom(ROM_KICK31))
+            os.shell_println("ROM: Kickstart 3.1 (kick40068.A1200)")
+        } else {
+            let cur = if os.rom_id == ROM_BLOODKICK { "BloodKick 40.68" } else { "Kickstart 3.1" }
+            os.shell_println("Current ROM: ${cur} (rom bloodkick | rom kick31)")
+        }
+    } else if cmd == "run" || cmd == "boot" {
+        let q = lower_str(rest)
+        if q.len() == 0u64 {
+            os.shell_println("Usage: run <game name> (see: dir Games:)")
+        } else {
+            let launched = false
+            for i in 0u64..os.vfs.entries.len() {
+                let e = os.vfs.entries[i]
+                if e.volume == "Games:" && e.app_id >= APP_ADF_BASE && lower_str(e.name).contains(q) {
+                    os.shell_println("Booting ${e.name}...")
+                    os.launch_app(e.app_id)
+                    launched = true
+                    break
+                }
+            }
+            if !launched {
+                os.shell_println("No game matching '${rest}' in Games:")
+            }
+        }
+    } else if cmd == "reboot" {
+        os.cold_boot()
+    } else {
+        os.shell_println("Unknown command '${cmd_raw}' (try 'help')")
+    }
+}
+
+// --- Strict Right-Click-Hold Workbench 3.1 Menu Bar ---
+fn menu_title(col: i32) -> str {
+    match col {
+        0i32 => "BloodBench",
+        1i32 => "Window",
+        2i32 => "Tools",
+        _ => "Display",
+    }
+}
+
+fn menu_col_x(col: i32) -> i32 {
+    match col {
+        0i32 => 10i32,
+        1i32 => 102i32,
+        2i32 => 168i32,
+        _ => 224i32,
+    }
+}
+
+fn menu_item_count(col: i32) -> i32 {
+    match col {
+        0i32 => 4i32,
+        1i32 => 4i32,
+        2i32 => 2i32,
+        _ => 6i32,
+    }
+}
+
+fn menu_item_label(col: i32, row: i32, os: AmigaBos) -> str {
+    if col == 0i32 {
+        match row {
+            0i32 => "Execute Command...",
+            1i32 => "Clean Up",
+            2i32 => "Reboot A1200",
+            _ => "About...",
+        }
+    } else if col == 1i32 {
+        match row {
+            0i32 => "Close",
+            1i32 => "Open Ram Disk",
+            2i32 => "Open Posts",
+            _ => "Open Games",
+        }
+    } else if col == 2i32 {
+        match row {
+            0i32 => "AmigaShell",
+            _ => "Preferences",
+        }
+    } else {
+        match row {
+            0i32 => if os.shader_id == SHADER_CRT { "* 1084S CRT" } else { "  1084S CRT" },
+            1i32 => if os.shader_id == SHADER_SHARP { "* Sharp Integer" } else { "  Sharp Integer" },
+            2i32 => if os.shader_id == SHADER_HD { "* Smooth HD" } else { "  Smooth HD" },
+            3i32 => if os.palette_id == PAL_MAGICWB { "* MagicWB Palette" } else { "* WB 3.1 Palette" },
+            4i32 => if os.rom_id == ROM_BLOODKICK { "* ROM: BloodKick" } else { "* ROM: Kick 3.1" },
+            _ => if os.muted { "* Audio: Muted" } else { "  Audio: On" },
+        }
+    }
+}
+
+fn AmigaBos.exec_menu_item(mut os: AmigaBos, col: i32, row: i32) {
+    if col == 0i32 {
+        if row == 0i32 { os.open_shell(86i32, 84i32) }
+        else if row == 1i32 { os.refresh_desktop_icons() }
+        else if row == 2i32 { os.cold_boot() }
+        else if row == 3i32 { os.open_about_req() }
+    } else if col == 1i32 {
+        if row == 0i32 { if os.active_win != 0u32 { os.close_window(os.active_win) } }
+        else if row == 1i32 { os.open_drawer("RAM:", 92i32, 42i32, 390i32, 146i32) }
+        else if row == 2i32 { os.open_drawer("Posts:", 80i32, 34i32, 440i32, 174i32) }
+        else if row == 3i32 { os.open_drawer("Games:", 84i32, 34i32, 464i32, 174i32) }
+    } else if col == 2i32 {
+        if row == 0i32 { os.open_shell(86i32, 84i32) }
+        else if row == 1i32 { os.open_prefs() }
+    } else if col == 3i32 {
+        if row == 0i32 { os.shader_id = SHADER_CRT; os.actions.push(.SetShader(SHADER_CRT)) }
+        else if row == 1i32 { os.shader_id = SHADER_SHARP; os.actions.push(.SetShader(SHADER_SHARP)) }
+        else if row == 2i32 { os.shader_id = SHADER_HD; os.actions.push(.SetShader(SHADER_HD)) }
+        else if row == 3i32 { os.palette_id = if os.palette_id == PAL_WB31 { PAL_MAGICWB } else { PAL_WB31 } }
+        else if row == 4i32 {
+            os.rom_id = if os.rom_id == ROM_BLOODKICK { ROM_KICK31 } else { ROM_BLOODKICK }
+            os.actions.push(.SetRom(os.rom_id))
+        }
+        else if row == 5i32 { os.muted = !os.muted; os.actions.push(.SetMuted(os.muted)) }
+    }
+}
+
+fn AmigaBos.update_menu_hover(mut os: AmigaBos) {
+    if !os.menu_open { return }
+    if os.my < TOPBAR_H {
+        if os.mx < 96i32 { os.menu_col = 0i32 }
+        else if os.mx < 162i32 { os.menu_col = 1i32 }
+        else if os.mx < 218i32 { os.menu_col = 2i32 }
+        else if os.mx < 306i32 { os.menu_col = 3i32 }
+        os.menu_row = -1i32
+    } else {
+        let bx = menu_col_x(os.menu_col)
+        let bw = 160i32
+        let cnt = menu_item_count(os.menu_col)
+        let row = (os.my - TOPBAR_H - 2i32) / 10i32
+        if os.mx >= bx && os.mx < bx + bw && row >= 0i32 && row < cnt {
+            os.menu_row = row
+        } else {
+            os.menu_row = -1i32
+        }
+    }
+}
+
+// --- Input Handlers ---
+pub fn AmigaBos.on_pointer_move(mut os: AmigaBos, x: i32, y: i32) {
+    os.mx = if x < 0i32 { 0i32 } else if x >= OS_W.to_i32() { OS_W.to_i32() - 1i32 } else { x }
+    os.my = if y < 0i32 { 0i32 } else if y >= OS_H.to_i32() { OS_H.to_i32() - 1i32 } else { y }
+
+    if os.menu_open {
+        os.update_menu_hover()
+        return
+    }
+    if os.drag_win != 0u32 {
+        for i in 0u64..os.windows.len() {
+            if os.windows[i].id == os.drag_win {
+                let nx = os.mx - os.drag_ox
+                let ny = os.my - os.drag_oy
+                os.windows[i].x = if nx < 2i32 { 2i32 } else if nx > 560i32 { 560i32 } else { nx }
+                os.windows[i].y = if ny < TOPBAR_H + WIN_TITLE_H { TOPBAR_H + WIN_TITLE_H } else if ny > 230i32 { 230i32 } else { ny }
+            }
+        }
+    } else if os.drag_icon >= 0i32 {
+        let idx = os.drag_icon.to_u64()
+        if idx < os.icons.len() {
+            let nx = os.mx - os.drag_ox
+            let ny = os.my - os.drag_oy
+            os.icons[idx].x = if nx < 6i32 { 6i32 } else if nx > 572i32 { 572i32 } else { nx }
+            os.icons[idx].y = if ny < 25i32 { 25i32 } else if ny > 212i32 { 212i32 } else { ny }
+        }
+    }
+}
+
+pub fn AmigaBos.on_pointer_down(mut os: AmigaBos, x: i32, y: i32, button: u8) {
+    os.on_pointer_move(x, y)
+
+    if !os.booted {
+        os.skip_boot()
+        return
+    }
+
+    // Strict Amiga Right-Click Hold opens top Workbench menu bar!
+    if button == 2u8 {
+        os.rmb = true
+        os.menu_open = true
+        os.update_menu_hover()
+        return
+    }
+
+    if button != 0u8 { return }
+    os.lmb = true
+
+    // Top-right screen-depth gadget on Workbench screen bar (classic Intuition screen flip!)
+    if os.my < TOPBAR_H && os.mx >= 616i32 {
+        os.actions.push(.FlipScreen)
+        return
+    }
+
+    // Hit-test child windows top-to-bottom
+    let wi = os.windows.len()
+    while wi > 0u64 {
+        wi -= 1u64
+        let win = clone_window(os.windows[wi])
+        if os.mx >= win.x && os.mx < win.x + win.w && os.my >= win.y && os.my < win.y + win.h {
+            let wid = win.id
+            os.bring_to_front(wid)
+
+            // Titlebar hit (close gadget / zoom gadget / depth gadget / double-click maximize / drag)
+            if os.my < win.y + WIN_TITLE_H {
+                if os.mx < win.x + 20i32 {
+                    os.close_window(wid)
+                    return
+                }
+                if os.mx >= win.x + win.w - 23i32 {
+                    if os.windows.len() > 1u64 {
+                        let back = clone_window(os.windows[os.windows.len() - 1u64])
+                        let reord: Vec<Window> = [move back]
+                        for j in 0u64..(os.windows.len() - 1u64) {
+                            reord.push(clone_window(os.windows[j]))
+                        }
+                        os.windows = move reord
+                        os.active_win = os.windows[os.windows.len() - 1u64].id
+                    }
+                    return
+                }
+                if os.mx >= win.x + win.w - 43i32 {
+                    os.toggle_maximize_window(wid)
+                    return
+                }
+                let title_target = -10000i32 - wid.to_i32()
+                let is_dbl = os.last_click_target == title_target && (os.tick - os.last_click_tick) < 26u64
+                os.last_click_target = title_target
+                os.last_click_tick = os.tick
+                if is_dbl {
+                    os.last_click_target = -1i32
+                    os.toggle_maximize_window(wid)
+                    return
+                }
+                if !win.maximized {
+                    os.drag_win = wid
+                    os.drag_ox = os.mx - win.x
+                    os.drag_oy = os.my - win.y
+                }
+                return
+            }
+
+            // Right scrollbar hit
+            if os.mx >= win.x + win.w - 19i32 {
+                let top_i = os.windows.len() - 1u64
+                let mid_y = win.y + WIN_TITLE_H + (win.h - 20i32) / 2i32
+                if os.my < mid_y {
+                    let ns = os.windows[top_i].scroll - 3i32
+                    os.windows[top_i].scroll = if ns < 0i32 { 0i32 } else { ns }
+                } else {
+                    os.windows[top_i].scroll += 3i32
+                }
+                return
+            }
+
+            // Client area interactions by window kind
+            if win.kind == WIN_DRAWER {
+                os.click_drawer_item(win)
+            } else if win.kind == WIN_PREFS {
+                os.click_prefs(win)
+            } else if win.kind == WIN_ABOUT_REQ {
+                if os.my >= win.y + win.h - 24i32 {
+                    os.close_window(wid)
+                }
+            }
+            return
+        }
+    }
+
+    // Clicked backdrop Workbench window -> deactivate child windows
+    os.active_win = 0u32
+
+    // Hit-test desktop icons on the Workbench
+    let hit_icon: i32 = -1i32
+    for i in 0u64..os.icons.len() {
+        let ic = os.icons[i]
+        if os.mx >= ic.x - 16i32 && os.mx < ic.x + 60i32 && os.my >= ic.y && os.my < ic.y + 36i32 {
+            hit_icon = i.to_i32()
+        }
+    }
+    for i in 0u64..os.icons.len() {
+        os.icons[i].selected = i.to_i32() == hit_icon
+    }
+    if hit_icon >= 0i32 {
+        let is_dbl = os.last_click_target == hit_icon && (os.tick - os.last_click_tick) < 26u64
+        os.last_click_target = hit_icon
+        os.last_click_tick = os.tick
+        if is_dbl {
+            let ic = os.icons[hit_icon.to_u64()]
+            if ic.volume.len() > 0u64 {
+                let dw = if ic.volume == "Games:" { 464i32 } else if ic.volume == "Posts:" { 440i32 } else { 390i32 }
+                let dh = if ic.volume == "Games:" { 174i32 } else if ic.volume == "Posts:" { 174i32 } else { 146i32 }
+                os.open_drawer(ic.volume.clone(), 84i32, 34i32, dw, dh)
+            } else if ic.app_id != APP_NONE {
+                os.launch_app(ic.app_id)
+            }
+        } else {
+            os.drag_icon = hit_icon
+            os.drag_ox = os.mx - os.icons[hit_icon.to_u64()].x
+            os.drag_oy = os.my - os.icons[hit_icon.to_u64()].y
+        }
+    } else {
+        os.last_click_target = -1i32
+    }
+}
+
+fn AmigaBos.click_drawer_item(mut os: AmigaBos, win: Window) {
+    let top_i = os.windows.len() - 1u64
+    let cx = win.x + 8i32
+    let cy = win.y + WIN_TITLE_H + 5i32
+    let cols = (win.w - 28i32) / 106i32
+    let ncols = if cols < 1i32 { 1i32 } else { cols }
+
+    let slot: i32 = 0i32
+    for i in 0u64..os.vfs.entries.len() {
+        let e = os.vfs.entries[i]
+        if e.volume != win.volume { continue }
+        let row = slot / ncols
+        let col = slot % ncols
+        let ix = cx + col * 106i32 + 28i32
+        let iy = cy + row * 40i32 - win.scroll * 12i32
+        if os.mx >= ix - 20i32 && os.mx < ix + 64i32 && os.my >= iy && os.my < iy + 36i32 {
+            let target_id = -100i32 - i.to_i32()
+            let is_dbl = os.last_click_target == target_id && (os.tick - os.last_click_tick) < 26u64
+            os.last_click_target = target_id
+            os.last_click_tick = os.tick
+            os.windows[top_i].selected_item = i.to_i32()
+            if is_dbl {
+                if e.kind == ENTRY_APP {
+                    os.launch_app(e.app_id)
+                } else if e.kind == ENTRY_FILE {
+                    os.open_text(e.name.clone(), e.slug.clone(), e.content.clone())
+                }
+            }
+            return
+        }
+        slot += 1i32
+    }
+    os.windows[top_i].selected_item = -1i32
+}
+
+fn AmigaBos.click_prefs(mut os: AmigaBos, win: Window) {
+    let bx = win.x + 16i32
+    let by = win.y + 18i32
+    // Row 1: Palette
+    if os.my >= by + 10i32 && os.my < by + 26i32 {
+        if os.mx >= bx && os.mx < bx + 150i32 { os.palette_id = PAL_WB31 }
+        else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 { os.palette_id = PAL_MAGICWB }
+    }
+    // Row 2: Display Shader
+    if os.my >= by + 42i32 && os.my < by + 58i32 {
+        if os.mx >= bx && os.mx < bx + 100i32 {
+            os.shader_id = SHADER_CRT; os.actions.push(.SetShader(SHADER_CRT))
+        } else if os.mx >= bx + 105i32 && os.mx < bx + 205i32 {
+            os.shader_id = SHADER_SHARP; os.actions.push(.SetShader(SHADER_SHARP))
+        } else if os.mx >= bx + 210i32 && os.mx < bx + 310i32 {
+            os.shader_id = SHADER_HD; os.actions.push(.SetShader(SHADER_HD))
+        }
+    }
+    // Row 3: Kickstart ROM
+    if os.my >= by + 74i32 && os.my < by + 90i32 {
+        if os.mx >= bx && os.mx < bx + 150i32 {
+            os.rom_id = ROM_BLOODKICK; os.actions.push(.SetRom(ROM_BLOODKICK))
+        } else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 {
+            os.rom_id = ROM_KICK31; os.actions.push(.SetRom(ROM_KICK31))
+        }
+    }
+    // Row 4: Audio & Cold Boot
+    if os.my >= by + 106i32 && os.my < by + 122i32 {
+        if os.mx >= bx && os.mx < bx + 150i32 {
+            os.muted = !os.muted; os.actions.push(.SetMuted(os.muted))
+        } else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 {
+            os.cold_boot()
+        }
+    }
+}
+
+pub fn AmigaBos.on_pointer_up(mut os: AmigaBos, button: u8) {
+    if button == 2u8 {
+        if os.menu_open && os.menu_row >= 0i32 {
+            let c = os.menu_col
+            let r = os.menu_row
+            os.menu_open = false
+            os.rmb = false
+            os.exec_menu_item(c, r)
+            return
+        }
+        os.menu_open = false
+        os.rmb = false
+        return
+    }
+    if button == 0u8 {
+        os.lmb = false
+        os.drag_win = 0u32
+        os.drag_icon = -1i32
+    }
+}
+
+/// Handle ASCII printable char (`32..126`), Enter (`13`), Backspace (`8`), Up (`1`), Down (`2`).
+pub fn AmigaBos.on_key_ascii(mut os: AmigaBos, ch: u8) {
+    if !os.booted {
+        os.skip_boot()
+        return
+    }
+    if os.windows.len() == 0u64 { return }
+    let top_i = os.windows.len() - 1u64
+    let kind = os.windows[top_i].kind
+
+    if kind == WIN_SHELL {
+        if ch == 13u8 || ch == 10u8 {
+            let cmd = os.shell_input.clone()
+            os.shell_input = ""
+            os.exec_shell_cmd(cmd)
+        } else if ch == 8u8 || ch == 127u8 {
+            if os.shell_input.len() > 0u64 {
+                os.shell_input = os.shell_input[0u64..os.shell_input.len() - 1u64].clone()
+            }
+        } else if ch >= 32u8 && ch <= 126u8 && os.shell_input.len() < 46u64 {
+            let b = std.bytes.Bytes.new()
+            b.push_str(os.shell_input)
+            b.push_byte(ch)
+            os.shell_input = try { b.to_str()? } catch { std.Malformed => os.shell_input }
+        }
+    } else if kind == WIN_TEXT || kind == WIN_DRAWER {
+        if ch == 1u8 {
+            let ns = os.windows[top_i].scroll - 2i32
+            os.windows[top_i].scroll = if ns < 0i32 { 0i32 } else { ns }
+        } else if ch == 2u8 {
+            os.windows[top_i].scroll += 2i32
+        }
+    }
+}
+
+// --- Full 640x256 PAL HiRes Authentic Workbench 3.1 Render Pass ---
+pub fn AmigaBos.render(mut os: AmigaBos) {
+    let pal = make_palette(os.palette_id)
+
+    if !os.booted {
+        draw_boot_sequence(mut os.fb, os.boot_frame, pal)
+        draw_pointer(mut os.fb, os.mx, os.my, pal)
+        return
+    }
+
+    // 1. Main Workbench 3.1 backdrop window filling y = 11..255 (exact WB 3.1 layout!)
+    let wb_active = os.active_win == 0u32
+    draw_window_chrome(
+        mut os.fb, 0i32, TOPBAR_H, OS_W.to_i32(), OS_H.to_i32() - TOPBAR_H,
+        "BloodBench", wb_active, 0i32, 0i32, pal,
+    )
+
+    // 2. Desktop icons inside the Workbench window
+    for i in 0u64..os.icons.len() {
+        let ic = os.icons[i]
+        draw_wb_icon(mut os.fb, ic.x, ic.y, ic.kind, ic.label, ic.selected, pal)
+    }
+
+    // 3. Child Windows (back-to-front)
+    for i in 0u64..os.windows.len() {
+        let win = os.windows[i]
+        let is_active = win.id == os.active_win
+        let smax = if win.kind == WIN_TEXT || win.kind == WIN_SHELL {
+            let vis = (win.h - 26i32) / 9i32
+            let extra = win.lines.len().to_i32() - vis
+            if extra > 0i32 { extra } else { 0i32 }
+        } else {
+            6i32
+        }
+        draw_window_chrome(mut os.fb, win.x, win.y, win.w, win.h, win.title, is_active, win.scroll, smax, pal)
+        os.render_window_body(win, pal)
+    }
+
+    // 4. Authentic Workbench 3.1 top screen bar (white #FFFFFF, black Topaz 8, 1px black rule)
+    fill_rect(mut os.fb, 0i32, 0i32, OS_W.to_i32(), TOPBAR_H, pal.shine)
+    draw_hline(mut os.fb, 0i32, TOPBAR_H - 1i32, OS_W.to_i32(), pal.ink)
+
+    if os.menu_open {
+        for col in 0i32..4i32 {
+            let mx0 = menu_col_x(col)
+            let ttl = menu_title(col)
+            let tw = ttl.len().to_i32() * 8i32 + 8i32
+            if col == os.menu_col {
+                fill_rect(mut os.fb, mx0 - 4i32, 0i32, tw, TOPBAR_H - 1i32, pal.ink)
+                draw_text_clipped(mut os.fb, mx0, 1i32, ttl, pal.shine, mx0 + tw, TOPBAR_H)
+            } else {
+                draw_text_clipped(mut os.fb, mx0, 1i32, ttl, pal.ink, mx0 + tw, TOPBAR_H)
+            }
+        }
+        // Classic Workbench 3.1 crisp white dropdown (1px black border, NO drop shadow!)
+        let bx = menu_col_x(os.menu_col)
+        let bw = 160i32
+        let cnt = menu_item_count(os.menu_col)
+        let bh = cnt * 10i32 + 4i32
+        fill_rect(mut os.fb, bx, TOPBAR_H, bw, bh, pal.shine)
+        draw_rect_outline(mut os.fb, bx, TOPBAR_H, bw, bh, pal.ink)
+        for r in 0i32..cnt {
+            let iy = TOPBAR_H + 2i32 + r * 10i32
+            let lbl = menu_item_label(os.menu_col, r, os)
+            if r == os.menu_row {
+                fill_rect(mut os.fb, bx + 1i32, iy, bw - 2i32, 10i32, pal.ink)
+                draw_text_clipped(mut os.fb, bx + 6i32, iy + 1i32, lbl, pal.shine, bx + bw - 3i32, iy + 10i32)
+            } else {
+                draw_text_clipped(mut os.fb, bx + 6i32, iy + 1i32, lbl, pal.ink, bx + bw - 3i32, iy + 10i32)
+            }
+        }
+    } else {
+        let fast_free = 8388608u64 - os.vfs.ram_used_bytes()
+        let fast_str = format_commas(fast_free)
+        let rom_lbl = if os.rom_id == ROM_BLOODKICK { "BloodKick" } else { "Kick 3.1" }
+        let bar = "BloodBench release 3.1b  1,966,080 graphics  ${fast_str} other mem [${rom_lbl}]"
+        draw_text_clipped(mut os.fb, 4i32, 1i32, bar, pal.ink, 615i32, TOPBAR_H)
+        // Top-right Intuition screen depth gadget
+        draw_bevel_raised(mut os.fb, 617i32, 0i32, 23i32, TOPBAR_H, pal.bg, pal)
+        draw_rect_outline(mut os.fb, 621i32, 2i32, 10i32, 5i32, pal.ink)
+        fill_rect(mut os.fb, 625i32, 4i32, 10i32, 5i32, pal.shine)
+        draw_rect_outline(mut os.fb, 625i32, 4i32, 10i32, 5i32, pal.ink)
+    }
+
+    // 5. Iconic Amiga hardware sprite arrow mouse pointer
+    draw_pointer(mut os.fb, os.mx, os.my, pal)
+}
+
+fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
+    let cx = win.x + 4i32
+    let cy = win.y + WIN_TITLE_H + 3i32
+    let cw = win.w - 23i32
+    let ch = win.h - WIN_TITLE_H - 13i32
+    let x1 = cx + cw
+    let y1 = cy + ch
+
+    if win.kind == WIN_DRAWER {
+        let cols = (win.w - 28i32) / 106i32
+        let ncols = if cols < 1i32 { 1i32 } else { cols }
+        let slot: i32 = 0i32
+        for i in 0u64..os.vfs.entries.len() {
+            let e = os.vfs.entries[i]
+            if e.volume != win.volume { continue }
+            let row = slot / ncols
+            let col = slot % ncols
+            let ix = cx + col * 106i32 + 28i32
+            let iy = cy + row * 40i32 - win.scroll * 12i32 + 2i32
+            if iy >= cy - 4i32 && iy + 32i32 <= y1 {
+                let short_lbl = if e.name.len() > 13u64 { e.name[0u64..13u64].clone() } else { e.name.clone() }
+                let sel = win.selected_item == i.to_i32()
+                draw_wb_icon(mut os.fb, ix, iy, e.icon, short_lbl, sel, pal)
+            }
+            slot += 1i32
+        }
+        if slot == 0i32 {
+            draw_text_clipped(mut os.fb, cx + 6i32, cy + 6i32, "(empty drawer)", pal.ink, x1, y1)
+        }
+    } else if win.kind == WIN_TEXT {
+        // Classic Workbench MultiView white text view
+        fill_rect(mut os.fb, cx - 1i32, cy - 1i32, cw + 1i32, ch + 1i32, pal.shine)
+        let ly = cy + 2i32
+        let idx = if win.scroll < 0i32 { 0u64 } else { win.scroll.to_u64() }
+        while idx < win.lines.len() && ly + 8i32 <= y1 {
+            draw_text_clipped(mut os.fb, cx + 3i32, ly, win.lines[idx], pal.ink, x1 - 3i32, y1)
+            ly += 9i32
+            idx += 1u64
+        }
+    } else if win.kind == WIN_SHELL {
+        // Authentic Amiga Workbench 3.1 AmigaShell: grey (#AAAAAA) background, crisp black Topaz 8 text!
+        fill_rect(mut os.fb, cx - 1i32, cy - 1i32, cw + 1i32, ch + 1i32, pal.bg)
+        let ly = cy + 2i32
+        let idx = if win.scroll < 0i32 { 0u64 } else { win.scroll.to_u64() }
+        while idx < win.lines.len() && ly + 18i32 <= y1 {
+            draw_text_clipped(mut os.fb, cx + 3i32, ly, win.lines[idx], pal.ink, x1 - 3i32, y1)
+            ly += 9i32
+            idx += 1u64
+        }
+        let prompt = "1.${os.shell_cwd}> ${os.shell_input}"
+        draw_text_clipped(mut os.fb, cx + 3i32, ly, prompt, pal.ink, x1 - 10i32, y1)
+        if ((os.tick / 18u64) & 1u64) == 0u64 {
+            let cur_x = cx + 3i32 + prompt.len().to_i32() * 8i32
+            if cur_x + 7i32 < x1 {
+                fill_rect(mut os.fb, cur_x, ly, 7i32, 8i32, pal.blue)
+            }
+        }
+    } else if win.kind == WIN_PREFS {
+        let bx = win.x + 16i32
+        let by = win.y + 18i32
+        draw_text(mut os.fb, bx, by, "Palette:", pal.ink)
+        draw_gadget_btn(mut os.fb, bx, by + 10i32, 150i32, 16i32, "BloodBench 3.1b", os.palette_id == PAL_WB31, pal)
+        draw_gadget_btn(mut os.fb, bx + 160i32, by + 10i32, 150i32, 16i32, "MagicWB", os.palette_id == PAL_MAGICWB, pal)
+
+        draw_text(mut os.fb, bx, by + 32i32, "Monitor Shader:", pal.ink)
+        draw_gadget_btn(mut os.fb, bx, by + 42i32, 100i32, 16i32, "1084S CRT", os.shader_id == SHADER_CRT, pal)
+        draw_gadget_btn(mut os.fb, bx + 105i32, by + 42i32, 100i32, 16i32, "Sharp", os.shader_id == SHADER_SHARP, pal)
+        draw_gadget_btn(mut os.fb, bx + 210i32, by + 42i32, 100i32, 16i32, "Smooth HD", os.shader_id == SHADER_HD, pal)
+
+        draw_text(mut os.fb, bx, by + 64i32, "Kickstart ROM:", pal.ink)
+        draw_gadget_btn(mut os.fb, bx, by + 74i32, 150i32, 16i32, "BloodKick 40.68", os.rom_id == ROM_BLOODKICK, pal)
+        draw_gadget_btn(mut os.fb, bx + 160i32, by + 74i32, 150i32, 16i32, "Kickstart 3.1", os.rom_id == ROM_KICK31, pal)
+
+        draw_text(mut os.fb, bx, by + 96i32, "System:", pal.ink)
+        draw_gadget_btn(mut os.fb, bx, by + 106i32, 150i32, 16i32, if os.muted { "Audio: Muted" } else { "Audio: On" }, !os.muted, pal)
+        draw_gadget_btn(mut os.fb, bx + 160i32, by + 106i32, 150i32, 16i32, "Reboot A1200", false, pal)
+    } else if win.kind == WIN_ABOUT_REQ {
+        let bx = win.x + 16i32
+        let by = win.y + 18i32
+        draw_text(mut os.fb, bx, by, "BloodBench release 3.1b  (BloodKick 40.68)", pal.ink)
+        draw_text(mut os.fb, bx, by + 12i32, "Clean-room A1200 OS written in Blood", pal.ink)
+        draw_text(mut os.fb, bx, by + 26i32, "Kickstart 40.68  |  2MB Chip  |  8MB Fast", pal.ink)
+        draw_text(mut os.fb, bx, by + 38i32, "F9/Esc: flip  |  F5/F6: disk  |  F10: ROM", pal.ink)
+        draw_gadget_btn(mut os.fb, win.x + (win.w - 84i32) / 2i32, win.y + win.h - 24i32, 84i32, 15i32, "OK", false, pal)
+    }
+}
+
+test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles RMB menu" {
+    let os = AmigaBos.new()
+    assert !os.booted
+    os.render()
+    assert os.fb.len() == OS_W * OS_H
+
+    for _ in 0u64..80u64 {
+        os.step()
+    }
+    assert os.booted
+
+    // Open Shell & run commands
+    os.open_shell(86i32, 84i32)
+    os.exec_shell_cmd("echo Hello Amiga > RAM:hello.txt")
+    assert os.vfs.find("RAM:", "hello.txt") is .Some(_)
+    os.exec_shell_cmd("makedir projects")
+    assert os.vfs.find("RAM:", "projects") is .Some(_)
+
+    // Strict RMB hold menu bar -> Display -> MagicWB palette
+    os.on_pointer_down(250i32, 4i32, 2u8)
+    assert os.menu_open
+    assert os.menu_col == 3i32
+    os.on_pointer_move(250i32, TOPBAR_H + 2i32 + 3i32 * 10i32 + 2i32)
+    assert os.menu_row == 3i32
+    os.on_pointer_up(2u8)
+    assert !os.menu_open
+    assert os.palette_id == PAL_MAGICWB
+
+    // Real ADF game registration + desktop refresh + Shell `run` + ROM switch
+    os.vfs.add_adf_game("Cannon Fodder", 1u8)
+    os.refresh_desktop_icons()
+    os.exec_shell_cmd("run cannon")
+    os.exec_shell_cmd("rom kick31")
+    assert os.rom_id == ROM_KICK31
+    let acts = os.take_actions()
+    assert acts.len() >= 2u64
+
+    os.render()
+    assert os.fb[0u64] == 0xFFFFFFFFu32
+}
+
+test "amigabos removes Boing icon and maximizes/restores on titlebar double-click" {
+    let os = AmigaBos.new()
+    os.skip_boot()
+    for i in 0u64..os.icons.len() {
+        assert os.icons[i].label != "Boing 68020"
+    }
+    os.open_text("About AmiBench", "", default_amibench_text())
+    assert os.windows.len() == 1u64
+    let orig_w = os.windows[0u64].w
+    let tx = os.windows[0u64].x + 80i32
+    let ty = os.windows[0u64].y + 4i32
+    os.on_pointer_down(tx, ty, 0u8)
+    os.on_pointer_up(0u8)
+    os.step()
+    os.on_pointer_down(tx, ty, 0u8)
+    os.on_pointer_up(0u8)
+    assert os.windows[0u64].maximized
+    assert os.windows[0u64].w == OS_W.to_i32() - 2i32
+    // Double-click again restores original size
+    os.step()
+    os.on_pointer_down(120i32, TOPBAR_H + 4i32, 0u8)
+    os.on_pointer_up(0u8)
+    os.step()
+    os.on_pointer_down(120i32, TOPBAR_H + 4i32, 0u8)
+    os.on_pointer_up(0u8)
+    assert !os.windows[0u64].maximized
+    assert os.windows[0u64].w == orig_w
+}
