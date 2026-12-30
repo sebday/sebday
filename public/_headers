@@ -4,17 +4,15 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
-/app/ui-web/*
+/assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-/app/surface.wasm
-  Cache-Control: public, max-age=86400
-
-/assets/*
-  Cache-Control: public, max-age=3600
-
 /games/*/*.wasm
+  Content-Type: application/wasm
   Cache-Control: public, max-age=86400
+
+/*.wasm
+  Content-Type: application/wasm
 
 /3d/shed/assets/*
   Cache-Control: public, max-age=31536000, immutable

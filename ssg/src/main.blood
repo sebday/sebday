@@ -104,7 +104,7 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     site.public_dir = pub_dir
     site.tap_file = std.path.join(root, "vendor/blood-web/js/blood-tap.min.js")
     site.runtime_file = std.path.join(root, "vendor/blood-web/js/blood-boot.min.js")
-    site.emit_cf_headers = true
+    site.emit_cf_headers = false
     site.emit_sitemap = true
     site.emit_robots = true
     site.emit_manifest = true
