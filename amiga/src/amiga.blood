@@ -9,6 +9,10 @@ pub const MODE_BENCH: u8 = 0u8
 pub const MODE_KICK: u8 = 1u8
 pub const MODE_SHED: u8 = 2u8
 
+pub const DISK_NONE: u8 = 255u8
+pub const DISK_DROP: u8 = 254u8
+pub const ADF_BYTES: u64 = 901120u64
+
 const TEX_W: u32 = 640u32
 const TEX_H: u32 = 256u32
 const PROG_SHARP: u32 = 1u32
@@ -60,6 +64,20 @@ pub struct State {
     pub paula_slot: u32 = 0u32
     pub about: str = ""
     pub boot_done: bool = false
+    pub loading: bool = false
+    pub load_title: str = ""
+    pub load_err: str = ""
+    pub pending_disk: u8 = 255u8
+    pub disk_idx: u8 = 255u8
+    pub disk_slot: u8 = 0u8
+    pub disk_count: u8 = 0u8
+    pub adf0_handle: u64 = 0u64
+    pub adf1_handle: u64 = 0u64
+    pub joy_up: bool = false
+    pub joy_down: bool = false
+    pub joy_left: bool = false
+    pub joy_right: bool = false
+    pub joy_fire: bool = false
 }
 
 pub enum Msg {
@@ -71,6 +89,9 @@ pub enum Msg {
     Key(str, bool, bool)
     FlipBack
     UnlockAudio
+    FetchAdf(Result<web.Reply, web.FetchErr>)
+    FetchAdf2(Result<web.Reply, web.FetchErr>)
+    DropAdf(Result<web.Reply, web.FetchErr>)
 }
 
 fn clone_posts(posts: Vec<PostDoc>) -> Vec<PostDoc> {
@@ -105,13 +126,269 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
         volume: "Posts:", app_id: amigabos.APP_NONE, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
-        x: 520i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
+        x: 26i32, y: 154i32, kind: amigabos.ICON_DRAWER, label: "Demoscene",
+        volume: "Demos:", app_id: amigabos.APP_NONE, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 530i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
         volume: "", app_id: APP_WEB_ABOUT, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
-        x: 520i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
+        x: 530i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
         volume: "", app_id: amigabos.APP_SHED, selected: false,
     })
+    os.icons.push(amigabos.DeskIcon {
+        x: 530i32, y: 112i32, kind: amigabos.ICON_DISK, label: "OctaMED",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 0u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 530i32, y: 154i32, kind: amigabos.ICON_DISK, label: "DeluxePaint",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 1u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 530i32, y: 196i32, kind: amigabos.ICON_GAME, label: "Deluxe Galaga",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 2u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 148i32, y: 218i32, kind: amigabos.ICON_GAME, label: "Skidmarks",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 3u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 248i32, y: 218i32, kind: amigabos.ICON_GAME, label: "Worms",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 4u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 338i32, y: 218i32, kind: amigabos.ICON_GAME, label: "The Settlers",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 5u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 448i32, y: 218i32, kind: amigabos.ICON_GAME, label: "Zeewolf 2",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 6u8, selected: false,
+    })
+    add_demo_entry(mut os, "State of the Art", 7u8)
+    add_demo_entry(mut os, "Jesus on E's", 8u8)
+    add_demo_entry(mut os, "Nexus 7", 9u8)
+}
+
+fn add_demo_entry(mut os: amigabos.AmigaBos, title: str, idx: u8) {
+    os.vfs.entries.push(amigabos.VfsEntry {
+        volume: "Demos:",
+        name: title.clone(),
+        kind: amigabos.ENTRY_APP,
+        icon: amigabos.ICON_GAME,
+        app_id: amigabos.APP_ADF_BASE + idx,
+        slug: "",
+        content: "",
+    })
+}
+
+fn disk_title(idx: u8) -> str {
+    if idx == 0u8 { return "OctaMED" }
+    if idx == 1u8 { return "DeluxePaint" }
+    if idx == 2u8 { return "Deluxe Galaga" }
+    if idx == 3u8 { return "Skidmarks" }
+    if idx == 4u8 { return "Worms" }
+    if idx == 5u8 { return "The Settlers" }
+    if idx == 6u8 { return "Zeewolf 2" }
+    if idx == 7u8 { return "State of the Art" }
+    if idx == 8u8 { return "Jesus on E's" }
+    if idx == 9u8 { return "Nexus 7" }
+    if idx == DISK_DROP { return "dropped ADF" }
+    "Amiga disk"
+}
+
+fn disk_file(idx: u8) -> str {
+    if idx == 0u8 { return "octamed.adf" }
+    if idx == 1u8 { return "dpaint5-demo.adf" }
+    if idx == 2u8 { return "deluxe-galaga.adf" }
+    if idx == 3u8 { return "skidmarks-demo.adf" }
+    if idx == 4u8 { return "worms-demo.adf" }
+    if idx == 5u8 { return "settlers-demo.adf" }
+    if idx == 6u8 { return "zeewolf2-demo.adf" }
+    if idx == 7u8 { return "state-of-the-art.adf" }
+    if idx == 8u8 { return "jesus-on-es.adf" }
+    if idx == 9u8 { return "nexus-7.adf" }
+    ""
+}
+
+fn disk_file2(idx: u8) -> str {
+    if idx == 4u8 { return "worms-demo-2.adf" }
+    if idx == 8u8 { return "jesus-on-es-2.adf" }
+    ""
+}
+
+fn disk_url(name: str) -> str {
+    "/disks/${name}"
+}
+
+fn clone_adf(src: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0u64..src.len() {
+        out.push(src[i])
+    }
+    out
+}
+
+fn store_adf(handle: u64, move bytes: Vec<u8>) -> u64 {
+    if handle != 0u64 {
+        let _ = std.hot.try_box_take<Vec<u8>>(handle)
+        match std.hot.try_box_put<Vec<u8>>(handle, move bytes) {
+            .None => { return handle },
+            .Some(_) => { return 0u64 },
+        }
+    }
+    match std.hot.try_box_new(move bytes) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+fn load_adf(handle: u64) -> Vec<u8> {
+    if handle == 0u64 { return [] }
+    let .Some(bytes) = std.hot.try_box_take<Vec<u8>>(handle) else { return [] }
+    let copy = clone_adf(bytes)
+    let _ = std.hot.try_box_put<Vec<u8>>(handle, move bytes)
+    copy
+}
+
+fn joy1_dat(up: bool, down: bool, left: bool, right: bool) -> u16 {
+    let v = 0u16
+    if left { v = v | 0x0200u16 }
+    if right { v = v | 0x0002u16 }
+    if up != left { v = v | 0x0100u16 }
+    if down != right { v = v | 0x0001u16 }
+    v
+}
+
+fn fetch_err_text(move err: web.FetchErr) -> str {
+    match move err {
+        .Timeout => "timed out",
+        .Aborted => "aborted",
+        .Offline => "offline",
+        .Status(code, _) => "HTTP ${code}",
+        .TooLarge => "too large",
+        .NoContent => "empty",
+        .NotJson(_) => "bad payload",
+        .BadJson(_) => "bad payload",
+    }
+}
+
+fn begin_disk_load(mut s: State, idx: u8, mut cmds: web.Cmds<Msg>) {
+    cmds.abort("adf-boot")
+    cmds.abort("adf-boot-2")
+    s.loading = true
+    s.load_err = ""
+    s.pending_disk = idx
+    s.load_title = disk_title(idx)
+    s.disk_idx = idx
+    s.disk_slot = 0u8
+    s.disk_count = if disk_file2(idx).len() > 0u64 { 2u8 } else { 1u8 }
+    let file = disk_file(idx)
+    if file.len() == 0u64 {
+        s.loading = false
+        s.load_err = "Unknown disk"
+        return
+    }
+    cmds.fetch("adf-boot", disk_url(file))
+}
+
+fn insert_loaded_disks(mut s: State) -> bool {
+    ensure_emu(mut s)
+    if s.emu_handle == 0u64 { return false }
+    let adf0 = load_adf(s.adf0_handle)
+    if adf0.len() != ADF_BYTES { return false }
+    let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return false }
+    let ok0 = emu.insert_adf(0u64, move adf0, true)
+    if s.adf1_handle != 0u64 && s.disk_count > 1u8 {
+        let adf1 = load_adf(s.adf1_handle)
+        if adf1.len() == ADF_BYTES {
+            let _ = emu.insert_adf(1u64, move adf1, true)
+        }
+    }
+    if ok0 {
+        emu.hard_reset()
+    }
+    let _ = std.hot.try_box_put<amiga_core.Amiga>(s.emu_handle, move emu)
+    if ok0 {
+        s.mode = MODE_KICK
+        s.loading = false
+        s.load_err = ""
+        s.joy_up = false
+        s.joy_down = false
+        s.joy_left = false
+        s.joy_right = false
+        s.joy_fire = false
+        s.gpu_inited = false
+    }
+    ok0
+}
+
+fn swap_disk(mut s: State, next: bool) {
+    if s.mode != MODE_KICK { return }
+    if s.disk_count < 2u8 { return }
+    if next {
+        s.disk_slot = if s.disk_slot + 1u8 >= s.disk_count { 0u8 } else { s.disk_slot + 1u8 }
+    } else if s.disk_slot == 0u8 {
+        s.disk_slot = s.disk_count - 1u8
+    } else {
+        s.disk_slot = s.disk_slot - 1u8
+    }
+    let handle = if s.disk_slot == 0u8 { s.adf0_handle } else { s.adf1_handle }
+    let adf = load_adf(handle)
+    if adf.len() != ADF_BYTES { return }
+    ensure_emu(mut s)
+    if s.emu_handle == 0u64 { return }
+    let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return }
+    let _ = emu.insert_adf(0u64, move adf, true)
+    let _ = std.hot.try_box_put<amiga_core.Amiga>(s.emu_handle, move emu)
+}
+
+fn apply_joy_key(mut s: State, key: str, down: bool) -> bool {
+    if key == "ArrowUp" { s.joy_up = down; return true }
+    if key == "ArrowDown" { s.joy_down = down; return true }
+    if key == "ArrowLeft" { s.joy_left = down; return true }
+    if key == "ArrowRight" { s.joy_right = down; return true }
+    if key == " " || key == "Spacebar" || key == "Control" {
+        s.joy_fire = down
+        return key == "Control"
+    }
+    false
+}
+
+fn finish_adf_fetch(mut s: State, move res: Result<web.Reply, web.FetchErr>, second: bool, mut cmds: web.Cmds<Msg>) {
+    match move res {
+        .Err(err) => {
+            s.loading = false
+            s.load_err = "Could not load ${s.load_title}: ${fetch_err_text(move err)}"
+        },
+        .Ok(reply) => {
+            if reply.body.len() != ADF_BYTES {
+                s.loading = false
+                s.load_err = "${s.load_title} is not an 880 KB ADF"
+                return
+            }
+            if second {
+                s.adf1_handle = store_adf(s.adf1_handle, move reply.body)
+                if !insert_loaded_disks(mut s) {
+                    s.loading = false
+                    s.load_err = "Could not insert ${s.load_title}"
+                }
+            } else {
+                s.adf0_handle = store_adf(s.adf0_handle, move reply.body)
+                let file2 = disk_file2(s.pending_disk)
+                if file2.len() > 0u64 {
+                    cmds.fetch("adf-boot-2", disk_url(file2))
+                } else {
+                    s.adf1_handle = 0u64
+                    s.disk_count = 1u8
+                    if !insert_loaded_disks(mut s) {
+                        s.loading = false
+                        s.load_err = "Could not insert ${s.load_title}"
+                    }
+                }
+            }
+        },
+    }
 }
 
 fn make_os(posts: Vec<PostDoc>, about: str) -> amigabos.AmigaBos {
@@ -262,9 +539,8 @@ fn handle_os_actions(mut s: State, acts: Vec<amigabos.OsAction>, mut cmds: web.C
                 ensure_emu(mut s)
                 s.mode = MODE_KICK
             },
-            .BootAdf(_) => {
-                ensure_emu(mut s)
-                s.mode = MODE_KICK
+            .BootAdf(idx) => {
+                begin_disk_load(mut s, idx, mut cmds)
             },
             .ColdBoot => {},
             .SetRom(_) => {},
@@ -443,6 +719,7 @@ fn step_kick(mut s: State, mut cmds: web.Cmds<Msg>) {
     if s.emu_handle == 0u64 { return }
     let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return }
     emu.set_mouse(0i32, 0i32, s.lmb, s.rmb)
+    emu.set_joy1(joy1_dat(s.joy_up, s.joy_down, s.joy_left, s.joy_right), s.joy_fire)
     emu.run_frame()
     let samples = emu.mix_audio()
     present_fb(mut s, emu.bus.custom.fb.view_of(), mut cmds)
@@ -498,6 +775,20 @@ pub fn init(move p: Props) -> State {
         paula_slot: 0u32,
         about: about,
         boot_done: false,
+        loading: false,
+        load_title: "",
+        load_err: "",
+        pending_disk: DISK_NONE,
+        disk_idx: DISK_NONE,
+        disk_slot: 0u8,
+        disk_count: 0u8,
+        adf0_handle: 0u64,
+        adf1_handle: 0u64,
+        joy_up: false,
+        joy_down: false,
+        joy_left: false,
+        joy_right: false,
+        joy_fire: false,
     }
 }
 
@@ -590,18 +881,27 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             }
         },
         .Key(key, shift, down) => {
-            if !down {
-                cmds.skip_draw()
-                return
-            }
             if key == "Escape" || key == "F9" {
-                if s.mode != MODE_BENCH {
+                if down && s.mode != MODE_BENCH {
                     if overlay_mode(s.mode) { s.gpu_inited = false }
                     s.mode = MODE_BENCH
+                    s.joy_up = false
+                    s.joy_down = false
+                    s.joy_left = false
+                    s.joy_right = false
+                    s.joy_fire = false
+                    return
+                }
+                if !down {
+                    cmds.skip_draw()
                     return
                 }
             }
             if s.mode == MODE_BENCH {
+                if !down {
+                    cmds.skip_draw()
+                    return
+                }
                 ensure_os(mut s)
                 if s.os_handle != 0u64 {
                     let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
@@ -618,12 +918,26 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
                     let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
                 }
             } else if s.mode == MODE_KICK {
+                if down && key == "F5" {
+                    swap_disk(mut s, true)
+                    return
+                }
+                if down && key == "F6" {
+                    swap_disk(mut s, false)
+                    return
+                }
+                let joy_only = apply_joy_key(mut s, key.clone(), down)
+                if joy_only {
+                    cmds.skip_draw()
+                    return
+                }
                 ensure_emu(mut s)
                 if s.emu_handle != 0u64 {
                     let raw = amiga_raw_from_key(key)
                     if raw != 0xFFu8 {
+                        let code = if down { raw } else { raw | 0x80u8 }
                         let .Some(emu) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else { return }
-                        emu.push_key(raw)
+                        emu.push_key(code)
                         let _ = std.hot.try_box_put<amiga_core.Amiga>(s.emu_handle, move emu)
                     }
                 }
@@ -641,6 +955,22 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             cmds.audio(aud.to_vec())
             cmds.skip_draw()
         },
+        .FetchAdf(res) => {
+            finish_adf_fetch(mut s, move res, false, mut cmds)
+        },
+        .FetchAdf2(res) => {
+            finish_adf_fetch(mut s, move res, true, mut cmds)
+        },
+        .DropAdf(res) => {
+            s.pending_disk = DISK_DROP
+            s.load_title = "dropped ADF"
+            s.disk_idx = DISK_DROP
+            s.disk_count = 1u8
+            s.disk_slot = 0u8
+            s.loading = true
+            s.load_err = ""
+            finish_adf_fetch(mut s, move res, false, mut cmds)
+        },
     }
 }
 
@@ -650,11 +980,36 @@ priv fn bind_key(id: str, key: str, mut v: web.View<Msg>) {
     }
 }
 
+priv fn bind_key_up(id: str, key: str, mut v: web.View<Msg>) {
+    v.on_shortcut(id, key, web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: true }) { move ev =>
+        .Key(ev.key.clone(), ev.shift, false)
+    }
+}
+
+priv fn bind_ctrl(id: str, keyup: bool, mut v: web.View<Msg>) {
+    v.on_shortcut(id, "Control", web.ShortcutOptions {
+        ctrl: !keyup, prevent: true, ignore_inputs: true, repeat: false, keyup: keyup,
+    }) { move ev =>
+        .Key(ev.key.clone(), ev.shift, !keyup)
+    }
+}
+
 fn bind_amiga_keys(mut v: web.View<Msg>) {
     bind_key("k-esc", "Escape", mut v)
     bind_key("k-f9", "F9", mut v)
-    bind_key("k-f5", "F5", mut v)
-    bind_key("k-f6", "F6", mut v)
+    v.on_shortcut("k-f5", "F5", web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move ev =>
+        .Key(ev.key.clone(), ev.shift, true)
+    }
+    v.on_shortcut("k-f6", "F6", web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move ev =>
+        .Key(ev.key.clone(), ev.shift, true)
+    }
+    bind_key_up("k-up-u", "ArrowUp", mut v)
+    bind_key_up("k-dn-u", "ArrowDown", mut v)
+    bind_key_up("k-lf-u", "ArrowLeft", mut v)
+    bind_key_up("k-rt-u", "ArrowRight", mut v)
+    bind_key_up("k-sp-u", " ", mut v)
+    bind_ctrl("k-ctrl", false, mut v)
+    bind_ctrl("k-ctrl-u", true, mut v)
     bind_key("k-ent", "Enter", mut v)
     bind_key("k-bk", "Backspace", mut v)
     bind_key("k-tab", "Tab", mut v)
@@ -710,6 +1065,45 @@ fn bind_amiga_keys(mut v: web.View<Msg>) {
     bind_key("k-sl", "/", mut v)
     bind_key("k-bs", "\\", mut v)
     bind_key("k-bq", "`", mut v)
+    bind_key_up("k-ent-u", "Enter", mut v)
+    bind_key_up("k-bk-u", "Backspace", mut v)
+    bind_key_up("k-tab-u", "Tab", mut v)
+    bind_key_up("k-a-u", "a", mut v)
+    bind_key_up("k-b-u", "b", mut v)
+    bind_key_up("k-c-u", "c", mut v)
+    bind_key_up("k-d-u", "d", mut v)
+    bind_key_up("k-e-u", "e", mut v)
+    bind_key_up("k-f-u", "f", mut v)
+    bind_key_up("k-g-u", "g", mut v)
+    bind_key_up("k-h-u", "h", mut v)
+    bind_key_up("k-i-u", "i", mut v)
+    bind_key_up("k-j-u", "j", mut v)
+    bind_key_up("k-k-u", "k", mut v)
+    bind_key_up("k-l-u", "l", mut v)
+    bind_key_up("k-m-u", "m", mut v)
+    bind_key_up("k-n-u", "n", mut v)
+    bind_key_up("k-o-u", "o", mut v)
+    bind_key_up("k-p-u", "p", mut v)
+    bind_key_up("k-q-u", "q", mut v)
+    bind_key_up("k-r-u", "r", mut v)
+    bind_key_up("k-s-u", "s", mut v)
+    bind_key_up("k-t-u", "t", mut v)
+    bind_key_up("k-u-u", "u", mut v)
+    bind_key_up("k-v-u", "v", mut v)
+    bind_key_up("k-w-u", "w", mut v)
+    bind_key_up("k-x-u", "x", mut v)
+    bind_key_up("k-y-u", "y", mut v)
+    bind_key_up("k-z-u", "z", mut v)
+    bind_key_up("k-0-u", "0", mut v)
+    bind_key_up("k-1-u", "1", mut v)
+    bind_key_up("k-2-u", "2", mut v)
+    bind_key_up("k-3-u", "3", mut v)
+    bind_key_up("k-4-u", "4", mut v)
+    bind_key_up("k-5-u", "5", mut v)
+    bind_key_up("k-6-u", "6", mut v)
+    bind_key_up("k-7-u", "7", mut v)
+    bind_key_up("k-8-u", "8", mut v)
+    bind_key_up("k-9-u", "9", mut v)
 }
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
@@ -721,12 +1115,16 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     }
 
     bind_amiga_keys(mut v)
+    v.on_fetch("adf-boot") { move res => .FetchAdf(move res) }
+    v.on_fetch("adf-boot-2") { move res => .FetchAdf2(move res) }
+    v.on_fetch("drop-adf") { move res => .DropAdf(move res) }
 
     v.div(class: "amiga-shell") { v =>
         v.attr("data-bw-no-ctx", "1")
         v.div(class: "amiga-stage") { v =>
             v.attr("data-bw-no-ctx", "1")
             v.attr("data-bw-norm-ptr", "1")
+            v.attr("data-bw-drop", "1")
             v.on(web.POINTER_MOVE, web.Listen { prevent: true }) { ev => .Some(.PtrMove(ev.x, ev.y)) }
             v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.PtrDown(ev.x, ev.y, ev.button)) }
             v.on(web.POINTER_UP, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
@@ -745,6 +1143,16 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.attr("width", "640")
                     v.attr("height", "512")
                     v.attr("data-bw-no-ctx", "1")
+                }
+            }
+
+            if s.loading {
+                v.div(class: "amiga-load") { v =>
+                    v.text("Loading ${s.load_title}...")
+                }
+            } else if s.load_err.len() > 0u64 {
+                v.div(class: "amiga-load is-error") { v =>
+                    v.text(s.load_err.clone())
                 }
             }
 

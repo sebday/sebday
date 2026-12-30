@@ -16,6 +16,7 @@ test "sebday_amiga SSR renders BloodBench canvas and mobile reader fallback" {
     let html = core.into_ssr_html()
     assert html.contains("amiga-cv")
     assert html.contains("amiga-canvas")
+    assert html.contains("data-bw-drop")
     assert html.contains("Touch / Mobile Reader")
     assert html.contains("/posts/")
 }
@@ -36,15 +37,73 @@ test "web desktop injects posts and personal icons into BloodBench" {
     assert found_post
     let found_about = false
     let found_shed = false
+    let found_posts = false
+    let found_demos = false
+    let found_octamed = false
+    let found_dpaint = false
+    let found_galaga = false
+    let found_skidmarks = false
+    let found_worms = false
+    let found_settlers = false
+    let found_zeewolf = false
     for i in 0u64..os.icons.len() {
         if os.icons[i].label == "About Seb" { found_about = true }
         if os.icons[i].label == "3D Shed" { found_shed = true }
-        assert os.icons[i].label != "Skidmarks"
-        assert os.icons[i].label != "Galaga"
-        assert os.icons[i].label != "Zeewolf"
+        if os.icons[i].label == "Posts" { found_posts = true }
+        if os.icons[i].label == "Demoscene" {
+            found_demos = true
+            assert os.icons[i].volume == "Demos:"
+            assert os.icons[i].x == 26i32
+        }
+        if os.icons[i].label == "OctaMED" { found_octamed = true }
+        if os.icons[i].label == "DeluxePaint" { found_dpaint = true }
+        if os.icons[i].label == "Deluxe Galaga" { found_galaga = true }
+        if os.icons[i].label == "Skidmarks" { found_skidmarks = true }
+        if os.icons[i].label == "Worms" { found_worms = true }
+        if os.icons[i].label == "The Settlers" { found_settlers = true }
+        if os.icons[i].label == "Zeewolf 2" { found_zeewolf = true }
     }
     assert found_about
     assert found_shed
+    assert found_posts
+    assert found_demos
+    assert found_octamed
+    assert found_dpaint
+    assert found_galaga
+    assert found_skidmarks
+    assert found_worms
+    assert found_settlers
+    assert found_zeewolf
+    let found_sota = false
+    let found_jesus = false
+    let found_nexus = false
+    for i in 0u64..os.vfs.entries.len() {
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "State of the Art" {
+            found_sota = true
+            assert os.vfs.entries[i].app_id == amigabos.APP_ADF_BASE + 7u8
+        }
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Jesus on E's" {
+            found_jesus = true
+        }
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Nexus 7" {
+            found_nexus = true
+        }
+    }
+    assert found_sota
+    assert found_jesus
+    assert found_nexus
+    assert disk_file(0u8) == "octamed.adf"
+    assert disk_file(4u8) == "worms-demo.adf"
+    assert disk_file2(4u8) == "worms-demo-2.adf"
+    assert disk_file2(8u8) == "jesus-on-es-2.adf"
+    assert disk_url("deluxe-galaga.adf") == "/disks/deluxe-galaga.adf"
+    assert joy1_dat(false, false, false, false) == 0u16
+    assert joy1_dat(true, false, false, false) == 0x0100u16
+    assert joy1_dat(false, false, true, false) == 0x0300u16
+    assert joy1_dat(true, false, true, false) == 0x0200u16
+    assert joy1_dat(false, false, false, true) == 0x0003u16
+    assert joy1_dat(false, true, false, true) == 0x0002u16
+    assert joy1_dat(false, true, false, false) == 0x0001u16
     assert os.shader_id == amigabos.SHADER_SHARP
     assert os.palette_id == amigabos.PAL_LIGHT
     assert os.windows.len() == 1u64
