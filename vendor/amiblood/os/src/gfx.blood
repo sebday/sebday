@@ -226,6 +226,30 @@ pub fn draw_rect_outline(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, col: 
     draw_vline(mut fb, x + w - 1i32, y, h, col)
 }
 
+/// Classic Amiga Workbench 3.1 rubber-band marquee: 1px alternating shine/ink dots.
+pub fn draw_marquee(mut fb: Vec<u32>, x0: i32, y0: i32, x1: i32, y1: i32, pal: Palette) {
+    let xa = if x0 < x1 { x0 } else { x1 }
+    let xb = if x0 < x1 { x1 } else { x0 }
+    let ya = if y0 < y1 { y0 } else { y1 }
+    let yb = if y0 < y1 { y1 } else { y0 }
+    let x = xa
+    while x <= xb {
+        let top = if ((x - xa) & 1i32) == 0i32 { pal.shine } else { pal.ink }
+        let bot = if ((x - xa) & 1i32) == 0i32 { pal.ink } else { pal.shine }
+        put_px(mut fb, x, ya, top)
+        if yb != ya { put_px(mut fb, x, yb, bot) }
+        x += 1i32
+    }
+    let y = ya + 1i32
+    while y < yb {
+        let left = if ((y - ya) & 1i32) == 0i32 { pal.shine } else { pal.ink }
+        let right = if ((y - ya) & 1i32) == 0i32 { pal.ink } else { pal.shine }
+        put_px(mut fb, xa, y, left)
+        if xb != xa { put_px(mut fb, xb, y, right) }
+        y += 1i32
+    }
+}
+
 /// Classic Workbench 3.1 3D raised bevel box (white top/left, black bottom/right).
 pub fn draw_bevel_raised(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, fill: u32, pal: Palette) {
     fill_rect(mut fb, x, y, w, h, fill)

@@ -213,6 +213,52 @@ pub fn Vfs.copy_to_ram(mut vfs: Vfs, src_vol: str, src_name: str, dst_name: str)
     }
 }
 
+pub fn Vfs.ram_name_taken(vfs: Vfs, name: str) -> bool {
+    match vfs.find("RAM:", name) {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+pub fn Vfs.unique_ram_name(vfs: Vfs, base: str) -> str {
+    if !vfs.ram_name_taken(base) { return base.clone() }
+    let n: u64 = 2u64
+    while n < 1000u64 {
+        let cand = "${base}_${n}"
+        if !vfs.ram_name_taken(cand) { return cand }
+        n += 1u64
+    }
+    base.clone()
+}
+
+pub fn Vfs.copy_to_ram_as(mut vfs: Vfs, src_vol: str, src_name: str, dst_name: str) -> bool {
+    match vfs.find(src_vol, src_name) {
+        .Some(idx) => {
+            let kind = vfs.entries[idx].kind
+            let icon = vfs.entries[idx].icon
+            let app_id = vfs.entries[idx].app_id
+            let slug = vfs.entries[idx].slug.clone()
+            let body = vfs.entries[idx].content.clone()
+            if kind == ENTRY_DIR {
+                vfs.make_ram_dir(dst_name.clone())
+            } else {
+                vfs.write_ram_file(dst_name.clone(), body)
+                match vfs.find("RAM:", dst_name) {
+                    .Some(di) => {
+                        vfs.entries[di].kind = kind
+                        vfs.entries[di].icon = icon
+                        vfs.entries[di].app_id = app_id
+                        vfs.entries[di].slug = slug
+                    },
+                    .None => {},
+                }
+            }
+            true
+        },
+        .None => false,
+    }
+}
+
 pub fn Vfs.find(vfs: Vfs, volume: str, name: str) -> Option<u64> {
     for i in 0u64..vfs.entries.len() {
         if vfs.entries[i].volume == volume && vfs.entries[i].name == name {
