@@ -1,10 +1,11 @@
 namespace sebday_app
 
-test "sebday_app SSR renders games, posts, and filter transitions" {
+test "sebday_app SSR renders games, top nav, and posts carousel transitions" {
     let props = Props {
         posts: [
-            PostItem { title: "New office 3D model", url: "/2026/12/28-shed/", date: "2026-12-28", short_date: "28 Dec '26", tags: "3d shed" },
-            PostItem { title: "Palettes", url: "/2026/12/02-palettes/", date: "2026-12-02", short_date: "2 Dec '26", tags: "theme" },
+            PostItem { title: "I love AI", url: "/2026/12/26-ai/", date: "2026-12-26", short_date: "26 Dec '26", tags: "#ai", excerpt: "Notes on coding with agents.", thumb: "" },
+            PostItem { title: "Palettes", url: "/2026/11/02-palettes/", date: "2026-11-02", short_date: "2 Nov '26", tags: "#theme", excerpt: "Terminal color palettes.", thumb: "" },
+            PostItem { title: "Omarchy", url: "/2026/08/25-omarchy/", date: "2026-08-25", short_date: "25 Aug '26", tags: "#linux", excerpt: "Arch Linux setup notes.", thumb: "" },
         ],
     }
     let s = init(move props)
@@ -13,20 +14,34 @@ test "sebday_app SSR renders games, posts, and filter transitions" {
     let web.View { core, routed: _ } = v
     let html = core.into_ssr_html()
     assert html.contains("SKIDMARKS")
-    assert html.contains("DELUXE GALAGA")
-    assert html.contains("ZEEWOLF")
-    assert html.contains("New office 3D model")
+    assert html.contains("01 Skidmarks")
+    assert html.contains("02 Galaga")
+    assert html.contains("03 Zeewolf")
     assert html.contains("PLAY SKIDMARKS")
+    assert html.contains("posts")
 
     let cmds = web.Cmds.new<Msg>()
     on(mut s, .StartGame, mut cmds)
     assert s.game_started
-    on(mut s, .SelectPost(0u64), mut cmds)
+    on(mut s, .OpenPosts, mut cmds)
     assert !s.game_started
-    assert stage_base_url(s) == "/2026/12/28-shed/"
-    on(mut s, .SetFilter("palette"), mut cmds)
-    assert !post_matches(s.posts[0u64], s.filter)
-    assert post_matches(s.posts[1u64], s.filter)
+    assert s.stage_kind == 1u8
+    assert stage_base_url(s) == "/2026/12/26-ai/"
+
+    on(mut s, .StepPost(1i32), mut cmds)
+    assert s.post_idx == 1u64
+    assert stage_base_url(s) == "/2026/11/02-palettes/"
+
+    // Render carousel on middle post: both prev and next faded cards should be present
+    let v2 = web.View.from_core<Msg>(web.ViewCore.new_ssr(4096u64))
+    draw(s, mut v2)
+    let web.View { core: core2, routed: _ } = v2
+    let html2 = core2.into_ssr_html()
+    assert html2.contains("is-prev")
+    assert html2.contains("is-next")
+    assert html2.contains("I love AI")
+    assert html2.contains("Omarchy")
+
     on(mut s, .BackToGame, mut cmds)
     assert stage_base_url(s) == "/skidmarks/"
 }

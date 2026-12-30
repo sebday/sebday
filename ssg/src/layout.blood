@@ -32,8 +32,8 @@ pub fn draw_static_topbar(active: str, mut v: web.View<web.Empty>) {
         }
         v.nav(class: "top-nav", label: "Primary") { v =>
             v.link("/", class: if active == "games" { "is-active" } else { "" }) { v => v.text("games") }
-            v.link("/posts/", class: if active == "posts" { "is-active" } else { "" }) { v => v.text("writing") }
             v.link("/3d/shed/") { v => v.text("3d shed") }
+            v.link("/posts/", class: if active == "posts" { "is-active" } else { "" }) { v => v.text("posts") }
             v.link("/about/", class: if active == "about" { "is-active" } else { "" }) { v => v.text("about") }
             v.link("https://github.com/sebday") { v =>
                 v.attr("target", "_blank")

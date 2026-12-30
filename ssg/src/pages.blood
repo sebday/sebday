@@ -1,15 +1,63 @@
 namespace ssg
 
+priv fn make_excerpt(desc: str, body_md: str) -> str {
+    let trimmed = desc.trim()
+    if trimmed.len() > 0u64 {
+        return trimmed.clone()
+    }
+    let lines = body_md.split("\n")
+    for raw_line in lines {
+        let line = raw_line.trim()
+        if line.len() == 0u64 { continue }
+        if line.starts_with("#") || line.starts_with("!") || line.starts_with("<")
+            || line.starts_with("```") || line.starts_with("---") || line.starts_with(">")
+            || line.starts_with("|") {
+            continue
+        }
+        // Strip basic markdown syntax characters for a clean preview line
+        let out = std.bytes.Bytes.with_capacity(180u64)
+        let bs = std.bytes.of_str(line)
+        let count: u64 = 0u64
+        for i in 0u64..bs.len() {
+            let b = bs[i]
+            if b == 42u8 || b == 96u8 || b == 91u8 || b == 93u8 { continue }
+            if count >= 150u64 && b == 32u8 {
+                out.push_str("…")
+                break
+            }
+            out.push_byte(b)
+            count += 1u64
+        }
+        let s = try { out.to_str()? } catch { _ => "" }
+        if s.len() > 10u64 {
+            return s
+        }
+    }
+    ""
+}
+
+priv fn format_hash_tags(tags: [str]) -> str {
+    if tags.len() == 0u64 { return "" }
+    let out: Vec<str> = []
+    for t in tags {
+        out.push("#$t")
+    }
+    std.text.join(out, " ")
+}
+
 pub fn render_home(posts: [Post], css_url: str, app_wasm_url: str, canonical: str) -> str {
     let title = "sebday.dev — Blood Arcade & Notes"
     let items: Vec<sebday_app.PostItem> = []
     for p in posts {
+        let thumb = if p.first_media_kind == "image" { p.first_media_src.clone() } else { "" }
         items.push(sebday_app.PostItem {
             title: p.title.clone(),
             url: p.url_path.clone(),
             date: p.date.clone(),
             short_date: format_date_short(p.date),
-            tags: std.text.join(p.tags, " "),
+            tags: format_hash_tags(p.tags.view_of()),
+            excerpt: make_excerpt(p.description, p.body_md),
+            thumb: move thumb,
         })
     }
     let props = sebday_app.Props { posts: move items }

@@ -7,6 +7,8 @@ pub struct PostItem {
     pub date: str = ""
     pub short_date: str = ""
     pub tags: str = ""
+    pub excerpt: str = ""
+    pub thumb: str = ""
 }
 
 @derive(Eq, Show, Default, web.Wire)
@@ -14,11 +16,10 @@ pub struct Props {
     pub posts: Vec<PostItem> = []
 }
 
-// stage_kind: 0 = Game, 1 = Post, 2 = 3D Shed, 3 = About
+// stage_kind: 0 = Games, 1 = Posts carousel, 2 = 3D Shed, 3 = About
 @derive(Eq, Show, Default, web.Wire)
 pub struct State {
     pub posts: Vec<PostItem> = []
-    pub filter: str = ""
     pub stage_kind: u8 = 0u8
     pub game_id: u8 = 0u8
     pub last_game: u8 = 0u8
@@ -26,23 +27,20 @@ pub struct State {
     pub post_idx: u64 = 0u64
     pub crt_on: bool = false
     pub reload_gen: u64 = 0u64
-    pub mobile_tab: u8 = 0u8
 }
 
 pub enum Msg {
     SelectGame(u8)
     StartGame
     StopGame
+    OpenPosts
     SelectPost(u64)
+    StepPost(i32)
     OpenShed
     OpenAbout
     BackToGame
-    StepPost(i32)
-    SetFilter(str)
-    ClearFilter
     RestartGame
     ToggleCrt
-    SetMobileTab(u8)
 }
 
 pub fn game_title(id: u8) -> str {
@@ -55,13 +53,13 @@ pub fn game_title(id: u8) -> str {
     }
 }
 
-pub fn game_sub(id: u8) -> str {
+pub fn game_short(id: u8) -> str {
     if id == 1u8 {
-        "Wave shooter · Amiga '94"
+        "02 Galaga"
     } else if id == 2u8 {
-        "3D heli combat · Amiga '94"
+        "03 Zeewolf"
     } else {
-        "Isometric 2.5D · Amiga '93"
+        "01 Skidmarks"
     }
 }
 
@@ -140,7 +138,7 @@ pub fn stage_title(s: State) -> str {
     if s.stage_kind == 0u8 {
         game_title(s.game_id)
     } else if s.stage_kind == 1u8 {
-        if s.post_idx < s.posts.len() { s.posts[s.post_idx].title.clone() } else { "WRITING" }
+        if s.post_idx < s.posts.len() { s.posts[s.post_idx].title.clone() } else { "POSTS" }
     } else if s.stage_kind == 2u8 {
         "3D OFFICE STUDIO"
     } else {
@@ -152,7 +150,13 @@ pub fn stage_badge(s: State) -> str {
     if s.stage_kind == 0u8 {
         game_spec(s.game_id)
     } else if s.stage_kind == 1u8 {
-        if s.post_idx < s.posts.len() { s.posts[s.post_idx].date.clone() } else { "" }
+        if s.post_idx < s.posts.len() {
+            let n = s.post_idx + 1u64
+            let total = s.posts.len()
+            "${n} / ${total} · ${s.posts[s.post_idx].short_date}"
+        } else {
+            ""
+        }
     } else if s.stage_kind == 2u8 {
         "THREE.JS · SOOTY LASHES"
     } else {
@@ -160,41 +164,9 @@ pub fn stage_badge(s: State) -> str {
     }
 }
 
-pub fn ascii_lower_contains(haystack: str, needle: str) -> bool {
-    if needle.len() == 0u64 { return true }
-    if needle.len() > haystack.len() { return false }
-    let h = std.bytes.of_str(haystack)
-    let n = std.bytes.of_str(needle)
-    let limit = h.len() - n.len()
-    for i in 0u64..=limit {
-        let ok = true
-        for j in 0u64..n.len() {
-            let hb = h[i + j]
-            let nb = n[j]
-            let hl = if hb >= 65u8 && hb <= 90u8 { hb + 32u8 } else { hb }
-            let nl = if nb >= 65u8 && nb <= 90u8 { nb + 32u8 } else { nb }
-            if hl != nl {
-                ok = false
-                break
-            }
-        }
-        if ok { return true }
-    }
-    false
-}
-
-pub fn post_matches(p: PostItem, q: str) -> bool {
-    let trimmed = q.trim()
-    if trimmed.len() == 0u64 { return true }
-    ascii_lower_contains(p.title, trimmed)
-        || ascii_lower_contains(p.tags, trimmed)
-        || ascii_lower_contains(p.date, trimmed)
-}
-
 pub fn init(move p: Props) -> State {
     State {
         posts: move p.posts,
-        filter: "",
         stage_kind: 0u8,
         game_id: 0u8,
         last_game: 0u8,
@@ -202,7 +174,6 @@ pub fn init(move p: Props) -> State {
         post_idx: 0u64,
         crt_on: false,
         reload_gen: 0u64,
-        mobile_tab: 0u8,
     }
 }
 
@@ -214,7 +185,6 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: web.Cmds<Msg>) {
             s.game_id = gid
             s.last_game = gid
             s.game_started = false
-            s.mobile_tab = 0u8
         },
         .StartGame => {
             s.stage_kind = 0u8
@@ -223,29 +193,16 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: web.Cmds<Msg>) {
         .StopGame => {
             s.game_started = false
         },
+        .OpenPosts => {
+            s.stage_kind = 1u8
+            s.game_started = false
+        },
         .SelectPost(idx) => {
             if idx < s.posts.len() {
                 s.stage_kind = 1u8
                 s.post_idx = idx
                 s.game_started = false
-                s.mobile_tab = 2u8
             }
-        },
-        .OpenShed => {
-            s.stage_kind = 2u8
-            s.game_started = false
-            s.mobile_tab = 2u8
-        },
-        .OpenAbout => {
-            s.stage_kind = 3u8
-            s.game_started = false
-            s.mobile_tab = 2u8
-        },
-        .BackToGame => {
-            s.stage_kind = 0u8
-            s.game_id = s.last_game
-            s.game_started = false
-            s.mobile_tab = 0u8
         },
         .StepPost(delta) => {
             if s.stage_kind == 1u8 && s.posts.len() > 0u64 {
@@ -256,11 +213,18 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: web.Cmds<Msg>) {
                 }
             }
         },
-        .SetFilter(q) => {
-            s.filter = move q
+        .OpenShed => {
+            s.stage_kind = 2u8
+            s.game_started = false
         },
-        .ClearFilter => {
-            s.filter = ""
+        .OpenAbout => {
+            s.stage_kind = 3u8
+            s.game_started = false
+        },
+        .BackToGame => {
+            s.stage_kind = 0u8
+            s.game_id = s.last_game
+            s.game_started = false
         },
         .RestartGame => {
             s.game_started = true
@@ -269,54 +233,49 @@ pub fn on(mut s: State, move msg: Msg, mut _cmds: web.Cmds<Msg>) {
         .ToggleCrt => {
             s.crt_on = !s.crt_on
         },
-        .SetMobileTab(tab) => {
-            s.mobile_tab = tab
-            if tab == 0u8 {
-                s.stage_kind = 0u8
-                s.game_id = s.last_game
-                s.game_started = false
-            }
-        },
     }
 }
 
-priv fn draw_game_card(s: State, id: u8, num: str, mut v: web.View<Msg>) {
+priv fn draw_game_pill(s: State, id: u8, mut v: web.View<Msg>) {
     let active = s.stage_kind == 0u8 && s.game_id == id
-    let cls = if active { "game-card is-active" } else { "game-card" }
-    let key = "gc-${num}"
+    let cls = if active { "act-btn is-active" } else { "act-btn" }
+    let key = "gp-${id}"
+    v.button(key, game_short(id), .SelectGame(id), class: cls)
+}
+
+priv fn draw_side_post_card(p: PostItem, idx: u64, is_prev: bool, mut v: web.View<Msg>) {
+    let cls = if is_prev { "pc-side is-prev" } else { "pc-side is-next" }
+    let key = if is_prev { "pc-prev-${idx}" } else { "pc-next-${idx}" }
+    let kicker = if is_prev { "← NEWER" } else { "OLDER →" }
     v.el("button", key: key, class: cls) { v =>
         v.attr("type", "button")
-        v.on_click(.SelectGame(id))
-        v.span(class: "game-card__bar", decorative: true) { _ => }
-        v.span(class: "game-card__body") { v =>
-            v.span(class: "game-card__head") { v =>
-                v.span(class: "game-card__num") { v => v.text(num) }
-                v.span(class: "game-card__title") { v => v.text(game_title(id)) }
-            }
-            v.span(class: "game-card__sub") { v => v.text(game_sub(id)) }
+        v.on_click(.SelectPost(idx))
+        v.span(class: "pc-side__top") { v =>
+            v.span(class: "pc-side__kicker") { v => v.text(kicker) }
+            v.span(class: "pc-side__date") { v => v.text(p.short_date) }
         }
-        if active {
-            v.span(class: "game-card__play", decorative: true) { v => v.text("▸") }
+        v.span(class: "pc-side__title") { v => v.text(p.title) }
+        if p.thumb.len() > 0u64 {
+            v.span(class: "pc-side__thumb-wrap") { v =>
+                v.el("img", class: "pc-side__thumb") { v =>
+                    v.attr("src", p.thumb)
+                    v.attr("alt", "")
+                    v.attr("loading", "lazy")
+                }
+            }
+        }
+        if p.excerpt.len() > 0u64 {
+            v.span(class: "pc-side__excerpt") { v => v.text(p.excerpt) }
+        }
+        if p.tags.len() > 0u64 {
+            v.span(class: "pc-side__tags") { v => v.text(p.tags) }
         }
     }
 }
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
-    let match_cnt: u64 = 0u64
-    for i in 0u64..s.posts.len() {
-        if post_matches(s.posts[i], s.filter) { match_cnt += 1u64 }
-    }
-
-    let root_cls = if s.mobile_tab == 1u8 {
-        "bw-app is-mobile-list"
-    } else if s.mobile_tab == 2u8 {
-        "bw-app is-mobile-stage"
-    } else {
-        "bw-app is-mobile-arcade"
-    }
-
-    v.div(class: root_cls) { v =>
-        // Top minimal bar
+    v.div(class: "bw-app") { v =>
+        // Top minimal bar: Brand on left, games · 3d shed · posts · about · gh · x on right
         v.header(class: "app-topbar") { v =>
             v.div(class: "app-brand-wrap") { v =>
                 v.el("button", key: "brand", class: "app-brand") { v =>
@@ -330,9 +289,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             v.nav(class: "app-nav", label: "Primary") { v =>
                 let g_cls = if s.stage_kind == 0u8 { "app-nav__btn is-active" } else { "app-nav__btn" }
                 let s_cls = if s.stage_kind == 2u8 { "app-nav__btn is-active" } else { "app-nav__btn" }
+                let p_cls = if s.stage_kind == 1u8 { "app-nav__btn is-active" } else { "app-nav__btn" }
                 let a_cls = if s.stage_kind == 3u8 { "app-nav__btn is-active" } else { "app-nav__btn" }
                 v.button("nav-games", "games", .BackToGame, class: g_cls)
                 v.button("nav-shed", "3d shed", .OpenShed, class: s_cls)
+                v.button("nav-posts", "posts", .OpenPosts, class: p_cls)
                 v.button("nav-about", "about", .OpenAbout, class: a_cls)
                 v.link("https://github.com/sebday", class: "app-nav__ext") { v =>
                     v.attr("target", "_blank")
@@ -347,97 +308,8 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             }
         }
 
-        // Mobile-only switcher bar (hidden on desktop >= 840px via CSS)
-        v.div(class: "app-mobile-bar") { v =>
-            let m0 = if s.mobile_tab == 0u8 { "m-btn is-active" } else { "m-btn" }
-            let m1 = if s.mobile_tab == 1u8 { "m-btn is-active" } else { "m-btn" }
-            v.button("mt-arc", "Arcade", .SetMobileTab(0u8), class: m0)
-            v.button("mt-wrt", "Writing (${s.posts.len()})", .SetMobileTab(1u8), class: m1)
-            if s.mobile_tab == 2u8 {
-                v.button("mt-back", "← list", .SetMobileTab(1u8), class: "m-btn is-cta")
-            }
-        }
-        v.div(class: "app-mobile-games") { v =>
-            let c0 = if s.stage_kind == 0u8 && s.game_id == 0u8 { "m-btn is-active" } else { "m-btn" }
-            let c1 = if s.stage_kind == 0u8 && s.game_id == 1u8 { "m-btn is-active" } else { "m-btn" }
-            let c2 = if s.stage_kind == 0u8 && s.game_id == 2u8 { "m-btn is-active" } else { "m-btn" }
-            v.button("mg-0", "01 Skidmarks", .SelectGame(0u8), class: c0)
-            v.button("mg-1", "02 Galaga", .SelectGame(1u8), class: c1)
-            v.button("mg-2", "03 Zeewolf", .SelectGame(2u8), class: c2)
-        }
-
-        // Main two-pane workspace
+        // Full-viewport single stage (no sidebar)
         v.div(class: "app-body") { v =>
-            // Left rail: Identity + Arcade + Filterable Writing list
-            v.aside(class: "app-rail") { v =>
-                v.div(class: "rail-id") { v =>
-                    v.h1(class: "rail-id__name") { v => v.text("SEBASTIEN DAY") }
-                    v.p(class: "rail-id__bio") { v => v.text("Amiga → Linux → Blood") }
-                }
-
-                v.div(class: "rail-sec") { v =>
-                    v.div(class: "rail-sec__hd") { v =>
-                        v.span { v => v.text("ARCADE") }
-                        v.span(class: "rail-sec__cnt") { v => v.text("3 WASM") }
-                    }
-                    v.div(class: "rail-games") { v =>
-                        draw_game_card(s, 0u8, "01", mut v)
-                        draw_game_card(s, 1u8, "02", mut v)
-                        draw_game_card(s, 2u8, "03", mut v)
-                    }
-                }
-
-                v.div(class: "rail-sec rail-writing") { v =>
-                    v.div(class: "rail-sec__hd") { v =>
-                        v.span { v => v.text("WRITING") }
-                        v.span(class: "rail-sec__cnt") { v => v.text("${match_cnt}") }
-                    }
-                    v.div(class: "rail-filter") { v =>
-                        v.field(
-                            "post-filter",
-                            "Filter posts",
-                            s.filter,
-                            class: "rail-filter__input",
-                            placeholder: "Filter posts…",
-                        ) { move q => .SetFilter(move q) }
-                        if s.filter.len() > 0u64 {
-                            v.button("clear-f", "×", .ClearFilter, class: "rail-filter__clr", label: "Clear filter")
-                        }
-                    }
-                    v.ul(class: "rail-posts") { v =>
-                        for i in 0u64..s.posts.len() {
-                            let p = s.posts[i]
-                            if !post_matches(p, s.filter) { continue }
-                            let active = s.stage_kind == 1u8 && s.post_idx == i
-                            let li_cls = if active { "rail-post is-active" } else { "rail-post" }
-                            let row_key = "p-${i}"
-                            v.li(key: row_key, class: li_cls) { v =>
-                                v.el("button", class: "rail-post__btn") { v =>
-                                    v.attr("type", "button")
-                                    v.on_click(.SelectPost(i))
-                                    v.span(class: "rail-post__bar", decorative: true) { _ => }
-                                    v.span(class: "rail-post__meta") { v =>
-                                        v.span(class: "rail-post__date") { v => v.text(p.short_date) }
-                                        v.span(class: "rail-post__title") { v => v.text(p.title) }
-                                    }
-                                }
-                            }
-                        }
-                        if match_cnt == 0u64 {
-                            v.li(key: "empty", class: "rail-post__empty") { v =>
-                                v.text("No matching posts")
-                            }
-                        }
-                    }
-                }
-
-                v.div(class: "rail-foot") { v =>
-                    v.span(class: "rail-foot__dot", decorative: true) { _ => }
-                    v.span { v => v.text("Blood 0.0.26 · 0 user JS") }
-                }
-            }
-
-            // Right stage: Header + Live inline iframe (Game / Post / 3D Shed / About) + Contextual controls
             v.section(class: "app-stage") { v =>
                 v.div(class: "stage-hd") { v =>
                     v.div(class: "stage-hd__left") { v =>
@@ -447,42 +319,73 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                     v.span(class: "stage-hd__badge") { v => v.text(stage_badge(s)) }
                 }
 
-                let frame_cls = if s.stage_kind == 2u8 {
-                    "stage-frame is-flush"
-                } else if s.stage_kind == 0u8 && s.game_started && s.crt_on {
-                    "stage-frame is-crt"
-                } else {
-                    "stage-frame"
-                }
-                v.div(class: frame_cls) { v =>
-                    if s.stage_kind == 0u8 && !s.game_started {
-                        v.div(key: "game-lobby", class: "game-lobby") { v =>
-                            v.el("img", class: "game-lobby__bg") { v =>
-                                v.attr("src", game_thumb(s.game_id))
-                                v.attr("alt", "")
-                            }
-                            v.div(class: "game-lobby__scrim") { v =>
-                                v.span(class: "game-lobby__kicker") { v => v.text(game_spec(s.game_id)) }
-                                v.h2(class: "game-lobby__title") { v => v.text(game_title(s.game_id)) }
-                                v.p(class: "game-lobby__blurb") { v => v.text(game_blurb(s.game_id)) }
-                                v.p(class: "game-lobby__keys") { v => v.text(game_keys(s.game_id)) }
-                                v.button("btn-play", "▸ PLAY ${game_title(s.game_id)}", .StartGame, class: "play-btn")
+                if s.stage_kind == 1u8 {
+                    // Posts 3D depth carousel: active post centered, faded prev & next set back on either side
+                    v.div(key: "post-carousel", class: "post-carousel") { v =>
+                        if s.post_idx > 0u64 && s.posts.len() > 0u64 {
+                            let prev_i = s.post_idx - 1u64
+                            draw_side_post_card(s.posts[prev_i], prev_i, true, mut v)
+                        }
+                        v.div(key: "pc-center", class: "pc-center") { v =>
+                            v.el("iframe", key: "post-iframe", class: "stage-iframe") { v =>
+                                v.attr("name", "sebstage")
+                                v.attr("title", stage_title(s))
+                                v.attr("src", stage_base_url(s))
+                                v.attr("allow", "fullscreen")
                             }
                         }
+                        if s.post_idx + 1u64 < s.posts.len() {
+                            let next_i = s.post_idx + 1u64
+                            draw_side_post_card(s.posts[next_i], next_i, false, mut v)
+                        }
+                    }
+                } else {
+                    let frame_cls = if s.stage_kind == 2u8 {
+                        "stage-frame is-flush"
+                    } else if s.stage_kind == 0u8 && s.game_started && s.crt_on {
+                        "stage-frame is-crt"
                     } else {
-                        v.el("iframe", key: "stage-iframe", class: "stage-iframe") { v =>
-                            v.attr("name", "sebstage")
-                            v.attr("title", stage_title(s))
-                            v.attr("src", stage_iframe_src(s))
-                            v.attr("allow", "fullscreen")
+                        "stage-frame"
+                    }
+                    v.div(class: frame_cls) { v =>
+                        if s.stage_kind == 0u8 && !s.game_started {
+                            v.div(key: "game-lobby", class: "game-lobby") { v =>
+                                v.el("img", class: "game-lobby__bg") { v =>
+                                    v.attr("src", game_thumb(s.game_id))
+                                    v.attr("alt", "")
+                                }
+                                v.div(class: "game-lobby__scrim") { v =>
+                                    v.span(class: "game-lobby__kicker") { v => v.text(game_spec(s.game_id)) }
+                                    v.h2(class: "game-lobby__title") { v => v.text(game_title(s.game_id)) }
+                                    v.p(class: "game-lobby__blurb") { v => v.text(game_blurb(s.game_id)) }
+                                    v.p(class: "game-lobby__keys") { v => v.text(game_keys(s.game_id)) }
+                                    v.button("btn-play", "▸ PLAY ${game_title(s.game_id)}", .StartGame, class: "play-btn")
+                                }
+                            }
+                        } else {
+                            v.el("iframe", key: "stage-iframe", class: "stage-iframe") { v =>
+                                v.attr("name", "sebstage")
+                                v.attr("title", stage_title(s))
+                                v.attr("src", stage_iframe_src(s))
+                                v.attr("allow", "fullscreen")
+                            }
                         }
                     }
                 }
 
+                // Bottom contextual bar (hidden for 3D shed which renders its own matched bar)
                 if s.stage_kind != 2u8 {
                     v.div(class: "stage-ft") { v =>
                         if s.stage_kind == 0u8 {
-                            v.span(class: "stage-ft__keys") { v => v.text(game_keys(s.game_id)) }
+                            v.div(class: "stage-ft__left") { v =>
+                                v.div(class: "stage-ft__btns") { v =>
+                                    draw_game_pill(s, 0u8, mut v)
+                                    draw_game_pill(s, 1u8, mut v)
+                                    draw_game_pill(s, 2u8, mut v)
+                                }
+                                v.span(class: "stage-ft__sep", decorative: true) { _ => }
+                                v.span(class: "stage-ft__keys") { v => v.text(game_keys(s.game_id)) }
+                            }
                             v.div(class: "stage-ft__btns") { v =>
                                 if s.game_started {
                                     v.el("button", key: "btn-stop", id: "btn-stop", class: "act-btn") { v =>
@@ -503,21 +406,28 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                                 }
                             }
                         } else if s.stage_kind == 1u8 {
-                            v.div(class: "stage-ft__btns") { v =>
-                                if s.post_idx > 0u64 {
-                                    v.button("btn-newer", "← newer", .StepPost(-1i32), class: "act-btn")
+                            v.div(class: "stage-ft__left") { v =>
+                                v.div(class: "stage-ft__btns") { v =>
+                                    if s.post_idx > 0u64 {
+                                        v.button("btn-newer", "← newer", .StepPost(-1i32), class: "act-btn")
+                                    }
+                                    if s.post_idx + 1u64 < s.posts.len() {
+                                        v.button("btn-older", "older →", .StepPost(1i32), class: "act-btn")
+                                    }
                                 }
-                                if s.post_idx + 1u64 < s.posts.len() {
-                                    v.button("btn-older", "older →", .StepPost(1i32), class: "act-btn")
-                                }
+                                v.span(class: "stage-ft__keys") { v => v.text(stage_badge(s)) }
                             }
                             v.div(class: "stage-ft__btns") { v =>
+                                v.link("/posts/", class: "act-btn") { v =>
+                                    v.attr("target", "_blank")
+                                    v.attr("rel", "noreferrer")
+                                    v.text("all posts ↗")
+                                }
                                 v.link(stage_base_url(s), class: "act-btn") { v =>
                                     v.attr("target", "_blank")
                                     v.attr("rel", "noreferrer")
                                     v.text("open ↗")
                                 }
-                                v.button("btn-arc", "▸ arcade", .BackToGame, class: "act-btn is-cta")
                             }
                         } else {
                             v.span(class: "stage-ft__keys") { v => v.text(stage_badge(s)) }
@@ -527,7 +437,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                                     v.attr("rel", "noreferrer")
                                     v.text("open ↗")
                                 }
-                                v.button("btn-arc2", "▸ arcade", .BackToGame, class: "act-btn is-cta")
+                                v.button("btn-arc2", "▸ games", .BackToGame, class: "act-btn is-cta")
                             }
                         }
                     }
