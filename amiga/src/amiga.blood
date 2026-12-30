@@ -122,13 +122,46 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
         slug: "/about/",
         content: about_body,
     })
+    // Clean gridded Workbench columns matching local AmiBlood:
+    // Col 1 (x=26):  Ram Disk, BloodBench, Demoscene, Posts
+    // Col 2 (x=152): The Settlers, Zeewolf 2, Deluxe Galaga, Skidmarks, Worms
+    // Col 3 (x=278): DeluxePaint, OctaMED
+    // Right (x=530): About Seb, 3D Shed
     os.icons.push(amigabos.DeskIcon {
-        x: 26i32, y: 112i32, kind: amigabos.ICON_DRAWER, label: "Posts",
+        x: 26i32, y: 112i32, kind: amigabos.ICON_DRAWER, label: "Demoscene",
+        volume: "Demos:", app_id: amigabos.APP_NONE, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 26i32, y: 154i32, kind: amigabos.ICON_DRAWER, label: "Posts",
         volume: "Posts:", app_id: amigabos.APP_NONE, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
-        x: 26i32, y: 154i32, kind: amigabos.ICON_DRAWER, label: "Demoscene",
-        volume: "Demos:", app_id: amigabos.APP_NONE, selected: false,
+        x: 152i32, y: 28i32, kind: amigabos.ICON_GAME, label: "The Settlers",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 5u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 152i32, y: 70i32, kind: amigabos.ICON_GAME, label: "Zeewolf 2",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 6u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 152i32, y: 112i32, kind: amigabos.ICON_GAME, label: "Deluxe Galaga",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 2u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 152i32, y: 154i32, kind: amigabos.ICON_GAME, label: "Skidmarks",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 3u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 152i32, y: 196i32, kind: amigabos.ICON_GAME, label: "Worms",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 4u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 278i32, y: 28i32, kind: amigabos.ICON_DISK, label: "DeluxePaint",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 1u8, selected: false,
+    })
+    os.icons.push(amigabos.DeskIcon {
+        x: 278i32, y: 70i32, kind: amigabos.ICON_DISK, label: "OctaMED",
+        volume: "", app_id: amigabos.APP_ADF_BASE + 0u8, selected: false,
     })
     os.icons.push(amigabos.DeskIcon {
         x: 530i32, y: 28i32, kind: amigabos.ICON_ABOUT, label: "About Seb",
@@ -137,34 +170,6 @@ fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
     os.icons.push(amigabos.DeskIcon {
         x: 530i32, y: 70i32, kind: amigabos.ICON_SHED, label: "3D Shed",
         volume: "", app_id: amigabos.APP_SHED, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 530i32, y: 112i32, kind: amigabos.ICON_DISK, label: "OctaMED",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 0u8, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 530i32, y: 154i32, kind: amigabos.ICON_DISK, label: "DeluxePaint",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 1u8, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 530i32, y: 196i32, kind: amigabos.ICON_GAME, label: "Deluxe Galaga",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 2u8, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 148i32, y: 218i32, kind: amigabos.ICON_GAME, label: "Skidmarks",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 3u8, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 248i32, y: 218i32, kind: amigabos.ICON_GAME, label: "Worms",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 4u8, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 338i32, y: 218i32, kind: amigabos.ICON_GAME, label: "The Settlers",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 5u8, selected: false,
-    })
-    os.icons.push(amigabos.DeskIcon {
-        x: 448i32, y: 218i32, kind: amigabos.ICON_GAME, label: "Zeewolf 2",
-        volume: "", app_id: amigabos.APP_ADF_BASE + 6u8, selected: false,
     })
     add_demo_entry(mut os, "State of the Art", 7u8)
     add_demo_entry(mut os, "Jesus on E's", 8u8)
