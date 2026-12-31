@@ -24,3 +24,4 @@ echo "Building blood-web SSG..."
 echo "Generating static site -> dist/..."
 rm -rf dist
 ./.build/sebday-ssg .
+python3 scripts/cachebust_runtime.py
