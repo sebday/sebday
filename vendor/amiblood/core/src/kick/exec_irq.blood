@@ -324,6 +324,9 @@ priv fn irq_finish_chain(mut cpu: Cpu, mut bus: Bus) {
             return
         }
     }
+    if input_begin_handlers(mut cpu, mut bus) {
+        return
+    }
     cpu.pc = BK_RTE_STUB
 }
 

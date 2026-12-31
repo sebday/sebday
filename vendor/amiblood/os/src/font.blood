@@ -120,17 +120,19 @@ pub fn glyph_row(ch: u8, row: i32) -> u8 {
 pub fn draw_char(mut fb: Vec<u32>, x: i32, y: i32, ch: u8, col: u32, clip_x1: i32, clip_y1: i32) {
     let bits = glyph_bits(ch)
     if bits == 0u64 { return }
+    let fw = fb_width_for(fb.len())
+    let fh = fb_height_for(fb.len())
     for row in 0i32..8i32 {
         let py = y + row
-        if py < 0i32 || py >= clip_y1 || py >= OS_H.to_i32() { continue }
+        if py < 0i32 || py >= clip_y1 || py >= fh.to_i32() { continue }
         let shift = ((7i32 - row) * 8i32).to_u64()
         let line = ((bits >> shift) & 0xFFu64).to_u8()
         if line == 0u8 { continue }
-        let base = py.to_u64() * OS_W
+        let base = py.to_u64() * fw
         for bx in 0i32..8i32 {
             if ((line >> (7i32 - bx).to_u8()) & 1u8) != 0u8 {
                 let px = x + bx
-                if px >= 0i32 && px < clip_x1 && px < OS_W.to_i32() {
+                if px >= 0i32 && px < clip_x1 && px < fw.to_i32() {
                     fb[base + px.to_u64()] = col
                 }
             }
@@ -151,7 +153,9 @@ pub fn draw_text_clipped(mut fb: Vec<u32>, x: i32, y: i32, s: str, col: u32, cli
 }
 
 pub fn draw_text(mut fb: Vec<u32>, x: i32, y: i32, s: str, col: u32) {
-    draw_text_clipped(mut fb, x, y, s, col, OS_W.to_i32(), OS_H.to_i32())
+    let fw = fb_width_for(fb.len()).to_i32()
+    let fh = fb_height_for(fb.len()).to_i32()
+    draw_text_clipped(mut fb, x, y, s, col, fw, fh)
 }
 
 // Workbench 3.1 uses crisp regular Topaz 8 (never smeared fake bold) for screenbar & titles.

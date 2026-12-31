@@ -1,6 +1,6 @@
 namespace amiga_core
 
-// Clean-room exec.library for BloodKick 40.68.
+// Clean-room exec.library for Bloodstart 40.68.
 // Public NDK 3.1 LVO offsets, register conventions, and struct layouts only.
 
 pub const MEMF_PUBLIC: u32 = 1u32
@@ -64,8 +64,33 @@ pub const PR_CIS: u32 = 156u32
 pub const PR_COS: u32 = 160u32
 pub const PR_CLI: u32 = 172u32
 pub const PR_WINDOWPTR: u32 = 184u32
+pub const CLI_SETNAME: u32 = 4u32
+pub const CLI_CMDNAME: u32 = 16u32
+pub const CLI_PROMPT: u32 = 24u32
+pub const CLI_CMDFILE: u32 = 36u32
 pub const CLI_MODULE: u32 = 60u32
+pub const BK_CLI_SETNAME_BUF: u32 = 0x0000F740u32
+pub const BK_CLI_PROMPT_BUF: u32 = 0x0000F760u32
+pub const BK_CLI_CMDFILE_BUF: u32 = 0x0000F780u32
+pub const BK_CLI_CMDNAME_BUF: u32 = 0x0000F800u32
 pub const NT_PROCESS: u8 = 13u8
+
+pub fn exec_write_bstr(mut bus: Bus, addr: u32, max_len: u64, s: str) {
+    let n = if s.len() > max_len { max_len } else { s.len() }
+    bus.write8(addr, n.to_u8())
+    let i = 0u64
+    while i < n {
+        bus.write8(addr + 1u32 + i.to_u32(), s.byte(i))
+        i += 1u64
+    }
+    bus.write8(addr + 1u32 + n.to_u32(), 0u8)
+}
+
+pub fn exec_set_cli_cmdname(mut bus: Bus, name: str) {
+    let use_name = if name.len() > 0u64 { name } else { "amiblood" }
+    exec_write_bstr(mut bus, BK_CLI_CMDNAME_BUF, 120u64, use_name)
+    bus.write32(BK_BOOT_CLI + CLI_CMDNAME, BK_CLI_CMDNAME_BUF >> 2u32)
+}
 
 priv fn exec_boot_cli(mut bus: Bus) {
     let i = 0u32
@@ -73,7 +98,14 @@ priv fn exec_boot_cli(mut bus: Bus) {
         bus.write8(BK_BOOT_CLI + i, 0u8)
         i += 1u32
     }
+    exec_write_bstr(mut bus, BK_CLI_SETNAME_BUF, 28u64, "DF0:")
+    exec_write_bstr(mut bus, BK_CLI_PROMPT_BUF, 28u64, "%N.%S> ")
+    exec_write_bstr(mut bus, BK_CLI_CMDFILE_BUF, 28u64, "")
+    bus.write32(BK_BOOT_CLI + CLI_SETNAME, BK_CLI_SETNAME_BUF >> 2u32)
+    exec_set_cli_cmdname(mut bus, "amiblood")
     bus.write32(BK_BOOT_CLI + 20u32, 10u32)          // cli_FailLevel
+    bus.write32(BK_BOOT_CLI + CLI_PROMPT, BK_CLI_PROMPT_BUF >> 2u32)
+    bus.write32(BK_BOOT_CLI + CLI_CMDFILE, BK_CLI_CMDFILE_BUF >> 2u32)
     bus.write32(BK_BOOT_CLI + 40u32, 0xFFFFFFFFu32)  // cli_Interactive
     bus.write32(BK_BOOT_CLI + 52u32, 4096u32)        // cli_DefaultStack
 }
@@ -98,7 +130,7 @@ pub fn exec_cold_init(mut bus: Bus) {
     }
     bus.write8(BK_THIS_TASK + LN_TYPE, NT_PROCESS)
     bus.write8(BK_THIS_TASK + 15u32, 2u8)   // TS_RUN
-    bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0xFFFF0000u32)
+    bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0x0000FFFFu32)
     bus.write32(BK_EXEC_BASE + EXB_THISTASK, BK_THIS_TASK)
     exec_new_list(mut bus, BK_EXEC_BASE + EXB_PORTLIST)
     bus.bk.this_task = BK_THIS_TASK
@@ -108,7 +140,7 @@ pub fn exec_cold_init(mut bus: Bus) {
     bus.write8(port + MP_FLAGS, PA_SIGNAL)
     bus.write8(port + MP_SIGBIT, 8u8)
     bus.write32(port + MP_SIGTASK, BK_THIS_TASK)
-    bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0xFFFF0000u32 | (1u32 << 8u32))
+    bus.write32(BK_THIS_TASK + TC_SIGALLOC, 0x0000FFFFu32)
     exec_new_list(mut bus, port + MP_MSGLIST)
     bus.write32(BK_THIS_TASK + PR_CLI, BK_BOOT_CLI >> 2u32)
     bus.write32(BK_THIS_TASK + PR_WINDOWPTR, 0xFFFFFFFFu32)
@@ -122,7 +154,11 @@ pub fn exec_vblank(mut cpu: Cpu, mut bus: Bus) -> u32 {
     bus.custom.intreq = bus.custom.intreq & (INT_VERTB ^ 0xFFFFu16)
     devices_timer_vblank(mut bus)
     intuition_vblank(mut bus)
+    input_prepare_vblank(mut bus)
     irq_on_vblank(mut cpu, mut bus)
+    if bus.bk.irq_depth == 0u32 {
+        let _ = input_begin_handlers(mut cpu, mut bus)
+    }
     tasks_on_vblank(mut cpu, mut bus)
     20u32
 }
@@ -154,28 +190,42 @@ pub fn exec_findresident(mut cpu: Cpu, mut bus: Bus) -> u32 {
 
 @overflow(wrap)
 @overflow(wrap)
-pub fn exec_superstate(mut cpu: Cpu) -> u32 {
+pub fn exec_superstate(mut cpu: Cpu, mut bus: Bus) -> u32 {
     // Public SuperState(): enter supervisor and return the old SSP, or 0 if already supervisor.
     if (cpu.sr & SR_S) != 0u16 {
         cpu.d[0u64] = 0u32
         return 8u32
     }
-    cpu.usp = cpu.a[7u64]
+    // The LVO stub ends in RTS. JSR left the return PC on the user stack, but
+    // RTS after the mode switch pops SSP, so move that return address across.
+    let ret = bus.read32(cpu.a[7u64])
+    let usp = cpu.a[7u64] + 4u32
     let old_ssp = cpu.ssp
     cpu.set_sr(cpu.sr | SR_S)
+    cpu.usp = usp
+    cpu.a[7u64] = cpu.a[7u64] - 4u32
+    bus.write32(cpu.a[7u64], ret)
+    cpu.ssp = cpu.a[7u64]
     cpu.d[0u64] = old_ssp
     12u32
 }
 
 @overflow(wrap)
-pub fn exec_userstate(mut cpu: Cpu) -> u32 {
+pub fn exec_userstate(mut cpu: Cpu, mut bus: Bus) -> u32 {
     // Public UserState(D0=sysStack). A zero stack means SuperState found supervisor already.
     let sys = cpu.d[0u64]
     if sys == 0u32 || (cpu.sr & SR_S) == 0u16 {
         return 8u32
     }
+    // RTS after returning to user mode pops USP, so move the stub return PC there.
+    let ret = bus.read32(cpu.a[7u64])
+    cpu.a[7u64] = cpu.a[7u64] + 4u32
     cpu.ssp = sys
     cpu.set_sr(cpu.sr & (0xFFFFu16 ^ SR_S))
+    cpu.a[7u64] = cpu.a[7u64] - 4u32
+    bus.write32(cpu.a[7u64], ret)
+    cpu.usp = cpu.a[7u64]
+    cpu.ssp = sys
     12u32
 }
 
@@ -205,10 +255,15 @@ pub fn exec_initresident(mut cpu: Cpu, mut bus: Bus) -> u32 {
     cpu.d[0u64] = 0u32
     if tag == 0u32 { return 12u32 }
     let name = read_cstr(mut bus, bus.read32(tag + 14u32))
-    cpu.d[0u64] = if name == "dos.library" { BK_DOS_BASE }
-        else if name == "expansion.library" { BK_EXP_BASE }
-        else { 0u32 }
-    16u32
+    if name == "dos.library" {
+        cpu.d[0u64] = BK_DOS_BASE
+        return 16u32
+    }
+    if name == "expansion.library" {
+        cpu.d[0u64] = BK_EXP_BASE
+        return 16u32
+    }
+    disk_init_resident(mut cpu, mut bus, tag, cpu.d[1u64], false)
 }
 
 pub fn exec_wait_poll(mut cpu: Cpu, mut bus: Bus) -> u32 {
@@ -265,17 +320,41 @@ pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_EXEC_SUPERVISOR => {
             exec_supervisor(mut cpu, mut bus)
         },
-        TRAP_EXEC_SUPERSTATE => { exec_superstate(mut cpu) },
-        TRAP_EXEC_USERSTATE => { exec_userstate(mut cpu) },
+        TRAP_EXEC_SUPERSTATE => { exec_superstate(mut cpu, mut bus) },
+        TRAP_EXEC_USERSTATE => { exec_userstate(mut cpu, mut bus) },
         TRAP_EXEC_ALLOCMEM => { exec_allocmem(mut cpu, mut bus) },
         TRAP_EXEC_ALLOCVEC => { exec_allocvec(mut cpu, mut bus) },
         TRAP_EXEC_ALLOCABS => { exec_allocabs(mut cpu, mut bus) },
         TRAP_EXEC_FREEMEM => { exec_freemem(mut cpu, mut bus) },
         TRAP_EXEC_FREEVEC => { exec_freevec(mut cpu, mut bus) },
         TRAP_EXEC_AVAILMEM => { exec_availmem(mut cpu, mut bus) },
+        TRAP_EXEC_ALLOCENTRY => { exec_allocentry(mut cpu, mut bus) },
+        TRAP_EXEC_FREEENTRY => { exec_freeentry(mut cpu, mut bus) },
+        TRAP_EXEC_CREATEPOOL => {
+            let pool = mem_alloc(mut bus, 16u32, MEMF_PUBLIC | MEMF_CLEAR)
+            if pool != 0u32 {
+                bus.write32(pool, cpu.d[0u64])       // memFlags
+                bus.write32(pool + 4u32, cpu.d[1u64]) // puddleSize
+                bus.write32(pool + 8u32, cpu.d[2u64]) // threshSize
+            }
+            cpu.d[0u64] = pool
+            16u32
+        },
+        TRAP_EXEC_DELETEPOOL => { 8u32 },
+        TRAP_EXEC_ALLOCPOOLED => {
+            let pool = cpu.a[0u64]
+            let flags = if pool != 0u32 { bus.read32(pool) } else { MEMF_PUBLIC }
+            cpu.d[0u64] = mem_alloc(mut bus, cpu.d[0u64], flags)
+            16u32
+        },
+        TRAP_EXEC_FREEPOOLED => {
+            mem_free(mut bus, cpu.a[1u64], cpu.d[0u64])
+            12u32
+        },
         TRAP_EXEC_TYPEOFMEM => { exec_typeofmem(mut cpu, mut bus) },
         TRAP_EXEC_OPENLIB | TRAP_EXEC_OLDOPENLIB => {
             let name = read_cstr(mut bus, cpu.a[1u64])
+            let version = if trap_id == TRAP_EXEC_OPENLIB { cpu.d[0u64] } else { 0u32 }
             cpu.d[0u64] = if name == "graphics.library" { BK_GFX_BASE }
                 else if name == "dos.library" { BK_DOS_BASE }
                 else if name == "intuition.library" { BK_INTUI_BASE }
@@ -290,12 +369,21 @@ pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
                 else if name == "mathffp.library" { BK_MATHFFP_BASE }
                 else if name == "mathieeesingbas.library" { BK_MATHIEEE_BASE }
                 else if name == "mathtrans.library" { BK_MATHTRANS_BASE }
+                else if name == "iffparse.library" { BK_IFFPARSE_BASE }
+                else if name == "workbench.library" { BK_WORKBENCH_BASE }
+                else if name == "rexxsyslib.library" { BK_REXX_BASE }
+                else if name == "asl.library" { BK_ASL_BASE }
                 else { 0u32 }
             if cpu.d[0u64] == 0u32 {
-                bk_log_unimpl(mut bus, cpu, trap_id)
+                return disk_open_library(mut cpu, mut bus, name.clone(), version)
             }
             24u32
         },
+        TRAP_EXEC_INITSTRUCT => { exec_initstruct(mut cpu, mut bus) },
+        TRAP_EXEC_MAKELIBRARY => { exec_makelibrary(mut cpu, mut bus) },
+        TRAP_EXEC_MAKEFUNCTIONS => { exec_makefunctions(mut cpu, mut bus) },
+        TRAP_EXEC_ADDLIBRARY => { exec_addlibrary(mut cpu, mut bus) },
+        TRAP_EXEC_RAWDOFMT => { exec_rawdofmt(mut cpu, mut bus) },
         TRAP_EXEC_CLOSELIB => { 8u32 },
         TRAP_EXEC_OPENDEV => {
             devices_open(mut cpu, mut bus)
@@ -352,6 +440,31 @@ pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_EXEC_OPENRESOURCE => { exec_openresource(mut cpu, mut bus) },
         TRAP_EXEC_FINDRESIDENT => { exec_findresident(mut cpu, mut bus) },
         TRAP_EXEC_INITRESIDENT => { exec_initresident(mut cpu, mut bus) },
+        TRAP_EXEC_INITSEM => { exec_initsem(mut cpu, mut bus) },
+        TRAP_EXEC_OBTAINSEM => { exec_obtainsem(mut cpu, mut bus) },
+        TRAP_EXEC_RELEASESEM => { exec_releasesem(mut cpu, mut bus) },
+        TRAP_EXEC_ATTEMPTSEM => { exec_attemptsem(mut cpu, mut bus) },
+        TRAP_EXEC_FINDSEM => { exec_findsem(mut cpu, mut bus) },
+        TRAP_EXEC_ADDSEM => { exec_addsem(mut cpu, mut bus) },
+        TRAP_EXEC_REMSEM => { exec_remsem(mut cpu, mut bus) },
+        TRAP_EXEC_SETFUNC => {
+            // SetFunction(library=a1, funcOffset=a0, newFunction=d0) -> old function
+            let lib = cpu.a[1u64]
+            let off = cpu.a[0u64]
+            let neu = cpu.d[0u64]
+            cpu.d[0u64] = 0u32
+            if lib != 0u32 && neu != 0u32 {
+                let vec = lib + off
+                let old = vec
+                if bus.read16(vec) == 0x4EF9u16 {
+                    old = bus.read32(vec + 2u32)
+                }
+                bus.write16(vec, 0x4EF9u16)
+                bus.write32(vec + 2u32, neu)
+                cpu.d[0u64] = old
+            }
+            16u32
+        },
         _ => { 0u32 },
     }
 }

@@ -256,7 +256,7 @@ pub fn exec_addtask(mut cpu: Cpu, mut bus: Bus) -> u32 {
     cpu.d[0u64] = 0u32
     if task == 0u32 || init_pc == 0u32 { return 16u32 }
     bus.write8(task + LN_TYPE, 1u8)
-    bus.write32(task + TC_SIGALLOC, 0xFFFF0000u32)
+    bus.write32(task + TC_SIGALLOC, 0x0000FFFFu32)
     bus.write32(task + TC_SIGWAIT, 0u32)
     bus.write32(task + TC_SIGRECVD, 0u32)
     let sp = bus.read32(task + TC_SPREG)
@@ -353,6 +353,7 @@ pub fn tasks_on_vblank(mut cpu: Cpu, mut bus: Bus) {
     tasks_wake_waiters(mut bus)
     if bus.bk.forbid_cnt > 0i32 { return }
     if bus.bk.irq_depth > 0u32 { return }
+    if bus.bk.input_active { return }
     // Quantum: rotate to the next ready task when one exists.
     let next = tasks_pick_ready(mut bus)
     if next == 0u32 { return }

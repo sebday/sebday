@@ -31,9 +31,11 @@ pub struct Cia {
     pub disk_track0: bool
     pub disk_wprot: bool
     pub disk_change: bool
-    // Keyboard queue (Amiga raw scancodes). Host appends with key_queue.push;
+    // Keyboard queue (Amiga raw scancodes). Host appends with push_key;
     // key_head is the next undelivered index. Compact restores key_queue[0] as next.
     pub key_queue: Vec<u8>
+    pub intui_keys: Vec<u8>
+    pub input_keys: Vec<u8>
     pub key_head: u64
     pub sdr_delay: u32
     // After a keyboard byte, wait for the OS handshake pulse on CRA SPMODE.
@@ -72,6 +74,8 @@ pub fn Cia.new(is_a: bool) -> Cia {
         disk_wprot: true,
         disk_change: true,
         key_queue: Vec.new<u8>(),
+        intui_keys: Vec.new<u8>(),
+        input_keys: Vec.new<u8>(),
         key_head: 0u64,
         sdr_delay: 0u32,
         key_wait_handshake: false,
@@ -106,6 +110,52 @@ pub fn Cia.set_irq(mut c: Cia, bit: u8) {
     c.icr_data = c.icr_data | bit
     if (c.icr_data & c.icr_mask & 0x1Fu8) != 0u8 {
         c.icr_data = c.icr_data | 0x80u8
+    }
+}
+
+// Side-effect-free CIA register peek for the debugger. ICR and TOD keep their latches.
+@overflow(wrap)
+pub fn Cia.peek(c: Cia, reg: u8) -> u8 {
+    let r = reg & 0x0Fu8
+    match r {
+        0u8 => {
+            if c.is_a {
+                let inp: u8 = 0xFCu8
+                if c.fire1 { inp = inp & 0x7Fu8 }
+                if c.fire0 { inp = inp & 0xBFu8 }
+                if c.disk_ready { inp = inp & 0xDFu8 }
+                if c.disk_track0 { inp = inp & 0xEFu8 }
+                if c.disk_wprot { inp = inp & 0xF7u8 }
+                if c.disk_change { inp = inp & 0xFBu8 }
+                return (c.pra & c.ddra) | (inp & (0xFFu8 ^ c.ddra))
+            } else {
+                return (c.pra & c.ddra) | (0xFFu8 & (0xFFu8 ^ c.ddra))
+            }
+        },
+        1u8 => (c.prb & c.ddrb) | (0xFFu8 & (0xFFu8 ^ c.ddrb)),
+        2u8 => c.ddra,
+        3u8 => c.ddrb,
+        4u8 => (c.ta & 0xFFu16).to_u8(),
+        5u8 => ((c.ta >> 8u16) & 0xFFu16).to_u8(),
+        6u8 => (c.tb & 0xFFu16).to_u8(),
+        7u8 => ((c.tb >> 8u16) & 0xFFu16).to_u8(),
+        8u8 => {
+            let v = if c.tod_latched { c.tod_latch } else { c.tod }
+            (v & 0xFFu32).to_u8()
+        },
+        9u8 => {
+            let v = if c.tod_latched { c.tod_latch } else { c.tod }
+            ((v >> 8u32) & 0xFFu32).to_u8()
+        },
+        10u8 => {
+            let v = if c.tod_latched { c.tod_latch } else { c.tod }
+            ((v >> 16u32) & 0xFFu32).to_u8()
+        },
+        12u8 => c.sdr,
+        13u8 => c.icr_data,
+        14u8 => c.cra & 0xEFu8,
+        15u8 => c.crb & 0xEFu8,
+        _ => 0xFFu8,
     }
 }
 
@@ -270,6 +320,13 @@ pub fn Cia.write(mut c: Cia, reg: u8, val: u8) {
         },
         _ => {},
     }
+}
+
+// Queue an Amiga raw scancode for both CIA-A hardware serial delivery and Bloodstart HLE consumers.
+pub fn Cia.push_key(mut c: Cia, raw_code: u8) {
+    c.key_queue.push(raw_code)
+    c.intui_keys.push(raw_code)
+    c.input_keys.push(raw_code)
 }
 
 // Drop consumed prefix bytes so remaining scancodes stay visible at key_queue[0].

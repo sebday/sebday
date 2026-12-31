@@ -1,0 +1,163 @@
+namespace amiga_core
+
+priv fn disk_push16(mut out: Vec<u8>, v: u16) {
+    out.push(((v >> 8u16) & 0xFFu16).to_u8())
+    out.push((v & 0xFFu16).to_u8())
+}
+
+priv fn disk_push32(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24u32) & 0xFFu32).to_u8())
+    out.push(((v >> 16u32) & 0xFFu32).to_u8())
+    out.push(((v >> 8u32) & 0xFFu32).to_u8())
+    out.push((v & 0xFFu32).to_u8())
+}
+
+priv fn disk_put32(mut out: Vec<u8>, at: u64, v: u32) {
+    out[at] = ((v >> 24u32) & 0xFFu32).to_u8()
+    out[at + 1u64] = ((v >> 16u32) & 0xFFu32).to_u8()
+    out[at + 2u64] = ((v >> 8u32) & 0xFFu32).to_u8()
+    out[at + 3u64] = (v & 0xFFu32).to_u8()
+}
+
+// Minimal AUTOINIT library: resident, NULL init, four standard vectors.
+priv fn disk_build_test_library() -> Vec<u8> {
+    let code = Vec.new<u8>()
+    disk_push16(mut code, 0x70FFu16) // moveq #-1,d0
+    disk_push16(mut code, 0x4E75u16) // rts
+    // Resident at offset 4.
+    disk_push16(mut code, 0x4AFCu16)
+    disk_push32(mut code, 4u32)      // match tag
+    disk_push32(mut code, 30u32)     // end skip
+    code.push(0x80u8)                // RTF_AUTOINIT
+    code.push(1u8)                   // version
+    code.push(9u8)                   // NT_LIBRARY
+    code.push(0u8)                   // pri
+    disk_push32(mut code, 66u32)     // name
+    disk_push32(mut code, 66u32)     // id
+    disk_push32(mut code, 30u32)     // init table
+    // AutoInit at 30.
+    disk_push32(mut code, 34u32)     // dSize
+    disk_push32(mut code, 46u32)     // vectors
+    disk_push32(mut code, 100u32)    // structure
+    disk_push32(mut code, 0u32)      // init func
+    // Vectors at 46: open, close, expunge, extfunc, -1
+    disk_push32(mut code, 84u32)
+    disk_push32(mut code, 90u32)
+    disk_push32(mut code, 94u32)
+    disk_push32(mut code, 98u32)
+    disk_push32(mut code, 0xFFFFFFFFu32)
+    // Name at 66.
+    let name = "disktest.library"
+    let i = 0u64
+    while i < name.len() {
+        code.push(name.byte(i))
+        i += 1u64
+    }
+    code.push(0u8)
+    while code.len() < 84u64 { code.push(0u8) }
+    // Functions follow at 84.
+    // open: move.l a6,d0; rts
+    disk_push16(mut code, 0x200Eu16)
+    disk_push16(mut code, 0x4E75u16)
+    // close / expunge / extfunc
+    disk_push16(mut code, 0x7000u16)
+    disk_push16(mut code, 0x4E75u16)
+    disk_push16(mut code, 0x7000u16)
+    disk_push16(mut code, 0x4E75u16)
+    disk_push16(mut code, 0x7000u16)
+    disk_push16(mut code, 0x4E75u16)
+    // InitStruct at 100: set ln_Name to the library name.
+    code.push(0xC0u8)
+    code.push(0x00u8)
+    code.push(0x00u8)
+    code.push(0x0Au8)
+    disk_push32(mut code, 66u32)
+    disk_push16(mut code, 0u16)
+
+    let exe = Vec.new<u8>()
+    disk_push32(mut exe, 0x000003F3u32)
+    disk_push32(mut exe, 0u32)
+    disk_push32(mut exe, 1u32)
+    disk_push32(mut exe, 0u32)
+    disk_push32(mut exe, 0u32)
+    let longs = (code.len() + 3u64) / 4u64
+    disk_push32(mut exe, longs.to_u32())
+    disk_push32(mut exe, 0x000003E9u32)
+    disk_push32(mut exe, longs.to_u32())
+    let c = 0u64
+    while c < code.len() {
+        exe.push(code[c])
+        c += 1u64
+    }
+    while (exe.len() & 3u64) != 0u64 { exe.push(0u8) }
+    // Relocate resident pointers, AutoInit vectors, and function pointers.
+    disk_push32(mut exe, 0x000003ECu32)
+    disk_push32(mut exe, 12u32)
+    disk_push32(mut exe, 0u32)
+    disk_push32(mut exe, 6u32)
+    disk_push32(mut exe, 10u32)
+    disk_push32(mut exe, 18u32)
+    disk_push32(mut exe, 22u32)
+    disk_push32(mut exe, 26u32)
+    disk_push32(mut exe, 34u32)
+    disk_push32(mut exe, 38u32)
+    disk_push32(mut exe, 46u32)
+    disk_push32(mut exe, 50u32)
+    disk_push32(mut exe, 54u32)
+    disk_push32(mut exe, 58u32)
+    disk_push32(mut exe, 104u32)
+    disk_push32(mut exe, 0u32)
+    disk_push32(mut exe, 0x000003F2u32)
+    exe
+}
+
+test "Bloodstart OpenLibrary loads a disk library from DF0" {
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "disktest.library", data: disk_build_test_library() }
+    ]
+    let adf = ofs_adf("LibDos", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+    let name = 0x00024000u32
+    dos_put_str(mut m, name, "disktest.library")
+    m.cpu.a[1u64] = name
+    m.cpu.d[0u64] = 0u32
+    m.cpu.a[7u64] = 0x00007F00u32
+    m.bus.write32(m.cpu.a[7u64], 0x00F800D4u32)
+    let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
+    let steps = 0u32
+    while m.bus.bk.lib_phase.len() > 0u64 && steps < 200u32 {
+        m.debug_step()
+        steps += 1u32
+    }
+    assert m.cpu.d[0u64] != 0u32
+    let base = m.cpu.d[0u64]
+    assert disk_find_library(mut m.bus, "disktest.library") == base
+    assert m.bus.read16(base - 6u32) == 0x4EF9u16
+    assert m.bus.read32(base + 10u32) != 0u32
+}
+
+test "Bloodstart OpenLibrary loads a compressor library by drawer path" {
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "disktest.library", data: disk_build_test_library() }
+    ]
+    let adf = ofs_adf_drawer("LibDos", "compressors", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+    let name = 0x00024000u32
+    dos_put_str(mut m, name, "compressors/disktest.library")
+    m.cpu.a[1u64] = name
+    m.cpu.d[0u64] = 0u32
+    m.cpu.a[7u64] = 0x00007F00u32
+    m.bus.write32(m.cpu.a[7u64], 0x00F800D4u32)
+    let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
+    let steps = 0u32
+    while m.bus.bk.lib_phase.len() > 0u64 && steps < 200u32 {
+        m.debug_step()
+        steps += 1u32
+    }
+    assert m.cpu.d[0u64] != 0u32
+    assert disk_find_library(mut m.bus, "disktest.library") == m.cpu.d[0u64]
+}

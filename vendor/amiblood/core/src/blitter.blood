@@ -1,0 +1,236 @@
+namespace amiga_core
+
+// Agnus Blitter: 256 minterms, barrel shifts, first/last word masks,
+// inclusive/exclusive area fill, and Bresenham line mode.
+
+// Evaluate 8-bit Blitter minterm across 16 bits in parallel!
+@inline
+@overflow(wrap)
+fn blt_minterm(lf: u8, a: u16, b: u16, c: u16) -> u16 {
+    let na = a ^ 0xFFFFu16
+    let nb = b ^ 0xFFFFu16
+    let nc = c ^ 0xFFFFu16
+    let m0 = (lf & 0x01u8).to_u16() * 0xFFFFu16
+    let m1 = ((lf >> 1u8) & 0x01u8).to_u16() * 0xFFFFu16
+    let m2 = ((lf >> 2u8) & 0x01u8).to_u16() * 0xFFFFu16
+    let m3 = ((lf >> 3u8) & 0x01u8).to_u16() * 0xFFFFu16
+    let m4 = ((lf >> 4u8) & 0x01u8).to_u16() * 0xFFFFu16
+    let m5 = ((lf >> 5u8) & 0x01u8).to_u16() * 0xFFFFu16
+    let m6 = ((lf >> 6u8) & 0x01u8).to_u16() * 0xFFFFu16
+    let m7 = ((lf >> 7u8) & 0x01u8).to_u16() * 0xFFFFu16
+    (m0 & na & nb & nc)
+        | (m1 & na & nb & c)
+        | (m2 & na & b & nc)
+        | (m3 & na & b & c)
+        | (m4 & a & nb & nc)
+        | (m5 & a & nb & c)
+        | (m6 & a & b & nc)
+        | (m7 & a & b & c)
+}
+
+// Inclusive/exclusive area fill of one 16-bit word. Bits walk LSB to MSB.
+// Carry toggles on every source 1-bit and is returned for the next word.
+@inline
+@overflow(wrap)
+fn blt_area_fill(res: u16, fill_inc: bool, fill_carry: bool) -> (u16, bool) {
+    let x = res
+    x = x ^ (x << 1u16)
+    x = x ^ (x << 2u16)
+    x = x ^ (x << 4u16)
+    x = x ^ (x << 8u16)
+    if fill_carry {
+        x = x ^ 0xFFFFu16
+    }
+    let filled = if fill_inc { x | res } else { x }
+    let p = res
+    p = p ^ (p >> 8u16)
+    p = p ^ (p >> 4u16)
+    p = p ^ (p >> 2u16)
+    p = p ^ (p >> 1u16)
+    let next_carry = if (p & 1u16) != 0u16 { !fill_carry } else { fill_carry }
+    (filled, next_carry)
+}
+
+// Execute a triggered Blitter operation against Chip RAM.
+// Supports full 256-minterm rectangular blits (ascending & descending, A/B shifts,
+// first/last word masks, area fill) AND Bresenham line-draw mode!
+@overflow(wrap)
+pub fn Custom.run_blitter(mut c: Custom, mut chip: Vec<u8>, chip_mask: u32) {
+    if !c.blt_pending {
+        return
+    }
+    c.blt_pending = false
+    if (c.dmacon & (DMA_MASTER | DMA_BLITTER)) != (DMA_MASTER | DMA_BLITTER) {
+        return
+    }
+
+    let line_mode = (c.bltcon1 & 0x0001u16) != 0u16
+    let lf = (c.bltcon0 & 0x00FFu16).to_u8()
+    let use_a = (c.bltcon0 & 0x0800u16) != 0u16
+    let use_b = (c.bltcon0 & 0x0400u16) != 0u16
+    let use_c = (c.bltcon0 & 0x0200u16) != 0u16
+    let use_d = (c.bltcon0 & 0x0100u16) != 0u16
+    let ash = ((c.bltcon0 >> 12u16) & 0x0Fu16).to_u32()
+    let bsh = ((c.bltcon1 >> 12u16) & 0x0Fu16).to_u32()
+
+    c.blt_zero = true
+
+    if line_mode {
+        // HRM line mode. SUD means the major axis is horizontal.
+        // BLTAPTL is a signed 16-bit Bresenham accumulator.
+        let mut_ash = ash
+        let mut_bsh = bsh
+        let sign = (c.bltcon1 & 0x0040u16) != 0u16
+        let one_dot = (c.bltcon1 & 0x0002u16) != 0u16
+        let sud = (c.bltcon1 & 0x0010u16) != 0u16
+        let sul = (c.bltcon1 & 0x0008u16) != 0u16
+        let aul = (c.bltcon1 & 0x0004u16) != 0u16
+        let acc0 = (c.bltapt & 0xFFFFu32).to_u16()
+        let mut_apt = if (acc0 & 0x8000u16) != 0u16 { acc0.to_i32() - 65536i32 } else { acc0.to_i32() }
+        let mut_cpt = c.bltcpt
+        let cmod = c.bltcmod.to_i32()
+        let amod = c.bltamod.to_i32()
+        let bmod = c.bltbmod.to_i32()
+        let plotted_on_line = false
+
+        for _ in 0u32..c.blt_h_lines {
+            let c_word = if use_c { chip_r16(chip.view_of(), chip_mask, mut_cpt) } else { c.bltcdat }
+            let b_bit = ((c.bltbdat >> (mut_bsh.to_u16() & 15u16)) & 1u16) != 0u16
+            let b_word: u16 = if b_bit { 0xFFFFu16 } else { 0x0000u16 }
+            let a_word: u16 = (c.bltadat & c.bltafwm) >> mut_ash.to_u16()
+            let res = blt_minterm(lf, a_word, b_word, c_word)
+            if res != 0u16 { c.blt_zero = false }
+            if use_d && (!one_dot || !plotted_on_line) {
+                chip_w16(mut chip, chip_mask, mut_cpt, res)
+                plotted_on_line = true
+            }
+
+            if sud {
+                // Major axis horizontal: AUL selects left, otherwise right.
+                if aul {
+                    if mut_ash == 0u32 { mut_ash = 15u32; mut_cpt = mut_cpt - 2u32 } else { mut_ash = mut_ash - 1u32 }
+                } else {
+                    if mut_ash == 15u32 { mut_ash = 0u32; mut_cpt = mut_cpt + 2u32 } else { mut_ash = mut_ash + 1u32 }
+                }
+                if !sign {
+                    if sul { mut_cpt = (mut_cpt.to_i32() - cmod).to_u32() } else { mut_cpt = (mut_cpt.to_i32() + cmod).to_u32() }
+                    plotted_on_line = false
+                }
+            } else {
+                // Major axis vertical: AUL selects up, otherwise down.
+                if aul { mut_cpt = (mut_cpt.to_i32() - cmod).to_u32() } else { mut_cpt = (mut_cpt.to_i32() + cmod).to_u32() }
+                plotted_on_line = false
+                if !sign {
+                    if sul {
+                        if mut_ash == 0u32 { mut_ash = 15u32; mut_cpt = mut_cpt - 2u32 } else { mut_ash = mut_ash - 1u32 }
+                    } else {
+                        if mut_ash == 15u32 { mut_ash = 0u32; mut_cpt = mut_cpt + 2u32 } else { mut_ash = mut_ash + 1u32 }
+                    }
+                }
+            }
+
+            if sign {
+                mut_apt = mut_apt + bmod
+            } else {
+                mut_apt = mut_apt + amod
+            }
+            sign = mut_apt < 0i32
+            mut_bsh = (mut_bsh + 1u32) & 15u32
+        }
+        c.bltapt = (c.bltapt & 0xFFFF0000u32) | (mut_apt.to_u32() & 0xFFFFu32)
+        c.bltcpt = mut_cpt
+        c.bltdpt = mut_cpt
+        if sign { c.bltcon1 = c.bltcon1 | 0x0040u16 } else { c.bltcon1 = c.bltcon1 & 0xFFBFu16 }
+        c.bltcon0 = (c.bltcon0 & 0x0FFFu16) | ((mut_ash.to_u16() & 15u16) << 12u16)
+        c.bltcon1 = (c.bltcon1 & 0x0FFFu16) | ((mut_bsh.to_u16() & 15u16) << 12u16)
+        c.intreq = c.intreq | INT_BLIT
+        return
+    }
+
+    // Standard rectangular area blit!
+    let desc = (c.bltcon1 & 0x0002u16) != 0u16
+    let fill_inc = (c.bltcon1 & 0x0008u16) != 0u16
+    let fill_exc = (c.bltcon1 & 0x0010u16) != 0u16
+    let fill_mode = desc && (fill_inc || fill_exc)
+    let fci = (c.bltcon1 & 0x0004u16) != 0u16
+    let step: i32 = if desc { -2i32 } else { 2i32 }
+    let amod = if desc { -c.bltamod.to_i32() } else { c.bltamod.to_i32() }
+    let bmod = if desc { -c.bltbmod.to_i32() } else { c.bltbmod.to_i32() }
+    let cmod = if desc { -c.bltcmod.to_i32() } else { c.bltcmod.to_i32() }
+    let dmod = if desc { -c.bltdmod.to_i32() } else { c.bltdmod.to_i32() }
+
+    let a_prev: u16 = 0u16
+    let b_prev: u16 = 0u16
+
+    for _ in 0u32..c.blt_h_lines {
+        let fill_carry = fci
+        for x in 0u32..c.blt_w_words {
+            let a_raw = if use_a {
+                let v = chip_r16(chip.view_of(), chip_mask, c.bltapt)
+                c.bltapt = (c.bltapt.to_i32() + step).to_u32()
+                c.bltadat = v
+                v
+            } else {
+                c.bltadat
+            }
+            let b_raw = if use_b {
+                let v = chip_r16(chip.view_of(), chip_mask, c.bltbpt)
+                c.bltbpt = (c.bltbpt.to_i32() + step).to_u32()
+                c.bltbdat = v
+                v
+            } else {
+                c.bltbdat
+            }
+            let c_val = if use_c {
+                let v = chip_r16(chip.view_of(), chip_mask, c.bltcpt)
+                c.bltcpt = (c.bltcpt.to_i32() + step).to_u32()
+                c.bltcdat = v
+                v
+            } else {
+                c.bltcdat
+            }
+
+            let a_masked = a_raw
+            if x == 0u32 { a_masked = a_masked & c.bltafwm }
+            if x + 1u32 == c.blt_w_words { a_masked = a_masked & c.bltalwm }
+
+            let a_shifted = if ash == 0u32 {
+                a_masked
+            } else if desc {
+                ((a_masked.to_u32() << ash) | (a_prev.to_u32() >> (16u32 - ash))).to_u16()
+            } else {
+                ((a_prev.to_u32() << (16u32 - ash)) | (a_masked.to_u32() >> ash)).to_u16()
+            }
+            a_prev = a_masked
+
+            let b_shifted = if bsh == 0u32 {
+                b_raw
+            } else if desc {
+                ((b_raw.to_u32() << bsh) | (b_prev.to_u32() >> (16u32 - bsh))).to_u16()
+            } else {
+                ((b_prev.to_u32() << (16u32 - bsh)) | (b_raw.to_u32() >> bsh)).to_u16()
+            }
+            b_prev = b_raw
+
+            let res = blt_minterm(lf, a_shifted, b_shifted, c_val)
+
+            if fill_mode {
+                let filled = blt_area_fill(res, fill_inc, fill_carry)
+                res = filled.0
+                fill_carry = filled.1
+            }
+
+            if res != 0u16 { c.blt_zero = false }
+            if use_d {
+                chip_w16(mut chip, chip_mask, c.bltdpt, res)
+                c.bltdpt = (c.bltdpt.to_i32() + step).to_u32()
+            }
+        }
+        if use_a { c.bltapt = (c.bltapt.to_i32() + amod).to_u32() }
+        if use_b { c.bltbpt = (c.bltbpt.to_i32() + bmod).to_u32() }
+        if use_c { c.bltcpt = (c.bltcpt.to_i32() + cmod).to_u32() }
+        if use_d { c.bltdpt = (c.bltdpt.to_i32() + dmod).to_u32() }
+    }
+
+    c.intreq = c.intreq | INT_BLIT
+}

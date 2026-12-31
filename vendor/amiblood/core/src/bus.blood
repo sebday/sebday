@@ -45,9 +45,21 @@ pub struct Bus {
     pub launch_id: u32
     pub launch_shift: u32
     pub launch_bytes: u32
-    // Built-in pure-Blood BloodKick 40.68 ROM state (false for external Kickstart ROMs).
-    pub bloodkick: bool
-    pub bk: BloodKickState
+    // Built-in pure-Blood Bloodstart 40.68 ROM state (false for external Kickstart ROMs).
+    pub bloodstart: bool
+    pub bk: BloodstartState
+    // Bloodstart host/trap code must see chip RAM even while the reset overlay maps ROM at 0.
+    pub phys_chip: bool
+    // Debugger write watches. Hits pause the machine like a breakpoint.
+    pub watch_addr: [u32; 8]
+    pub watch_len: [u32; 8]
+    pub watch_on: [bool; 8]
+    pub watch_armed: bool
+    pub watch_hit: bool
+    pub watch_hit_addr: u32
+    pub watch_hit_slot: u32
+    pub watch_last_addr: u32
+    pub watch_last_slot: u32
 }
 
 pub fn Bus.new(move rom_bytes: Vec<u8>) -> Bus {
@@ -58,7 +70,7 @@ pub fn Bus.new(move rom_bytes: Vec<u8>) -> Bus {
         && rom_bytes[0x22u64] == 111u8 // 'o'
         && rom_bytes[0x23u64] == 111u8 // 'o'
         && rom_bytes[0x24u64] == 100u8 // 'd'
-        && rom_bytes[0x25u64] == 75u8  // 'K'
+        && rom_bytes[0x25u64] == 115u8 // 's'
     let rom_mask: u32 = if rom_len >= 524288u64 {
         0x0007FFFFu32
     } else if rom_len >= 262144u64 {
@@ -94,8 +106,18 @@ pub fn Bus.new(move rom_bytes: Vec<u8>) -> Bus {
         launch_id: 0u32,
         launch_shift: 0u32,
         launch_bytes: 0u32,
-        bloodkick: is_bk,
-        bk: BloodKickState.new(),
+        bloodstart: is_bk,
+        bk: BloodstartState.new(),
+        phys_chip: false,
+        watch_addr: [0u32; 8],
+        watch_len: [0u32; 8],
+        watch_on: [false; 8],
+        watch_armed: false,
+        watch_hit: false,
+        watch_hit_addr: 0u32,
+        watch_hit_slot: 0u32,
+        watch_last_addr: 0u32,
+        watch_last_slot: 0u32,
     }
 }
 
@@ -108,13 +130,199 @@ pub fn Bus.sync_cia_irqs(mut b: Bus) {
     }
 }
 
+fn Bus.scan_region(addr: u32) -> bool {
+    if addr < 0x00200000u32 { return true }
+    if addr >= FAST_RAM_BASE && addr < FAST_RAM_END { return true }
+    if addr >= 0x00F80000u32 { return true }
+    false
+}
+
+// Debugger read: chip/fast/ROM from backing arrays, no CIA ICR clear, no Gayle ID clock,
+// and physical chip RAM even while OVL maps ROM at 0.
+@overflow(wrap)
+pub fn Bus.peek8(b: Bus, raw_addr: u32) -> u8 {
+    let addr = raw_addr & 0x00FFFFFFu32
+
+    if addr < 0x200000u32 {
+        return b.chip[addr.to_u64()]
+    }
+
+    if addr >= 0xF80000u32 {
+        if b.rom.len() > 0u64 {
+            return b.rom[(addr & b.rom_mask).to_u64()]
+        }
+        return 0xFFu8
+    }
+
+    if addr >= FAST_RAM_BASE && addr < FAST_RAM_END {
+        return b.fast[(addr - FAST_RAM_BASE).to_u64()]
+    }
+
+    if addr >= 0xBFD000u32 && addr < 0xBFF000u32 {
+        let reg = ((addr >> 8u32) & 0x0Fu32).to_u8()
+        let cia_sel = (addr >> 12u32) & 1u32
+        let cia_odd = addr & 1u32
+        if cia_sel == 1u32 {
+            if cia_odd == 0u32 {
+                return b.cia_b.peek(reg)
+            }
+        } else {
+            if cia_odd == 1u32 {
+                return b.cia_a.peek(reg)
+            }
+        }
+        return 0xFFu8
+    }
+
+    if addr >= 0xDFF000u32 && addr < 0xE00000u32 {
+        let reg = (addr & 0x1FEu32).to_u16()
+        let w = b.custom.read16(reg)
+        if (addr & 1u32) == 0u32 {
+            return ((w >> 8u16) & 0xFFu16).to_u8()
+        } else {
+            return (w & 0xFFu16).to_u8()
+        }
+    }
+
+    if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
+        return b.ide.peek8(addr)
+    }
+
+    if addr >= 0xDD0000u32 && addr < 0xDF0000u32 {
+        if (addr & 0xFFFFu32) == 0x1000u32 {
+            let cnt = b.gayle_id_cnt
+            if cnt == 0u32 || cnt == 1u32 || cnt == 3u32 || cnt == 7u32 {
+                return 0x80u8
+            }
+            return 0x00u8
+        }
+        return 0x00u8
+    }
+
+    if !b.ac_configured && !b.ac_shut && addr >= 0xE80000u32 && addr < 0xE80100u32 {
+        return b.autoconfig_read(addr)
+    }
+
+    0xFFu8
+}
+
+@overflow(wrap)
+pub fn Bus.peek16(b: Bus, raw_addr: u32) -> u16 {
+    let hi = b.peek8(raw_addr).to_u16()
+    let lo = b.peek8(raw_addr + 1u32).to_u16()
+    (hi << 8u16) | lo
+}
+
+@overflow(wrap)
+pub fn Bus.peek32(b: Bus, raw_addr: u32) -> u32 {
+    let hi = b.peek16(raw_addr).to_u32()
+    let lo = b.peek16(raw_addr + 2u32).to_u32()
+    (hi << 16u32) | lo
+}
+
+fn Bus.ranges_overlap(a: u32, alen: u32, b: u32, blen: u32) -> bool {
+    if alen == 0u32 || blen == 0u32 { return false }
+    let a_end = a + alen
+    let b_end = b + blen
+    a < b_end && b < a_end
+}
+
+pub fn Bus.note_write(mut b: Bus, raw_addr: u32, nbytes: u32) {
+    if !b.watch_armed {
+        return
+    }
+    let addr = raw_addr & 0x00FFFFFFu32
+    let n = if nbytes == 0u32 { 1u32 } else { nbytes }
+    let i = 0u64
+    while i < 8u64 {
+        if b.watch_on[i] {
+            let wlen = if b.watch_len[i] == 0u32 { 1u32 } else { b.watch_len[i] }
+            if Bus.ranges_overlap(addr, n, b.watch_addr[i] & 0x00FFFFFFu32, wlen) {
+                b.watch_hit = true
+                b.watch_hit_addr = addr
+                b.watch_hit_slot = i.to_u32()
+                b.watch_last_addr = addr
+                b.watch_last_slot = i.to_u32()
+                return
+            }
+        }
+        i += 1u64
+    }
+}
+
+pub fn Bus.watch_clear(mut b: Bus) {
+    let i = 0u64
+    while i < 8u64 {
+        b.watch_on[i] = false
+        b.watch_addr[i] = 0u32
+        b.watch_len[i] = 0u32
+        i += 1u64
+    }
+    b.watch_armed = false
+    b.watch_hit = false
+    b.watch_hit_addr = 0u32
+    b.watch_hit_slot = 0u32
+    b.watch_last_addr = 0u32
+    b.watch_last_slot = 0u32
+}
+
+pub fn Bus.watch_add(mut b: Bus, addr: u32, len: u32) -> bool {
+    let n = if len == 0u32 { 1u32 } else { len }
+    let i = 0u64
+    while i < 8u64 {
+        if !b.watch_on[i] {
+            b.watch_on[i] = true
+            b.watch_armed = true
+            b.watch_addr[i] = addr & 0x00FFFFFFu32
+            b.watch_len[i] = n
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+@overflow(wrap)
+pub fn Bus.find_bytes(b: Bus, start: u32, len: u32, needle: [u8]) -> Vec<u32> {
+    let hits = Vec.new<u32>()
+    if needle.len() == 0u64 || len == 0u32 {
+        return hits
+    }
+    let nlen = needle.len().to_u32()
+    if nlen > len {
+        return hits
+    }
+    let last = len - nlen
+    let i = 0u32
+    while i <= last && hits.len() < 16u64 {
+        let addr = (start + i) & 0x00FFFFFFu32
+        if Bus.scan_region(addr) {
+            let matched = true
+            let k = 0u32
+            while k < nlen {
+                let a = (addr + k) & 0x00FFFFFFu32
+                if !Bus.scan_region(a) || b.peek8(a) != needle[k.to_u64()] {
+                    matched = false
+                    break
+                }
+                k += 1u32
+            }
+            if matched {
+                hits.push(addr)
+            }
+        }
+        i += 1u32
+    }
+    hits
+}
+
 @overflow(wrap)
 pub fn Bus.read8(mut b: Bus, raw_addr: u32) -> u8 {
     let addr = raw_addr & 0x00FFFFFFu32
 
     // 0x000000..0x07FFFF: Chip RAM (or Kickstart ROM while OVL=1)
     if addr < 0x200000u32 {
-        if b.cia_a.ovl() && b.rom.len() > 0u64 && addr < 0x080000u32 {
+        if !b.phys_chip && b.cia_a.ovl() && b.rom.len() > 0u64 && addr < 0x080000u32 {
             return b.rom[(addr & b.rom_mask).to_u64()]
         }
         return b.chip[addr.to_u64()]
@@ -159,7 +367,15 @@ pub fn Bus.read8(mut b: Bus, raw_addr: u32) -> u8 {
     // 0xDFF000..0xDFFFFF: Custom Chips
     if addr >= 0xDFF000u32 && addr < 0xE00000u32 {
         let reg = (addr & 0x1FEu32).to_u16()
-        let w = if reg == 0x01Au16 { b.floppy.dskbytr(b.custom) } else { b.custom.read16(reg) }
+        let w = if reg == 0x01Au16 {
+            b.floppy.dskbytr(b.custom)
+        } else if reg == 0x00Eu16 {
+            let v = b.custom.clxdat
+            b.custom.clxdat = 0u16
+            v
+        } else {
+            b.custom.read16(reg)
+        }
         if (addr & 1u32) == 0u32 {
             return ((w >> 8u16) & 0xFFu16).to_u8()
         } else {
@@ -223,7 +439,7 @@ fn Bus.autoconfig_byte(b: Bus, slot: u32) -> u8 {
 pub fn Bus.read16(mut b: Bus, raw_addr: u32) -> u16 {
     let addr = raw_addr & 0x00FFFFFFu32
     if addr < 0x200000u32 {
-        if b.cia_a.ovl() && b.rom.len() > 0u64 && addr < 0x080000u32 {
+        if !b.phys_chip && b.cia_a.ovl() && b.rom.len() > 0u64 && addr < 0x080000u32 {
             let a = (addr & b.rom_mask).to_u64()
             let a1 = ((addr + 1u32) & b.rom_mask).to_u64()
             return (b.rom[a].to_u16() << 8u16) | b.rom[a1].to_u16()
@@ -249,6 +465,11 @@ pub fn Bus.read16(mut b: Bus, raw_addr: u32) -> u16 {
         if reg == 0x01Au16 {
             return b.floppy.dskbytr(b.custom)
         }
+        if reg == 0x00Eu16 {
+            let v = b.custom.clxdat
+            b.custom.clxdat = 0u16
+            return v
+        }
         return b.custom.read16(reg)
     }
     if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
@@ -261,6 +482,29 @@ pub fn Bus.read16(mut b: Bus, raw_addr: u32) -> u16 {
 
 @overflow(wrap)
 pub fn Bus.read32(mut b: Bus, raw_addr: u32) -> u32 {
+    let addr = raw_addr & 0x00FFFFFFu32
+    if addr + 3u32 < 0x200000u32 {
+        if !b.phys_chip && b.cia_a.ovl() && b.rom.len() > 0u64 && addr + 3u32 < 0x080000u32 {
+            let a0 = (addr & b.rom_mask).to_u64()
+            let a1 = ((addr + 1u32) & b.rom_mask).to_u64()
+            let a2 = ((addr + 2u32) & b.rom_mask).to_u64()
+            let a3 = ((addr + 3u32) & b.rom_mask).to_u64()
+            return (b.rom[a0].to_u32() << 24u32) | (b.rom[a1].to_u32() << 16u32) | (b.rom[a2].to_u32() << 8u32) | b.rom[a3].to_u32()
+        }
+        let a = (addr & CHIP_RAM_MASK).to_u64()
+        return (b.chip[a].to_u32() << 24u32) | (b.chip[a + 1u64].to_u32() << 16u32) | (b.chip[a + 2u64].to_u32() << 8u32) | b.chip[a + 3u64].to_u32()
+    }
+    if addr >= 0xF80000u32 && addr + 3u32 <= 0x00FFFFFFu32 && b.rom.len() > 0u64 {
+        let a0 = (addr & b.rom_mask).to_u64()
+        let a1 = ((addr + 1u32) & b.rom_mask).to_u64()
+        let a2 = ((addr + 2u32) & b.rom_mask).to_u64()
+        let a3 = ((addr + 3u32) & b.rom_mask).to_u64()
+        return (b.rom[a0].to_u32() << 24u32) | (b.rom[a1].to_u32() << 16u32) | (b.rom[a2].to_u32() << 8u32) | b.rom[a3].to_u32()
+    }
+    if addr >= FAST_RAM_BASE && addr + 3u32 < FAST_RAM_END {
+        let a = (addr - FAST_RAM_BASE).to_u64()
+        return (b.fast[a].to_u32() << 24u32) | (b.fast[a + 1u64].to_u32() << 16u32) | (b.fast[a + 2u64].to_u32() << 8u32) | b.fast[a + 3u64].to_u32()
+    }
     let hi = b.read16(raw_addr).to_u32()
     let lo = b.read16(raw_addr + 2u32).to_u32()
     (hi << 16u32) | lo
@@ -269,6 +513,7 @@ pub fn Bus.read32(mut b: Bus, raw_addr: u32) -> u32 {
 @overflow(wrap)
 pub fn Bus.write8(mut b: Bus, raw_addr: u32, val: u8) {
     let addr = raw_addr & 0x00FFFFFFu32
+    b.note_write(addr, 1u32)
 
     if addr < 0x200000u32 {
         b.chip[addr.to_u64()] = val
@@ -392,6 +637,7 @@ pub fn Bus.note_launch_byte(mut b: Bus, addr: u32, val: u8) {
 @overflow(wrap)
 pub fn Bus.write16(mut b: Bus, raw_addr: u32, val: u16) {
     let addr = raw_addr & 0x00FFFFFFu32
+    b.note_write(addr, 2u32)
     if addr < 0x200000u32 {
         let a = (addr & CHIP_RAM_MASK).to_u64()
         let a1 = ((addr + 1u32) & CHIP_RAM_MASK).to_u64()
@@ -428,6 +674,7 @@ pub fn Bus.write16(mut b: Bus, raw_addr: u32, val: u16) {
 
 @overflow(wrap)
 pub fn Bus.write32(mut b: Bus, raw_addr: u32, val: u32) {
+    b.note_write(raw_addr, 4u32)
     b.write16(raw_addr, ((val >> 16u32) & 0xFFFFu32).to_u16())
     b.write16(raw_addr + 2u32, (val & 0xFFFFu32).to_u16())
 }

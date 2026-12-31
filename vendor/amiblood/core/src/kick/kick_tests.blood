@@ -1,7 +1,7 @@
 namespace amiga_core
 
 priv fn kick_boot() -> Amiga {
-    let m = Amiga.new_bloodkick()
+    let m = Amiga.new_bloodstart()
     m.reset()
     m.run_frames(2u64)
     m
@@ -26,23 +26,23 @@ priv fn kick_avail(mut m: Amiga, reqs: u32) -> u32 {
     m.cpu.d[0u64]
 }
 
-test "BloodKick ROM identifies as BloodKick and reports 68020" {
+test "Bloodstart ROM identifies as Bloodstart and reports 68020" {
     let m = kick_boot()
-    assert m.bus.bloodkick
+    assert m.bus.bloodstart
     assert m.cpu.cpu020
     assert m.bus.bk.vblank_count > 0u32
 }
 
-test "BloodKick unimplemented LVO ring records a call" {
+test "Bloodstart unimplemented LVO ring records a call" {
     let m = kick_boot()
     bk_log_unimpl(mut m.bus, m.cpu, TRAP_NOOP)
     assert m.bus.bk.unimpl_seen == 1u64
     assert m.bus.bk.unimpl.len() == 1u64
-    let lines = bloodkick_unimpl_lines(m.bus.bk)
+    let lines = bloodstart_unimpl_lines(m.bus.bk)
     assert lines.len() == 1u64
 }
 
-test "BloodKick AllocMem coalesces and AvailMem recovers" {
+test "Bloodstart AllocMem coalesces and AvailMem recovers" {
     let m = kick_boot()
     let before = kick_avail(mut m, MEMF_CHIP)
     let a = kick_alloc(mut m, 64u32, MEMF_CHIP | MEMF_CLEAR)
@@ -64,7 +64,7 @@ test "BloodKick AllocMem coalesces and AvailMem recovers" {
     assert largest >= 128u32
 }
 
-test "BloodKick Exec lists AddTail RemHead FindName Enqueue" {
+test "Bloodstart Exec lists AddTail RemHead FindName Enqueue" {
     let m = kick_boot()
     let list = 0x00020000u32
     let n1 = 0x00020020u32
@@ -98,7 +98,7 @@ test "BloodKick Exec lists AddTail RemHead FindName Enqueue" {
     assert m.cpu.d[0u64] == n1
 }
 
-test "BloodKick MsgPort PutMsg GetMsg round trip" {
+test "Bloodstart MsgPort PutMsg GetMsg round trip" {
     let m = kick_boot()
     let _ = exec_createmsgport(mut m.cpu, mut m.bus)
     let port = m.cpu.d[0u64]
@@ -116,7 +116,29 @@ test "BloodKick MsgPort PutMsg GetMsg round trip" {
     assert m.cpu.d[0u64] == 0u32
 }
 
-test "BloodKick VBlank AddIntServer runs a 68020 callback" {
+test "Bloodstart exec Disable Enable Forbid and Permit use the public LVO order" {
+    let m = kick_boot()
+    // exec_lib.fd: Disable -120, Enable -126, Forbid -132, Permit -138.
+    assert m.bus.read32(BK_EXEC_BASE - 120u32 + 2u32) == trap_stub_addr(TRAP_EXEC_DISABLE)
+    assert m.bus.read32(BK_EXEC_BASE - 126u32 + 2u32) == trap_stub_addr(TRAP_EXEC_ENABLE)
+    assert m.bus.read32(BK_EXEC_BASE - 132u32 + 2u32) == trap_stub_addr(TRAP_EXEC_FORBID)
+    assert m.bus.read32(BK_EXEC_BASE - 138u32 + 2u32) == trap_stub_addr(TRAP_EXEC_PERMIT)
+    let master = m.bus.custom.intena & INT_MASTER
+    assert master != 0u16
+    let _ = exec_trap(TRAP_EXEC_FORBID, mut m.cpu, mut m.bus)
+    assert m.bus.bk.disable_cnt == 0i32
+    assert (m.bus.custom.intena & INT_MASTER) != 0u16
+    let _ = exec_trap(TRAP_EXEC_PERMIT, mut m.cpu, mut m.bus)
+    assert m.bus.bk.disable_cnt == 0i32
+    let _ = exec_trap(TRAP_EXEC_DISABLE, mut m.cpu, mut m.bus)
+    assert m.bus.bk.disable_cnt == 1i32
+    assert (m.bus.custom.intena & INT_MASTER) == 0u16
+    let _ = exec_trap(TRAP_EXEC_ENABLE, mut m.cpu, mut m.bus)
+    assert m.bus.bk.disable_cnt == 0i32
+    assert (m.bus.custom.intena & INT_MASTER) != 0u16
+}
+
+test "Bloodstart VBlank AddIntServer runs a 68020 callback" {
     let m = kick_boot()
     let handler = 0x00021000u32
     let flag = 0x00021020u32
@@ -138,7 +160,7 @@ test "BloodKick VBlank AddIntServer runs a 68020 callback" {
     assert m.bus.read32(flag) == 0xC0FFEE00u32
 }
 
-test "BloodKick timer.device delay completes after VBlanks" {
+test "Bloodstart timer.device delay completes after VBlanks" {
     let m = kick_boot()
     let name = 0x00022000u32
     let text = "timer.device"
@@ -184,11 +206,11 @@ priv fn kick_assert_lvo(mut m: Amiga, base: u32, lvo: u32, trap_id: u16) {
     assert m.bus.read32(base - lvo + 2u32) == trap_stub_addr(trap_id)
 }
 
-test "BloodKick library bases do not overlap and LVOs stay intact" {
+test "Bloodstart library bases do not overlap and LVOs stay intact" {
     let m = kick_boot()
-    let bases: [u32; 11] = [BK_EXEC_BASE, BK_GFX_BASE, BK_DOS_BASE, BK_INTUI_BASE, BK_UTIL_BASE, BK_TIMER_DEV, BK_TD_DEV, BK_CIAA_RES, BK_CIAB_RES, BK_EXP_BASE, BK_DISK_RES]
-    let starts: [u32; 28] = [0u32; 28]
-    let ends: [u32; 28] = [0u32; 28]
+    let bases: [u32; 16] = [BK_EXEC_BASE, BK_GFX_BASE, BK_DOS_BASE, BK_INTUI_BASE, BK_UTIL_BASE, BK_TIMER_DEV, BK_TD_DEV, BK_CIAA_RES, BK_CIAB_RES, BK_EXP_BASE, BK_DISK_RES, BK_IFFPARSE_BASE, BK_WORKBENCH_BASE, BK_ASL_BASE, BK_REXX_BASE, BK_AUDIO_DEV]
+    let starts: [u32; 34] = [0u32; 34]
+    let ends: [u32; 34] = [0u32; 34]
     let n = 0u64
     let i = 0u64
     while i < bases.len() {
@@ -238,7 +260,7 @@ test "BloodKick library bases do not overlap and LVOs stay intact" {
     kick_assert_lvo(mut m, BK_TD_DEV, 30u32, TRAP_TD_BEGINIO)
 }
 
-test "BloodKick DoIO waits for timer.device VBlank delay" {
+test "Bloodstart DoIO waits for timer.device VBlank delay" {
     let m = kick_boot()
     let name = 0x00022000u32
     let text = "timer.device"
@@ -289,7 +311,7 @@ test "BloodKick DoIO waits for timer.device VBlank delay" {
     assert m.bus.bk.vblank_count > before + 1u32
 }
 
-test "BloodKick SendIO WaitIO waits for timer.device VBlank delay" {
+test "Bloodstart SendIO WaitIO waits for timer.device VBlank delay" {
     let m = kick_boot()
     let name = 0x00022000u32
     let text = "timer.device"
@@ -420,7 +442,7 @@ priv fn kick_hunk_hello() -> Vec<u8> {
     out
 }
 
-test "BloodKick LoadSeg runs a tiny hunk" {
+test "Bloodstart LoadSeg runs a tiny hunk" {
     let m = kick_boot()
     let image = kick_hunk_hello()
     let seg = dos_loadseg_bytes(mut m.bus, image.view_of())
@@ -431,7 +453,7 @@ test "BloodKick LoadSeg runs a tiny hunk" {
     assert m.bus.read32(0x00025000u32) == 0x00C0FFEEu32
 }
 
-test "BloodKick DOS boot LoadSegs a Startup-Sequence command" {
+test "Bloodstart DOS boot LoadSegs a Startup-Sequence command" {
     let seq = std.bytes.of_str("Hello\n")
     let files: [OfsFile; 2] = [
         OfsFile { name: "Startup-Sequence", data: seq },
@@ -439,7 +461,7 @@ test "BloodKick DOS boot LoadSegs a Startup-Sequence command" {
     ]
     let adf = ofs_adf("BootTest", files)
     kick_put_boot(mut adf)
-    let m = Amiga.new_bloodkick()
+    let m = Amiga.new_bloodstart()
     assert m.insert_adf(0u64, move adf, true)
     m.reset()
     m.run_frames(8u64)
@@ -453,7 +475,7 @@ test "BloodKick DOS boot LoadSegs a Startup-Sequence command" {
     assert m.bus.read32(0x00025000u32) == 0x00C0FFEEu32
 }
 
-test "BloodKick utility FindTagItem and UMult32" {
+test "Bloodstart utility FindTagItem and UMult32" {
     let m = kick_boot()
     let tags = 0x00023000u32
     m.bus.write32(tags, 0x80001001u32)
@@ -496,7 +518,7 @@ priv fn kick_open_trackdisk(mut m: Amiga, req: u32, port: u32) {
     m.bus.write32(req + MN_REPLYPORT, port)
 }
 
-test "BloodKick TD_MOTOR returns previous state and toggles motor" {
+test "Bloodstart TD_MOTOR returns previous state and toggles motor" {
     let m = kick_boot()
     let req = 0x00022100u32
     kick_open_trackdisk(mut m, req, 0u32)
@@ -513,7 +535,7 @@ test "BloodKick TD_MOTOR returns previous state and toggles motor" {
     assert !m.bus.floppy.drive[0u64].motor
 }
 
-test "BloodKick TD_CHANGESTATE GETDRIVETYPE GETNUMTRACKS" {
+test "Bloodstart TD_CHANGESTATE GETDRIVETYPE GETNUMTRACKS" {
     let m = kick_boot()
     let req = 0x00022100u32
     kick_open_trackdisk(mut m, req, 0u32)
@@ -535,7 +557,7 @@ test "BloodKick TD_CHANGESTATE GETDRIVETYPE GETNUMTRACKS" {
     assert m.bus.read32(req + IO_ACTUAL) == 160u32
 }
 
-test "BloodKick ETD_READ copies sector data" {
+test "Bloodstart ETD_READ copies sector data" {
     let m = kick_boot()
     assert m.insert_adf(0u64, kick_blank_adf(), true)
     let req = 0x00022100u32
@@ -554,7 +576,7 @@ test "BloodKick ETD_READ copies sector data" {
     assert m.bus.read8(dst + 1u32) == 14u8
 }
 
-test "BloodKick SendIO WaitIO completes trackdisk TD_CHANGESTATE" {
+test "Bloodstart SendIO WaitIO completes trackdisk TD_CHANGESTATE" {
     let m = kick_boot()
     let _ = exec_createmsgport(mut m.cpu, mut m.bus)
     let port = m.cpu.d[0u64]
@@ -590,20 +612,25 @@ test "BloodKick SendIO WaitIO completes trackdisk TD_CHANGESTATE" {
     assert m.bus.read32(req + IO_ACTUAL) == 1u32
 }
 
-test "BloodKick SuperState UserState and console.device OpenDevice" {
+test "Bloodstart SuperState UserState and console.device OpenDevice" {
     let m = kick_boot()
     m.cpu.ssp = 0x00007F00u32
-    m.cpu.a[7u64] = 0x00006000u32
+    m.cpu.a[7u64] = 0x00005FFCu32
     m.cpu.sr = 0x0000u16
-    let _ = exec_superstate(mut m.cpu)
+    m.bus.write32(0x00005FFCu32, 0x12345678u32)
+    let _ = exec_superstate(mut m.cpu, mut m.bus)
     assert (m.cpu.sr & SR_S) != 0u16
     assert m.cpu.d[0u64] == 0x00007F00u32
-    assert m.cpu.a[7u64] == 0x00007F00u32
+    assert m.cpu.a[7u64] == 0x00007EFCu32
+    assert m.bus.read32(0x00007EFCu32) == 0x12345678u32
+    assert m.cpu.usp == 0x00006000u32
     let saved = m.cpu.d[0u64]
     m.cpu.d[0u64] = saved
-    let _ = exec_userstate(mut m.cpu)
+    let _ = exec_userstate(mut m.cpu, mut m.bus)
     assert (m.cpu.sr & SR_S) == 0u16
-    assert m.cpu.a[7u64] == 0x00006000u32
+    assert m.cpu.a[7u64] == 0x00005FFCu32
+    assert m.bus.read32(0x00005FFCu32) == 0x12345678u32
+    assert m.cpu.ssp == 0x00007F00u32
 
     let name = 0x00022000u32
     let text = "console.device"
@@ -646,7 +673,7 @@ test "BloodKick SuperState UserState and console.device OpenDevice" {
     assert m.cpu.d[0u64] == 0xFFFFFFFFu32
 }
 
-test "BloodKick GetScreenData copies the Workbench screen width" {
+test "Bloodstart GetScreenData copies the Workbench screen width" {
     let m = kick_boot()
     let buf = 0x00023000u32
     m.cpu.a[0u64] = buf
@@ -658,7 +685,7 @@ test "BloodKick GetScreenData copies the Workbench screen width" {
     assert m.bus.read16(buf + SC_WIDTH) == 640u16
 }
 
-test "BloodKick disk.resource OpenResource GetUnit GiveUnit GetUnitID" {
+test "Bloodstart disk.resource OpenResource GetUnit GiveUnit GetUnitID" {
     let m = kick_boot()
     let name = 0x00022000u32
     let text = "disk.resource"
@@ -726,13 +753,69 @@ priv fn kick_put_spin_boot(mut adf: Vec<u8>) {
     adf[7u64] = (csum & 0xFFu32).to_u8()
 }
 
-test "BloodKick bootblock strap leaves disk DMA enabled" {
+test "Bloodstart records named library calls" {
+    let m = kick_boot()
+    m.run_frames(8u64)
+    assert m.bus.bk.call_seen > 0u64
+    let lines = bloodstart_call_lines(m.bus.bk)
+    assert lines.len() > 0u64
+}
+
+test "Bloodstart bootblock strap leaves disk DMA enabled" {
     let adf = kick_blank_adf()
     kick_put_spin_boot(mut adf)
-    let m = Amiga.new_bloodkick()
+    let m = Amiga.new_bloodstart()
     assert m.insert_adf(0u64, move adf, true)
     m.reset()
     m.run_frames(2u64)
     assert m.bus.bk.booted_disk
     assert (m.bus.custom.dmacon & (DMA_MASTER | DMA_DISK)) == (DMA_MASTER | DMA_DISK)
+}
+
+test "Bloodstart Supervisor runs A5 and RTE returns to the caller" {
+    let m = kick_boot()
+    let user = 0x00023000u32
+    let flag = 0x00023100u32
+    // move.l #$00C0FFEE, flag ; rte
+    m.bus.write16(user, 0x23FCu16)
+    m.bus.write32(user + 2u32, 0x00C0FFEEu32)
+    m.bus.write32(user + 6u32, flag)
+    m.bus.write16(user + 10u32, 0x4E73u16)
+    m.bus.write32(flag, 0u32)
+    m.cpu.a[5u64] = user
+    m.cpu.a[7u64] = 0x00007FF0u32
+    m.bus.write32(0x00007FF0u32, 0x00023200u32)
+    m.bus.write16(0x00023200u32, 0x60FEu16)
+    m.cpu.sr = 0x2000u16
+    let _ = exec_supervisor(mut m.cpu, mut m.bus)
+    assert m.cpu.pc == user
+    m.run_frames(1u64)
+    assert m.bus.read32(flag) == 0x00C0FFEEu32
+    assert m.cpu.pc == 0x00023200u32 || m.cpu.pc == 0x00023202u32
+}
+
+test "Bloodstart Supervisor from user mode returns on the user stack" {
+    let m = kick_boot()
+    let user = 0x00023000u32
+    let flag = 0x00023100u32
+    m.bus.write16(user, 0x23FCu16)
+    m.bus.write32(user + 2u32, 0x00C0FFEEu32)
+    m.bus.write32(user + 6u32, flag)
+    m.bus.write16(user + 10u32, 0x4E73u16)
+    m.bus.write32(flag, 0u32)
+    m.cpu.a[5u64] = user
+    m.cpu.ssp = 0x00007F00u32
+    m.cpu.usp = 0x00006000u32
+    m.cpu.a[7u64] = 0x00006000u32
+    m.bus.write32(0x00006000u32, 0x00023200u32)
+    m.bus.write16(0x00023200u32, 0x60FEu16)
+    m.cpu.sr = 0x0000u16
+    let _ = exec_supervisor(mut m.cpu, mut m.bus)
+    assert (m.cpu.sr & SR_S) != 0u16
+    assert m.cpu.pc == user
+    m.run_frames(1u64)
+    assert m.bus.read32(flag) == 0x00C0FFEEu32
+    assert (m.cpu.sr & SR_S) == 0u16
+    assert m.cpu.pc == 0x00023200u32 || m.cpu.pc == 0x00023202u32
+    assert m.cpu.a[7u64] == 0x00006004u32
 }

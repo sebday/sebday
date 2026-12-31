@@ -1,0 +1,1403 @@
+namespace amiga_core
+
+// Practical 68020 disassembler for the live debugger. Unknown opcodes become dc.w.
+// Bloodstart $Axxx traps are named when the instruction address is in ROM.
+
+priv fn dis_hex_digit(n: u64) -> u8 {
+    if n < 10u64 { (48u64 + n).to_u8() } else { (87u64 + n).to_u8() }
+}
+
+priv fn dis_hex8(v: u8) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(dis_hex_digit(((v >> 4u8) & 0x0Fu8).to_u64()))
+    out.push_byte(dis_hex_digit((v & 0x0Fu8).to_u64()))
+    try { out.to_str()? } catch { std.Malformed => "00" }
+}
+
+priv fn dis_hex16(v: u16) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = 0u32
+    while i < 4u32 {
+        let shift = (3u32 - i) * 4u32
+        out.push_byte(dis_hex_digit((((v >> shift.to_u16()) & 0xFu16).to_u64())))
+        i += 1u32
+    }
+    try { out.to_str()? } catch { std.Malformed => "0000" }
+}
+
+priv fn dis_hex32(v: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    let i = 0u32
+    while i < 8u32 {
+        let shift = (7u32 - i) * 4u32
+        out.push_byte(dis_hex_digit(((v >> shift) & 0xFu32).to_u64()))
+        i += 1u32
+    }
+    try { out.to_str()? } catch { std.Malformed => "00000000" }
+}
+
+priv fn dis_i32(v: i32) -> str {
+    let out = ""
+    std.text.push_i64(mut out, v.to_i64())
+    out
+}
+
+@overflow(wrap)
+priv fn dis_pc_rel(pc: u32, disp: i32) -> u32 {
+    pc + disp.to_u32()
+}
+
+@overflow(wrap)
+priv fn dis_pc_add(pc: u32, disp: u32) -> u32 {
+    pc + disp
+}
+
+priv fn dis_sign16(v: u16) -> i32 {
+    if (v & 0x8000u16) != 0u16 {
+        (v.to_u32() | 0xFFFF0000u32).to_i32()
+    } else {
+        v.to_i32()
+    }
+}
+
+priv fn dis_sign8(v: u8) -> i32 {
+    if (v & 0x80u8) != 0u8 {
+        (v.to_u32() | 0xFFFFFF00u32).to_i32()
+    } else {
+        v.to_i32()
+    }
+}
+
+priv fn dis_cc(cc: u16) -> str {
+    match cc {
+        0u16 => "t",
+        1u16 => "f",
+        2u16 => "hi",
+        3u16 => "ls",
+        4u16 => "cc",
+        5u16 => "cs",
+        6u16 => "ne",
+        7u16 => "eq",
+        8u16 => "vc",
+        9u16 => "vs",
+        10u16 => "pl",
+        11u16 => "mi",
+        12u16 => "ge",
+        13u16 => "lt",
+        14u16 => "gt",
+        _ => "le",
+    }
+}
+
+priv fn dis_sz(sz: u8) -> str {
+    if sz == 1u8 { ".b" } else if sz == 2u8 { ".w" } else { ".l" }
+}
+
+priv fn dis_dn(n: u16) -> str {
+    let out = "d"
+    std.text.push_u64(mut out, n.to_u64())
+    out
+}
+
+priv fn dis_an(n: u16) -> str {
+    let out = "a"
+    std.text.push_u64(mut out, n.to_u64())
+    out
+}
+
+priv fn dis_fetch16(bus: Bus, pc: u32) -> (u16, u32) {
+    let w = bus.peek16(pc)
+    (w, pc + 2u32)
+}
+
+priv fn dis_fetch32(bus: Bus, pc: u32) -> (u32, u32) {
+    let w = bus.peek32(pc)
+    (w, pc + 4u32)
+}
+
+priv fn dis_imm(bus: Bus, pc: u32, sz: u8) -> (str, u32) {
+    if sz == 4u8 {
+        let (v, next) = dis_fetch32(bus, pc)
+        let out = "#$"
+        out.push(dis_hex32(v))
+        (out, next)
+    } else {
+        let (w, next) = dis_fetch16(bus, pc)
+        let v = if sz == 1u8 { (w & 0x00FFu16).to_u32() } else { w.to_u32() }
+        let out = "#$"
+        if sz == 1u8 {
+            out.push(dis_hex8(v.to_u8()))
+        } else {
+            out.push(dis_hex16(v.to_u16()))
+        }
+        (out, next)
+    }
+}
+
+priv fn dis_brief(ext: u16) -> str {
+    let rn = ((ext >> 12u16) & 7u16)
+    let is_a = (ext & 0x8000u16) != 0u16
+    let is_l = (ext & 0x0800u16) != 0u16
+    let scale = (ext >> 9u16) & 3u16
+    let disp = dis_sign8((ext & 0xFFu16).to_u8())
+    let out = ""
+    if disp != 0i32 {
+        out.push(dis_i32(disp))
+        out.push(",")
+    }
+    if is_a { out.push(dis_an(rn)) } else { out.push(dis_dn(rn)) }
+    if is_l { out.push(".l") } else { out.push(".w") }
+    if scale == 1u16 { out.push("*2") }
+    else if scale == 2u16 { out.push("*4") }
+    else if scale == 3u16 { out.push("*8") }
+    out
+}
+
+priv fn dis_ea(bus: Bus, pc: u32, mode: u16, reg: u16, sz: u8, inst: u32) -> (str, u32) {
+    if mode == 0u16 { return (dis_dn(reg), pc) }
+    if mode == 1u16 { return (dis_an(reg), pc) }
+    if mode == 2u16 {
+        let out = "("
+        out.push(dis_an(reg))
+        out.push(")")
+        return (out, pc)
+    }
+    if mode == 3u16 {
+        let out = "("
+        out.push(dis_an(reg))
+        out.push(")+")
+        return (out, pc)
+    }
+    if mode == 4u16 {
+        let out = "-("
+        out.push(dis_an(reg))
+        out.push(")")
+        return (out, pc)
+    }
+    if mode == 5u16 {
+        let (w, next) = dis_fetch16(bus, pc)
+        let out = ""
+        out.push(dis_i32(dis_sign16(w)))
+        out.push("(")
+        out.push(dis_an(reg))
+        out.push(")")
+        return (out, next)
+    }
+    if mode == 6u16 {
+        let (ext, next0) = dis_fetch16(bus, pc)
+        if (ext & 0x0100u16) == 0u16 {
+            let out = "("
+            out.push(dis_brief(ext))
+            out.push(",")
+            out.push(dis_an(reg))
+            out.push(")")
+            return (out, next0)
+        }
+        let bd_size = (ext >> 4u16) & 3u16
+        let next = next0
+        if bd_size == 2u16 {
+            let (_bd, n1) = dis_fetch16(bus, next)
+            next = n1
+        } else if bd_size == 3u16 {
+            let (_bd, n1) = dis_fetch32(bus, next)
+            next = n1
+        }
+        let iis = ext & 7u16
+        let index_suppressed = (ext & 0x0040u16) != 0u16
+        let indirect = if index_suppressed { iis >= 1u16 && iis <= 3u16 } else { (iis & 3u16) != 0u16 }
+        if indirect {
+            let od_size = iis & 3u16
+            if od_size == 2u16 {
+                let (_od, n2) = dis_fetch16(bus, next)
+                next = n2
+            } else if od_size == 3u16 {
+                let (_od, n2) = dis_fetch32(bus, next)
+                next = n2
+            }
+        }
+        let out = "([idx],"
+        out.push(dis_an(reg))
+        out.push(")")
+        return (out, next)
+    }
+    if mode == 7u16 && reg == 0u16 {
+        let (w, next) = dis_fetch16(bus, pc)
+        let out = "$"
+        out.push(dis_hex16(w))
+        out.push(".w")
+        return (out, next)
+    }
+    if mode == 7u16 && reg == 1u16 {
+        let (v, next) = dis_fetch32(bus, pc)
+        let out = "$"
+        out.push(dis_hex32(v))
+        return (out, next)
+    }
+    if mode == 7u16 && reg == 2u16 {
+        let (w, next) = dis_fetch16(bus, pc)
+        let target = dis_pc_rel(pc, dis_sign16(w))
+        let out = "$"
+        out.push(dis_hex32(target))
+        out.push("(pc)")
+        return (out, next)
+    }
+    if mode == 7u16 && reg == 3u16 {
+        let (ext, next0) = dis_fetch16(bus, pc)
+        if (ext & 0x0100u16) == 0u16 {
+            let out = "("
+            out.push(dis_brief(ext))
+            out.push(",pc)")
+            return (out, next0)
+        }
+        let bd_size = (ext >> 4u16) & 3u16
+        let next = next0
+        if bd_size == 2u16 {
+            let (_bd, n1) = dis_fetch16(bus, next)
+            next = n1
+        } else if bd_size == 3u16 {
+            let (_bd, n1) = dis_fetch32(bus, next)
+            next = n1
+        }
+        let iis = ext & 7u16
+        let index_suppressed = (ext & 0x0040u16) != 0u16
+        let indirect = if index_suppressed { iis >= 1u16 && iis <= 3u16 } else { (iis & 3u16) != 0u16 }
+        if indirect {
+            let od_size = iis & 3u16
+            if od_size == 2u16 {
+                let (_od, n2) = dis_fetch16(bus, next)
+                next = n2
+            } else if od_size == 3u16 {
+                let (_od, n2) = dis_fetch32(bus, next)
+                next = n2
+            }
+        }
+        return ("([idx],pc)", next)
+    }
+    if mode == 7u16 && reg == 4u16 {
+        return dis_imm(bus, pc, sz)
+    }
+    let _ = inst
+    ("?", pc)
+}
+
+priv fn dis_movem_list(mask: u16, predec: bool) -> str {
+    let out = ""
+    let first = true
+    let i = 0u16
+    while i < 16u16 {
+        let bit = if predec { 15u16 - i } else { i }
+        if (mask & (1u16 << bit)) != 0u16 {
+            if !first { out.push("/") }
+            first = false
+            if i < 8u16 {
+                if predec { out.push(dis_an(7u16 - i)) } else { out.push(dis_dn(i)) }
+            } else {
+                if predec { out.push(dis_dn(15u16 - i)) } else { out.push(dis_an(i - 8u16)) }
+            }
+        }
+        i += 1u16
+    }
+    if out.len() == 0u64 { return "#0" }
+    out
+}
+
+priv fn dis_movec(cr: u16) -> str {
+    match cr {
+        0x000u16 => "sfc",
+        0x001u16 => "dfc",
+        0x002u16 => "cacr",
+        0x800u16 => "usp",
+        0x801u16 => "vbr",
+        0x802u16 => "caar",
+        0x803u16 => "msp",
+        0x804u16 => "isp",
+        _ => "?",
+    }
+}
+
+pub fn bloodstart_trap_name(id: u16) -> str {
+    match id {
+        0x000u16 => "COLD_BOOT",
+        0x001u16 => "IDLE_TICK",
+        0x002u16 => "VBLANK",
+        0x003u16 => "PORTS",
+        0x004u16 => "NOOP",
+        0x005u16 => "EXTER",
+        0x006u16 => "IRQ_RESUME",
+        0x007u16 => "WAIT_POLL",
+        0x008u16 => "BOOT_CONT",
+        0x009u16 => "WAITIO_POLL",
+        0x010u16 => "EXEC_SUPERVISOR",
+        0x011u16 => "EXEC_DISABLE",
+        0x012u16 => "EXEC_ENABLE",
+        0x013u16 => "EXEC_FORBID",
+        0x014u16 => "EXEC_PERMIT",
+        0x015u16 => "EXEC_ALLOCMEM",
+        0x016u16 => "EXEC_ALLOCABS",
+        0x017u16 => "EXEC_FREEMEM",
+        0x018u16 => "EXEC_AVAILMEM",
+        0x019u16 => "EXEC_OPENLIB",
+        0x01Au16 => "EXEC_CLOSELIB",
+        0x01Bu16 => "EXEC_OPENDEV",
+        0x01Cu16 => "EXEC_CLOSEDEV",
+        0x01Du16 => "EXEC_DOIO",
+        0x01Eu16 => "EXEC_FINDTASK",
+        0x01Fu16 => "EXEC_COPYMEM",
+        0x020u16 => "EXEC_CACHECLEAR",
+        0x021u16 => "EXEC_ALLOCVEC",
+        0x022u16 => "EXEC_FREEVEC",
+        0x023u16 => "EXEC_SETINTVECTOR",
+        0x024u16 => "EXEC_ADDINTSERVER",
+        0x025u16 => "EXEC_REMINTSERVER",
+        0x026u16 => "EXEC_CAUSE",
+        0x027u16 => "EXEC_INSERT",
+        0x028u16 => "EXEC_ADDHEAD",
+        0x029u16 => "EXEC_ADDTAIL",
+        0x02Au16 => "EXEC_REMOVE",
+        0x02Bu16 => "EXEC_REMHEAD",
+        0x02Cu16 => "EXEC_REMTAIL",
+        0x02Du16 => "EXEC_ENQUEUE",
+        0x02Eu16 => "EXEC_FINDNAME",
+        0x030u16 => "GFX_LOADVIEW_OLD",
+        0x031u16 => "GFX_WAITTOF_OLD",
+        0x032u16 => "GFX_WAITBLIT_OLD",
+        0x033u16 => "GFX_OWNBLIT_OLD",
+        0x034u16 => "GFX_DISOWNBLIT_OLD",
+        0x035u16 => "GFX_SETRGB4_OLD",
+        0x036u16 => "GFX_SETRGB32_OLD",
+        0x037u16 => "GFX_VBEAMPOS_OLD",
+        0x040u16 => "DOS_DELAY",
+        0x041u16 => "DOS_OPEN",
+        0x042u16 => "DOS_CLOSE",
+        0x043u16 => "DOS_READ",
+        0x044u16 => "DOS_WRITE",
+        0x045u16 => "DOS_BOOT",
+        0x046u16 => "DOS_LOCK",
+        0x047u16 => "DOS_UNLOCK",
+        0x048u16 => "DOS_EXAMINE",
+        0x049u16 => "DOS_LOADSEG",
+        0x04Au16 => "DOS_IOERR",
+        0x04Bu16 => "DOS_NEXT",
+        0x050u16 => "INTUI_BEEP",
+        0x060u16 => "EXEC_SETSIGNAL",
+        0x061u16 => "EXEC_WAIT",
+        0x062u16 => "EXEC_SIGNAL",
+        0x063u16 => "EXEC_ALLOCSIGNAL",
+        0x064u16 => "EXEC_FREESIGNAL",
+        0x065u16 => "EXEC_ADDPORT",
+        0x066u16 => "EXEC_REMPORT",
+        0x067u16 => "EXEC_PUTMSG",
+        0x068u16 => "EXEC_GETMSG",
+        0x069u16 => "EXEC_REPLYMSG",
+        0x06Au16 => "EXEC_WAITPORT",
+        0x06Bu16 => "EXEC_FINDPORT",
+        0x06Cu16 => "EXEC_OPENRESOURCE",
+        0x06Du16 => "EXEC_CREATEMSGPORT",
+        0x06Eu16 => "EXEC_DELETEMSGPORT",
+        0x06Fu16 => "EXEC_CREATEIOREQ",
+        0x070u16 => "EXEC_DELETEIOREQ",
+        0x071u16 => "EXEC_SENDIO",
+        0x072u16 => "EXEC_CHECKIO",
+        0x073u16 => "EXEC_WAITIO",
+        0x074u16 => "EXEC_ABORTIO",
+        0x075u16 => "EXEC_TYPEOFMEM",
+        0x076u16 => "EXEC_OLDOPENLIB",
+        0x077u16 => "EXEC_COPYMEMQUICK",
+        0x078u16 => "EXEC_FINDRESIDENT",
+        0x079u16 => "EXEC_INITRESIDENT",
+        0x090u16 => "TIMER_ADDTIME",
+        0x091u16 => "TIMER_SUBTIME",
+        0x092u16 => "TIMER_CMPTIME",
+        0x093u16 => "TIMER_READECLK",
+        0x094u16 => "TIMER_GETSYSTIME",
+        0x095u16 => "TIMER_BEGINIO",
+        0x096u16 => "TIMER_ABORTIO",
+        0x097u16 => "DEV_OPEN",
+        0x098u16 => "DEV_CLOSE",
+        0x099u16 => "LIB_OPEN",
+        0x09Au16 => "LIB_CLOSE",
+        0x09Bu16 => "LIB_EXPUNGE",
+        0x09Cu16 => "LIB_EXTFUNC",
+        0x0A0u16 => "UTIL_FINDTAG",
+        0x0A1u16 => "UTIL_GETTAGDATA",
+        0x0A2u16 => "UTIL_NEXTTAG",
+        0x0A3u16 => "UTIL_SMULT32",
+        0x0A4u16 => "UTIL_UMULT32",
+        0x0A5u16 => "UTIL_SDIVMOD32",
+        0x0A6u16 => "UTIL_UDIVMOD32",
+        0x0B0u16 => "CIA_ADDICR_A",
+        0x0B1u16 => "CIA_REMICR_A",
+        0x0B2u16 => "CIA_ABLEICR_A",
+        0x0B3u16 => "CIA_SETICR_A",
+        0x0B4u16 => "CIA_ADDICR_B",
+        0x0B5u16 => "CIA_REMICR_B",
+        0x0B6u16 => "CIA_ABLEICR_B",
+        0x0B7u16 => "CIA_SETICR_B",
+        0x0C0u16 => "DISK_ALLOCUNIT",
+        0x0C1u16 => "DISK_FREEUNIT",
+        0x0C2u16 => "DISK_GETUNIT",
+        0x0C3u16 => "DISK_GIVEUNIT",
+        0x0C4u16 => "DISK_GETUNITID",
+        0x0C5u16 => "DISK_READUNITID",
+        0x0C6u16 => "TD_BEGINIO",
+        0x0C7u16 => "TD_ABORTIO",
+        0x100u16 => "DOS_OPEN2",
+        0x101u16 => "DOS_CLOSE2",
+        0x102u16 => "DOS_READ2",
+        0x103u16 => "DOS_WRITE2",
+        0x104u16 => "DOS_INPUT2",
+        0x105u16 => "DOS_OUTPUT2",
+        0x106u16 => "DOS_SEEK2",
+        0x107u16 => "DOS_DELETE2",
+        0x108u16 => "DOS_LOCK2",
+        0x109u16 => "DOS_UNLOCK2",
+        0x10Au16 => "DOS_DUPLOCK2",
+        0x10Bu16 => "DOS_EXAMINE2",
+        0x10Cu16 => "DOS_EXNEXT2",
+        0x10Du16 => "DOS_INFO2",
+        0x10Eu16 => "DOS_CREATEDIR2",
+        0x10Fu16 => "DOS_CURRENTDIR2",
+        0x110u16 => "DOS_IOERR2",
+        0x111u16 => "DOS_LOADSEG2",
+        0x112u16 => "DOS_UNLOADSEG2",
+        0x113u16 => "DOS_DELAY2",
+        0x114u16 => "DOS_DATESTAMP2",
+        0x115u16 => "DOS_EXECUTE2",
+        0x116u16 => "DOS_GETARGSTR2",
+        0x117u16 => "DOS_READARGS2",
+        0x118u16 => "DOS_FREEARGS2",
+        0x119u16 => "DOS_PUTSTR2",
+        0x11Au16 => "DOS_VPRINTF2",
+        0x11Bu16 => "DOS_ASSIGNLOCK2",
+        0x11Cu16 => "DOS_BOOT2",
+        0x11Du16 => "DOS_NEXT2",
+        0x11Eu16 => "DOS_SPLITNAME2",
+        0x11Fu16 => "DOS_NAMEFROMFH2",
+        0x120u16 => "DOS_GETPROGRAMDIR2",
+        0x121u16 => "DOS_CREATEPROC2",
+        0x122u16 => "DOS_EXIT2",
+        0x123u16 => "DOS_PROCEXIT",
+        0x124u16 => "DOS_SETPROGRAMDIR2",
+        0x140u16 => "GFX_BLTBITMAP",
+        0x141u16 => "GFX_BLTCLEAR",
+        0x142u16 => "GFX_BLTBITMAPRP",
+        0x143u16 => "GFX_INITBITMAP",
+        0x144u16 => "GFX_ALLOCRASTER",
+        0x145u16 => "GFX_FREERASTER",
+        0x146u16 => "GFX_ALLOCBITMAP",
+        0x147u16 => "GFX_FREEBITMAP",
+        0x148u16 => "GFX_INITRASTPORT",
+        0x149u16 => "GFX_SETAPEN",
+        0x14Au16 => "GFX_SETBPEN",
+        0x14Bu16 => "GFX_SETDRMD",
+        0x14Cu16 => "GFX_MOVE",
+        0x14Du16 => "GFX_DRAW",
+        0x14Eu16 => "GFX_WRITEPIXEL",
+        0x14Fu16 => "GFX_READPIXEL",
+        0x150u16 => "GFX_RECTFILL",
+        0x151u16 => "GFX_SETRAST",
+        0x152u16 => "GFX_AREAMOVE",
+        0x153u16 => "GFX_AREADRAW",
+        0x154u16 => "GFX_AREAEND",
+        0x155u16 => "GFX_TEXT",
+        0x156u16 => "GFX_SETFONT",
+        0x157u16 => "GFX_OPENFONT",
+        0x158u16 => "GFX_CLOSEFONT",
+        0x159u16 => "GFX_TEXTLENGTH",
+        0x15Au16 => "GFX_INITVIEW",
+        0x15Bu16 => "GFX_INITVPORT",
+        0x15Cu16 => "GFX_GETCOLORMAP",
+        0x15Du16 => "GFX_FREECOLORMAP",
+        0x15Eu16 => "GFX_LOADRGB4",
+        0x15Fu16 => "GFX_SETRGB4",
+        0x160u16 => "GFX_SETRGB32",
+        0x161u16 => "GFX_LOADRGB32",
+        0x162u16 => "GFX_GETRGB4",
+        0x163u16 => "GFX_MAKEVPORT",
+        0x164u16 => "GFX_MRGCOP",
+        0x165u16 => "GFX_LOADVIEW",
+        0x166u16 => "GFX_WAITTOF",
+        0x167u16 => "GFX_WAITBLIT",
+        0x168u16 => "GFX_OWNBLIT",
+        0x169u16 => "GFX_DISOWNBLIT",
+        0x16Au16 => "GFX_VBEAMPOS",
+        0x16Bu16 => "GFX_WAITBOVP",
+        0x16Cu16 => "GFX_SETCHIPREV",
+        0x180u16 => "LAYERS_INITLAYERS",
+        0x181u16 => "LAYERS_CREATEUPFRONT",
+        0x182u16 => "LAYERS_CREATEBEHIND",
+        0x183u16 => "LAYERS_UPFRONTLAYER",
+        0x184u16 => "LAYERS_BEHINDLAYER",
+        0x185u16 => "LAYERS_MOVELAYER",
+        0x186u16 => "LAYERS_SIZELAYER",
+        0x187u16 => "LAYERS_DELETELAYER",
+        0x188u16 => "LAYERS_LOCKLAYER",
+        0x189u16 => "LAYERS_UNLOCKLAYER",
+        0x18Au16 => "LAYERS_LOCKLAYERS",
+        0x18Bu16 => "LAYERS_UNLOCKLAYERS",
+        0x18Cu16 => "LAYERS_NEWLAYERINFO",
+        0x18Du16 => "LAYERS_DISPOSELAYERINFO",
+        0x18Eu16 => "LAYERS_WHICHLAYER",
+        0x190u16 => "EXEC_ADDTASK",
+        0x191u16 => "EXEC_REMTASK",
+        0x192u16 => "EXEC_SETTASKPRI",
+        0x193u16 => "EXEC_SUPERSTATE",
+        0x194u16 => "EXEC_USERSTATE",
+        0x1A0u16 => "INTUI_OPENSCREEN",
+        0x1A1u16 => "INTUI_OPENSCREENTAGS",
+        0x1A2u16 => "INTUI_CLOSESCREEN",
+        0x1A3u16 => "INTUI_SCREENTOFRONT",
+        0x1A4u16 => "INTUI_SCREENTOBACK",
+        0x1A5u16 => "INTUI_LOCKPUBSCREEN",
+        0x1A6u16 => "INTUI_UNLOCKPUBSCREEN",
+        0x1A7u16 => "INTUI_OPENWB",
+        0x1A8u16 => "INTUI_CLOSEWB",
+        0x1A9u16 => "INTUI_OPENWINDOW",
+        0x1AAu16 => "INTUI_OPENWINDOWTAGS",
+        0x1ABu16 => "INTUI_CLOSEWINDOW",
+        0x1ACu16 => "INTUI_WINDOWTOFRONT",
+        0x1ADu16 => "INTUI_WINDOWTOBACK",
+        0x1AEu16 => "INTUI_MOVEWINDOW",
+        0x1AFu16 => "INTUI_SIZEWINDOW",
+        0x1B0u16 => "INTUI_SETWINDOWTITLES",
+        0x1B1u16 => "INTUI_MODIFYIDCMP",
+        0x1B2u16 => "INTUI_ACTIVATEWINDOW",
+        0x1B3u16 => "INTUI_REFRESHFRAME",
+        0x1B4u16 => "INTUI_ADDGADGET",
+        0x1B5u16 => "INTUI_REMOVEGADGET",
+        0x1B6u16 => "INTUI_REFRESHGADGETS",
+        0x1B7u16 => "INTUI_REFRESHGLIST",
+        0x1B8u16 => "INTUI_SETMENUSTRIP",
+        0x1B9u16 => "INTUI_CLEARMENUSTRIP",
+        0x1BAu16 => "INTUI_DRAWBORDER",
+        0x1BBu16 => "INTUI_PRINTITEXT",
+        0x1BCu16 => "INTUI_DRAWIMAGE",
+        0x1BDu16 => "INTUI_EASYREQUEST",
+        0x1BEu16 => "INTUI_AUTOREQUEST",
+        0x1BFu16 => "INTUI_GETSCREENDATA",
+        0x1C0u16 => "SCSI_BEGINIO",
+        0x1C1u16 => "SCSI_ABORTIO",
+        0x1C2u16 => "INPUT_BEGINIO",
+        0x1C3u16 => "KBD_BEGINIO",
+        0x1C4u16 => "GAMEPORT_BEGINIO",
+        0x1C5u16 => "CONSOLE_BEGINIO",
+        0x1C6u16 => "SERIAL_BEGINIO",
+        0x1D0u16 => "GT_GETVISUAL",
+        0x1D1u16 => "GT_FREEVISUAL",
+        0x1D2u16 => "GT_CREATECONTEXT",
+        0x1D3u16 => "GT_CREATEGADGET",
+        0x1D4u16 => "GT_FREEGADGETS",
+        0x1D5u16 => "GT_REFRESHWINDOW",
+        0x1D6u16 => "GT_GETIMSG",
+        0x1D7u16 => "GT_REPLYIMSG",
+        0x1D8u16 => "GT_SETGADGETATTRS",
+        0x1E0u16 => "ICON_GETDISKOBJECT",
+        0x1E1u16 => "ICON_GETDISKOBJECTNEW",
+        0x1E2u16 => "ICON_FREEDISKOBJECT",
+        0x1E3u16 => "ICON_FINDTOOLTYPE",
+        0x1E4u16 => "ICON_MATCHTOOLVALUE",
+        0x1E8u16 => "KEYMAP_MAPRAWKEY",
+        0x1EAu16 => "DISKFONT_OPENDISKFONT",
+        0x1F0u16 => "FFP_FIX",
+        0x1F1u16 => "FFP_FLT",
+        0x1F2u16 => "FFP_CMP",
+        0x1F3u16 => "FFP_TST",
+        0x1F4u16 => "FFP_ABS",
+        0x1F5u16 => "FFP_NEG",
+        0x1F6u16 => "FFP_ADD",
+        0x1F7u16 => "FFP_SUB",
+        0x1F8u16 => "FFP_MUL",
+        0x1F9u16 => "FFP_DIV",
+        0x1FAu16 => "FFP_FLOOR",
+        0x1FBu16 => "FFP_CEIL",
+        0x200u16 => "IEEE_FIX",
+        0x201u16 => "IEEE_FLT",
+        0x202u16 => "IEEE_CMP",
+        0x203u16 => "IEEE_TST",
+        0x204u16 => "IEEE_ABS",
+        0x205u16 => "IEEE_NEG",
+        0x206u16 => "IEEE_ADD",
+        0x207u16 => "IEEE_SUB",
+        0x208u16 => "IEEE_MUL",
+        0x209u16 => "IEEE_DIV",
+        0x20Au16 => "IEEE_FLOOR",
+        0x20Bu16 => "IEEE_CEIL",
+        0x210u16 => "TRANS_ATAN",
+        0x211u16 => "TRANS_SIN",
+        0x212u16 => "TRANS_COS",
+        0x213u16 => "TRANS_TAN",
+        0x214u16 => "TRANS_SINCOS",
+        0x215u16 => "TRANS_SINH",
+        0x216u16 => "TRANS_COSH",
+        0x217u16 => "TRANS_TANH",
+        0x218u16 => "TRANS_EXP",
+        0x219u16 => "TRANS_LOG",
+        0x21Au16 => "TRANS_POW",
+        0x21Bu16 => "TRANS_SQRT",
+        0x21Cu16 => "TRANS_TIEEE",
+        0x21Du16 => "TRANS_FIEEE",
+        0x21Eu16 => "TRANS_ASIN",
+        0x21Fu16 => "TRANS_ACOS",
+        0x220u16 => "TRANS_LOG10",
+        0x221u16 => "CONSOLE_CDINPUT",
+        0x222u16 => "CONSOLE_RAWKEY",
+        0x223u16 => "GFX_SCROLLRASTER",
+        0x224u16 => "INTUI_TEXTLENGTH",
+        0x225u16 => "INTUI_CURRENTTIME",
+        0x226u16 => "INTUI_DISPLAYALERT",
+        0x230u16 => "EXEC_INITSTRUCT",
+        0x231u16 => "EXEC_MAKELIBRARY",
+        0x232u16 => "EXEC_MAKEFUNCTIONS",
+        0x233u16 => "EXEC_ADDLIBRARY",
+        0x234u16 => "LIB_CALL_DONE",
+        0x235u16 => "EXEC_RAWDOFMT",
+        0x236u16 => "RAWFMT_CONT",
+        0x237u16 => "INPUT_DONE",
+        0x238u16 => "EXEC_ALLOCENTRY",
+        0x239u16 => "EXEC_FREEENTRY",
+        0x23Au16 => "EXEC_INITSEM",
+        0x23Bu16 => "EXEC_OBTAINSEM",
+        0x23Cu16 => "EXEC_RELEASESEM",
+        0x23Du16 => "EXEC_ATTEMPTSEM",
+        _ => "",
+    }
+}
+
+priv fn dis_alu_name(grp: u16) -> str {
+    match grp {
+        8u16 => "or",
+        9u16 => "sub",
+        11u16 => "cmp",
+        12u16 => "and",
+        13u16 => "add",
+        _ => "or",
+    }
+}
+
+priv fn dis_dcw(op: u16) -> str {
+    let out = "dc.w $"
+    out.push(dis_hex16(op))
+    out
+}
+
+// Decode one instruction at addr. Returns (text, next_addr).
+@overflow(wrap)
+pub fn m68k_disasm_one(bus: Bus, addr: u32, bloodstart: bool) -> (str, u32) {
+    let inst = addr & 0x00FFFFFFu32
+    let op = bus.peek16(inst)
+    let pc = inst + 2u32
+    let grp = (op >> 12u16) & 0x0Fu16
+    let mode = (op >> 3u16) & 7u16
+    let reg = op & 7u16
+    let text = ""
+
+    if grp == 0u16 {
+        if (op & 0x0100u16) != 0u16 {
+            let dn = (op >> 9u16) & 7u16
+            if mode == 1u16 {
+                let (d16, next) = dis_fetch16(bus, pc)
+                pc = next
+                let opmode = (op >> 6u16) & 7u16
+                text = if opmode >= 6u16 { "movep" } else { "movep" }
+                text.push(if (opmode & 1u16) != 0u16 { ".l " } else { ".w " })
+                if opmode >= 6u16 {
+                    text.push(dis_dn(dn))
+                    text.push(",")
+                    text.push(dis_i32(dis_sign16(d16)))
+                    text.push("(")
+                    text.push(dis_an(reg))
+                    text.push(")")
+                } else {
+                    text.push(dis_i32(dis_sign16(d16)))
+                    text.push("(")
+                    text.push(dis_an(reg))
+                    text.push("),")
+                    text.push(dis_dn(dn))
+                }
+                return (text, pc)
+            }
+            let bop = (op >> 6u16) & 3u16
+            let name = match bop { 0u16 => "btst", 1u16 => "bchg", 2u16 => "bclr", _ => "bset" }
+            let sz = if mode == 0u16 { 4u8 } else { 1u8 }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            pc = next
+            text = name
+            text.push(" ")
+            text.push(dis_dn(dn))
+            text.push(",")
+            text.push(ea)
+            return (text, pc)
+        }
+        let sub = (op >> 8u16) & 0x0Fu16
+        if sub == 8u16 {
+            let bop = (op >> 6u16) & 3u16
+            let name = match bop { 0u16 => "btst", 1u16 => "bchg", 2u16 => "bclr", _ => "bset" }
+            let (immw, next0) = dis_fetch16(bus, pc)
+            pc = next0
+            let sz = if mode == 0u16 { 4u8 } else { 1u8 }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            pc = next
+            text = name
+            text.push(" #$")
+            text.push(dis_hex8((immw & 0xFFu16).to_u8()))
+            text.push(",")
+            text.push(ea)
+            return (text, pc)
+        }
+        if sub == 0u16 || sub == 2u16 || sub == 4u16 || sub == 6u16 || sub == 10u16 || sub == 12u16 {
+            let sz_bits = (op >> 6u16) & 3u16
+            if mode == 7u16 && reg == 4u16 && (sub == 0u16 || sub == 2u16 || sub == 10u16) {
+                let (imm, next) = dis_fetch16(bus, pc)
+                pc = next
+                let name = if sub == 0u16 { "ori" } else if sub == 2u16 { "andi" } else { "eori" }
+                text = name
+                text.push(if sz_bits == 0u16 { " #$" } else { " #$" })
+                if sz_bits == 0u16 {
+                    text.push(dis_hex8((imm & 0xFFu16).to_u8()))
+                    text.push(",ccr")
+                } else {
+                    text.push(dis_hex16(imm))
+                    text.push(",sr")
+                }
+                return (text, pc)
+            }
+            if sz_bits <= 2u16 {
+                let sz = match sz_bits { 0u16 => 1u8, 1u16 => 2u8, _ => 4u8 }
+                let (imm, next0) = dis_imm(bus, pc, sz)
+                pc = next0
+                let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+                pc = next
+                let name = match sub {
+                    0u16 => "ori",
+                    2u16 => "andi",
+                    4u16 => "subi",
+                    6u16 => "addi",
+                    10u16 => "eori",
+                    _ => "cmpi",
+                }
+                text = name
+                text.push(dis_sz(sz))
+                text.push(" ")
+                text.push(imm)
+                text.push(",")
+                text.push(ea)
+                return (text, pc)
+            }
+        }
+        return (dis_dcw(op), inst + 2u32)
+    }
+
+    if grp == 1u16 || grp == 2u16 || grp == 3u16 {
+        let sz = if grp == 1u16 { 1u8 } else if grp == 3u16 { 2u8 } else { 4u8 }
+        let dst_mode = (op >> 6u16) & 7u16
+        let dst_reg = (op >> 9u16) & 7u16
+        let (src, next0) = dis_ea(bus, pc, mode, reg, sz, inst)
+        pc = next0
+        if dst_mode == 1u16 {
+            text = "movea"
+            text.push(dis_sz(sz))
+            text.push(" ")
+            text.push(src)
+            text.push(",")
+            text.push(dis_an(dst_reg))
+            return (text, pc)
+        }
+        let (dst, next) = dis_ea(bus, pc, dst_mode, dst_reg, sz, inst)
+        pc = next
+        text = "move"
+        text.push(dis_sz(sz))
+        text.push(" ")
+        text.push(src)
+        text.push(",")
+        text.push(dst)
+        return (text, pc)
+    }
+
+    if grp == 4u16 {
+        if (op & 0xFFC0u16) == 0x4C00u16 || (op & 0xFFC0u16) == 0x4C40u16 {
+            let is_div = (op & 0x0040u16) != 0u16
+            let (ea, next0) = dis_ea(bus, pc, mode, reg, 4u8, inst)
+            pc = next0
+            let (ext, next) = dis_fetch16(bus, pc)
+            pc = next
+            let dl = (ext >> 12u16) & 7u16
+            let signed = (ext & 0x0800u16) != 0u16
+            let wide = (ext & 0x0400u16) != 0u16
+            let dh = ext & 7u16
+            if is_div {
+                text = if signed { "divs.l " } else { "divu.l " }
+            } else {
+                text = if signed { "muls.l " } else { "mulu.l " }
+            }
+            text.push(ea)
+            text.push(",")
+            if wide {
+                text.push(dis_dn(dh))
+                text.push(":")
+            }
+            text.push(dis_dn(dl))
+            return (text, pc)
+        }
+        if (op & 0xFFF8u16) == 0x49C0u16 {
+            text = "extb.l "
+            text.push(dis_dn(reg))
+            return (text, pc)
+        }
+        if op == 0x4E7Au16 || op == 0x4E7Bu16 {
+            let (ext, next) = dis_fetch16(bus, pc)
+            pc = next
+            let rn = (ext >> 12u16) & 7u16
+            let is_a = (ext & 0x8000u16) != 0u16
+            let cr = ext & 0x0FFFu16
+            text = "movec "
+            if op == 0x4E7Au16 {
+                text.push(dis_movec(cr))
+                text.push(",")
+                if is_a { text.push(dis_an(rn)) } else { text.push(dis_dn(rn)) }
+            } else {
+                if is_a { text.push(dis_an(rn)) } else { text.push(dis_dn(rn)) }
+                text.push(",")
+                text.push(dis_movec(cr))
+            }
+            return (text, pc)
+        }
+        if (op & 0x01C0u16) == 0x01C0u16 {
+            let an = (op >> 9u16) & 7u16
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 4u8, inst)
+            pc = next
+            text = "lea "
+            text.push(ea)
+            text.push(",")
+            text.push(dis_an(an))
+            return (text, pc)
+        }
+        if (op & 0x01C0u16) == 0x0180u16 {
+            let dn = (op >> 9u16) & 7u16
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            pc = next
+            text = "chk.w "
+            text.push(ea)
+            text.push(",")
+            text.push(dis_dn(dn))
+            return (text, pc)
+        }
+        if op == 0x4E71u16 { return ("nop", pc) }
+        if op == 0x4E70u16 { return ("reset", pc) }
+        if op == 0x4E72u16 {
+            let (imm, next) = dis_fetch16(bus, pc)
+            text = "stop #$"
+            text.push(dis_hex16(imm))
+            return (text, next)
+        }
+        if op == 0x4E73u16 { return ("rte", pc) }
+        if op == 0x4E75u16 { return ("rts", pc) }
+        if op == 0x4E76u16 { return ("trapv", pc) }
+        if op == 0x4E74u16 {
+            let (imm, next) = dis_fetch16(bus, pc)
+            text = "rtd #$"
+            text.push(dis_hex16(imm))
+            return (text, next)
+        }
+        if op == 0x4E77u16 { return ("rtr", pc) }
+        if (op & 0xFFF0u16) == 0x4E40u16 {
+            text = "trap #"
+            std.text.push_u64(mut text, (op & 0x0Fu16).to_u64())
+            return (text, pc)
+        }
+        if (op & 0xFFF8u16) == 0x4E50u16 {
+            let (imm, next) = dis_fetch16(bus, pc)
+            text = "link "
+            text.push(dis_an(reg))
+            text.push(",#$")
+            text.push(dis_hex16(imm))
+            return (text, next)
+        }
+        if (op & 0xFFF8u16) == 0x4E58u16 {
+            text = "unlk "
+            text.push(dis_an(reg))
+            return (text, pc)
+        }
+        if (op & 0xFFF0u16) == 0x4E60u16 {
+            text = "move "
+            if (op & 8u16) == 0u16 {
+                text.push(dis_an(reg))
+                text.push(",usp")
+            } else {
+                text.push("usp,")
+                text.push(dis_an(reg))
+            }
+            return (text, pc)
+        }
+        if (op & 0xFFC0u16) == 0x4E80u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 4u8, inst)
+            text = "jsr "
+            text.push(ea)
+            return (text, next)
+        }
+        if (op & 0xFFC0u16) == 0x4EC0u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 4u8, inst)
+            text = "jmp "
+            text.push(ea)
+            return (text, next)
+        }
+        if (op & 0xFFF8u16) == 0x4840u16 {
+            text = "swap "
+            text.push(dis_dn(reg))
+            return (text, pc)
+        }
+        if (op & 0xFFC0u16) == 0x4840u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 4u8, inst)
+            text = "pea "
+            text.push(ea)
+            return (text, next)
+        }
+        if (op & 0xFFF8u16) == 0x4808u16 {
+            let (imm, next) = dis_fetch32(bus, pc)
+            text = "link.l "
+            text.push(dis_an(reg))
+            text.push(",#$")
+            text.push(dis_hex32(imm))
+            return (text, next)
+        }
+        if (op & 0xFFC0u16) == 0x4800u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 1u8, inst)
+            text = "nbcd "
+            text.push(ea)
+            return (text, next)
+        }
+        if (op & 0xFFF8u16) == 0x4880u16 {
+            text = "ext.w "
+            text.push(dis_dn(reg))
+            return (text, pc)
+        }
+        if (op & 0xFFF8u16) == 0x48C0u16 {
+            text = "ext.l "
+            text.push(dis_dn(reg))
+            return (text, pc)
+        }
+        if (op & 0xFB80u16) == 0x4880u16 {
+            let to_reg = (op & 0x0400u16) != 0u16
+            let is_long = (op & 0x0040u16) != 0u16
+            let (mask, next0) = dis_fetch16(bus, pc)
+            pc = next0
+            let sz = if is_long { 4u8 } else { 2u8 }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            pc = next
+            text = "movem"
+            text.push(dis_sz(sz))
+            text.push(" ")
+            if to_reg {
+                text.push(ea)
+                text.push(",")
+                text.push(dis_movem_list(mask, false))
+            } else {
+                text.push(dis_movem_list(mask, mode == 4u16))
+                text.push(",")
+                text.push(ea)
+            }
+            return (text, pc)
+        }
+        if (op & 0xFFC0u16) == 0x40C0u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "move sr,"
+            text.push(ea)
+            return (text, next)
+        }
+        if (op & 0xFFC0u16) == 0x42C0u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "move ccr,"
+            text.push(ea)
+            return (text, next)
+        }
+        if (op & 0xFFC0u16) == 0x44C0u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "move "
+            text.push(ea)
+            text.push(",ccr")
+            return (text, next)
+        }
+        if (op & 0xFFC0u16) == 0x46C0u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "move "
+            text.push(ea)
+            text.push(",sr")
+            return (text, next)
+        }
+        if op == 0x4AFCu16 { return ("illegal", pc) }
+        if (op & 0xFFC0u16) == 0x4AC0u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 1u8, inst)
+            text = "tas "
+            text.push(ea)
+            return (text, next)
+        }
+        let sub = (op >> 8u16) & 0x0Fu16
+        let sz_bits = (op >> 6u16) & 3u16
+        if sz_bits <= 2u16 && (sub == 0u16 || sub == 2u16 || sub == 4u16 || sub == 6u16 || sub == 10u16) {
+            let sz = match sz_bits { 0u16 => 1u8, 1u16 => 2u8, _ => 4u8 }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            let name = match sub {
+                0u16 => "negx",
+                2u16 => "clr",
+                4u16 => "neg",
+                6u16 => "not",
+                _ => "tst",
+            }
+            text = name
+            text.push(dis_sz(sz))
+            text.push(" ")
+            text.push(ea)
+            return (text, next)
+        }
+        return (dis_dcw(op), inst + 2u32)
+    }
+
+    if grp == 5u16 {
+        let sz_bits = (op >> 6u16) & 3u16
+        if sz_bits == 3u16 {
+            let cc = (op >> 8u16) & 0x0Fu16
+            if mode == 1u16 {
+                let (d16, next) = dis_fetch16(bus, pc)
+                let target = dis_pc_rel(pc, dis_sign16(d16))
+                text = "db"
+                text.push(dis_cc(cc))
+                text.push(" ")
+                text.push(dis_dn(reg))
+                text.push(",$")
+                text.push(dis_hex32(target))
+                return (text, next)
+            }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 1u8, inst)
+            text = "s"
+            text.push(dis_cc(cc))
+            text.push(" ")
+            text.push(ea)
+            return (text, next)
+        }
+        let sz = match sz_bits { 0u16 => 1u8, 1u16 => 2u8, _ => 4u8 }
+        let raw_q = (op >> 9u16) & 7u16
+        let q = if raw_q == 0u16 { 8u16 } else { raw_q }
+        let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+        text = if (op & 0x0100u16) != 0u16 { "subq" } else { "addq" }
+        text.push(dis_sz(sz))
+        text.push(" #")
+        std.text.push_u64(mut text, q.to_u64())
+        text.push(",")
+        text.push(ea)
+        return (text, next)
+    }
+
+    if grp == 6u16 {
+        let cc = (op >> 8u16) & 0x0Fu16
+        let disp8 = (op & 0xFFu16).to_u32()
+        let target = pc
+        if disp8 == 0u32 {
+            let (d16, next) = dis_fetch16(bus, pc)
+            pc = next
+            target = dis_pc_rel(inst + 2u32, dis_sign16(d16))
+        } else if disp8 == 255u32 {
+            let (d32, next) = dis_fetch32(bus, pc)
+            pc = next
+            target = dis_pc_add(inst + 2u32, d32)
+        } else {
+            target = dis_pc_rel(inst + 2u32, dis_sign8(disp8.to_u8()))
+        }
+        if cc == 0u16 { text = "bra" }
+        else if cc == 1u16 { text = "bsr" }
+        else {
+            text = "b"
+            text.push(dis_cc(cc))
+        }
+        text.push(" $")
+        text.push(dis_hex32(target))
+        return (text, pc)
+    }
+
+    if grp == 7u16 {
+        if (op & 0x0100u16) == 0u16 {
+            let dn = (op >> 9u16) & 7u16
+            let imm = dis_sign8((op & 0xFFu16).to_u8())
+            text = "moveq #"
+            text.push(dis_i32(imm))
+            text.push(",")
+            text.push(dis_dn(dn))
+            return (text, pc)
+        }
+        return (dis_dcw(op), inst + 2u32)
+    }
+
+    if grp == 8u16 || grp == 9u16 || grp == 11u16 || grp == 12u16 || grp == 13u16 {
+        let opmode = (op >> 6u16) & 7u16
+        let rx = (op >> 9u16) & 7u16
+        if grp == 8u16 && opmode == 3u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "divu.w "
+            text.push(ea)
+            text.push(",")
+            text.push(dis_dn(rx))
+            return (text, next)
+        }
+        if grp == 8u16 && opmode == 7u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "divs.w "
+            text.push(ea)
+            text.push(",")
+            text.push(dis_dn(rx))
+            return (text, next)
+        }
+        if grp == 12u16 && opmode == 3u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "mulu.w "
+            text.push(ea)
+            text.push(",")
+            text.push(dis_dn(rx))
+            return (text, next)
+        }
+        if grp == 12u16 && opmode == 7u16 {
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = "muls.w "
+            text.push(ea)
+            text.push(",")
+            text.push(dis_dn(rx))
+            return (text, next)
+        }
+        if (grp == 9u16 || grp == 13u16) && (opmode == 3u16 || opmode == 7u16) {
+            let sz = if opmode == 3u16 { 2u8 } else { 4u8 }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            text = if grp == 9u16 { "suba" } else { "adda" }
+            text.push(dis_sz(sz))
+            text.push(" ")
+            text.push(ea)
+            text.push(",")
+            text.push(dis_an(rx))
+            return (text, next)
+        }
+        if grp == 11u16 && (opmode == 3u16 || opmode == 7u16) {
+            let sz = if opmode == 3u16 { 2u8 } else { 4u8 }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            text = "cmpa"
+            text.push(dis_sz(sz))
+            text.push(" ")
+            text.push(ea)
+            text.push(",")
+            text.push(dis_an(rx))
+            return (text, next)
+        }
+        if grp == 11u16 && (opmode == 4u16 || opmode == 5u16 || opmode == 6u16) && mode == 1u16 {
+            let sz = match opmode { 4u16 => 1u8, 5u16 => 2u8, _ => 4u8 }
+            text = "cmpm"
+            text.push(dis_sz(sz))
+            text.push(" (")
+            text.push(dis_an(reg))
+            text.push(")+,(")
+            text.push(dis_an(rx))
+            text.push(")+")
+            return (text, pc)
+        }
+        if (grp == 9u16 || grp == 13u16) && (opmode == 4u16 || opmode == 5u16 || opmode == 6u16) && (mode == 0u16 || mode == 1u16) {
+            let sz = match opmode { 4u16 => 1u8, 5u16 => 2u8, _ => 4u8 }
+            text = if grp == 9u16 { "subx" } else { "addx" }
+            text.push(dis_sz(sz))
+            text.push(" ")
+            if mode == 0u16 {
+                text.push(dis_dn(reg))
+                text.push(",")
+                text.push(dis_dn(rx))
+            } else {
+                text.push("-(")
+                text.push(dis_an(reg))
+                text.push("),-(")
+                text.push(dis_an(rx))
+                text.push(")")
+            }
+            return (text, pc)
+        }
+        if grp == 12u16 && ((opmode == 5u16 && (mode == 0u16 || mode == 1u16)) || (opmode == 6u16 && mode == 1u16)) {
+            text = "exg "
+            if opmode == 5u16 && mode == 0u16 {
+                text.push(dis_dn(rx))
+                text.push(",")
+                text.push(dis_dn(reg))
+            } else if opmode == 5u16 && mode == 1u16 {
+                text.push(dis_an(rx))
+                text.push(",")
+                text.push(dis_an(reg))
+            } else {
+                text.push(dis_dn(rx))
+                text.push(",")
+                text.push(dis_an(reg))
+            }
+            return (text, pc)
+        }
+        if (grp == 8u16 || grp == 12u16) && opmode == 4u16 && (mode == 0u16 || mode == 1u16) {
+            text = if grp == 8u16 { "sbcd " } else { "abcd " }
+            if mode == 0u16 {
+                text.push(dis_dn(reg))
+                text.push(",")
+                text.push(dis_dn(rx))
+            } else {
+                text.push("-(")
+                text.push(dis_an(reg))
+                text.push("),-(")
+                text.push(dis_an(rx))
+                text.push(")")
+            }
+            return (text, pc)
+        }
+        if opmode <= 2u16 || (opmode >= 4u16 && opmode <= 6u16) {
+            let sz = match opmode & 3u16 { 0u16 => 1u8, 1u16 => 2u8, _ => 4u8 }
+            let to_ea = opmode >= 4u16
+            if grp == 11u16 && to_ea {
+                let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+                text = "eor"
+                text.push(dis_sz(sz))
+                text.push(" ")
+                text.push(dis_dn(rx))
+                text.push(",")
+                text.push(ea)
+                return (text, next)
+            }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, sz, inst)
+            text = dis_alu_name(grp)
+            if grp == 11u16 { text = "cmp" }
+            text.push(dis_sz(sz))
+            text.push(" ")
+            if to_ea {
+                text.push(dis_dn(rx))
+                text.push(",")
+                text.push(ea)
+            } else {
+                text.push(ea)
+                text.push(",")
+                text.push(dis_dn(rx))
+            }
+            return (text, next)
+        }
+        return (dis_dcw(op), inst + 2u32)
+    }
+
+    if grp == 10u16 {
+        if bloodstart && inst >= 0x00F80000u32 {
+            let id = op & 0x0FFFu16
+            let name = bloodstart_trap_name(id)
+            if name.len() > 0u64 {
+                text = "trap "
+                text.push(name)
+            } else {
+                text = "trap $"
+                text.push(dis_hex16(id))
+            }
+            return (text, pc)
+        }
+        return (dis_dcw(op), inst + 2u32)
+    }
+
+    if grp == 14u16 {
+        let sz_bits = (op >> 6u16) & 3u16
+        if sz_bits == 3u16 && (op & 0x0800u16) != 0u16 {
+            let (ext, next0) = dis_fetch16(bus, pc)
+            pc = next0
+            let kind = (op >> 8u16) & 7u16
+            let name = match kind {
+                0u16 => "bftst",
+                1u16 => "bfextu",
+                2u16 => "bfchg",
+                3u16 => "bfexts",
+                4u16 => "bfclr",
+                5u16 => "bfffo",
+                6u16 => "bfset",
+                _ => "bfins",
+            }
+            let (ea, next) = if mode == 0u16 { (dis_dn(reg), pc) } else { dis_ea(bus, pc, mode, reg, 1u8, inst) }
+            pc = next
+            text = name
+            text.push(" ")
+            text.push(ea)
+            text.push("{")
+            if (ext & 0x0800u16) != 0u16 {
+                text.push(dis_dn((ext >> 6u16) & 7u16))
+            } else {
+                std.text.push_u64(mut text, ((ext >> 6u16) & 31u16).to_u64())
+            }
+            text.push(":")
+            if (ext & 0x0020u16) != 0u16 {
+                text.push(dis_dn(ext & 7u16))
+            } else {
+                let w = ext & 31u16
+                std.text.push_u64(mut text, if w == 0u16 { 32u64 } else { w.to_u64() })
+            }
+            text.push("}")
+            if kind == 1u16 || kind == 3u16 || kind == 5u16 || kind == 7u16 {
+                text.push(",")
+                text.push(dis_dn((ext >> 12u16) & 7u16))
+            }
+            return (text, pc)
+        }
+        if sz_bits == 3u16 {
+            let kind = (op >> 9u16) & 3u16
+            let left = (op & 0x0100u16) != 0u16
+            let name = match kind {
+                0u16 => if left { "asl" } else { "asr" },
+                1u16 => if left { "lsl" } else { "lsr" },
+                2u16 => if left { "roxl" } else { "roxr" },
+                _ => if left { "rol" } else { "ror" },
+            }
+            let (ea, next) = dis_ea(bus, pc, mode, reg, 2u8, inst)
+            text = name
+            text.push(" ")
+            text.push(ea)
+            return (text, next)
+        }
+        let sz = match sz_bits { 0u16 => 1u8, 1u16 => 2u8, _ => 4u8 }
+        let kind = (op >> 3u16) & 3u16
+        let left = (op & 0x0100u16) != 0u16
+        let name = match kind {
+            0u16 => if left { "asl" } else { "asr" },
+            1u16 => if left { "lsl" } else { "lsr" },
+            2u16 => if left { "roxl" } else { "roxr" },
+            _ => if left { "rol" } else { "ror" },
+        }
+        let dn = op & 7u16
+        text = name
+        text.push(dis_sz(sz))
+        text.push(" ")
+        if (op & 0x0020u16) != 0u16 {
+            text.push(dis_dn((op >> 9u16) & 7u16))
+        } else {
+            let raw_c = (op >> 9u16) & 7u16
+            let count = if raw_c == 0u16 { 8u16 } else { raw_c }
+            text.push("#")
+            std.text.push_u64(mut text, count.to_u64())
+        }
+        text.push(",")
+        text.push(dis_dn(dn))
+        return (text, pc)
+    }
+
+    if grp == 15u16 {
+        text = "linef $"
+        text.push(dis_hex16(op))
+        return (text, pc)
+    }
+
+    (dis_dcw(op), inst + 2u32)
+}
+
+pub fn m68k_disasm_line(bus: Bus, addr: u32, n: u32, bloodstart: bool) -> str {
+    let count = if n == 0u32 { 8u32 } else if n > 32u32 { 32u32 } else { n }
+    let out = "ok"
+    let pc = addr
+    let i = 0u32
+    while i < count {
+        let (text, next) = m68k_disasm_one(bus, pc, bloodstart)
+        out.push(" ")
+        out.push(dis_hex32(pc))
+        out.push(": ")
+        out.push(text)
+        if i + 1u32 < count {
+            out.push(" |")
+        }
+        pc = next
+        i += 1u32
+    }
+    out
+}

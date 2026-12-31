@@ -436,6 +436,190 @@ pub fn exec_createioreq(mut cpu: Cpu, mut bus: Bus) -> u32 {
     24u32
 }
 
+// Public SignalSemaphore layout from exec/semaphores.h.
+pub const SS_NESTCOUNT: u32 = 14u32
+pub const SS_WAITQUEUE: u32 = 16u32
+pub const SS_OWNER: u32 = 40u32
+pub const SS_QUEUECOUNT: u32 = 44u32
+pub const NT_SIGNALSEM: u8 = 15u8
+pub const SIGF_SINGLE: u32 = 0x10u32
+
+@overflow(wrap)
+priv fn sem_queue_init(mut bus: Bus, sem: u32) {
+    let list = sem + SS_WAITQUEUE
+    bus.write32(list, list + 4u32)
+    bus.write32(list + 4u32, 0u32)
+    bus.write32(list + 8u32, list)
+}
+
+@overflow(wrap)
+priv fn sem_queue_empty(mut bus: Bus, sem: u32) -> bool {
+    // Public MinList empty state: mln_Head points at mln_Tail and mln_Tail is NULL.
+    let list = sem + SS_WAITQUEUE
+    let head = bus.read32(list)
+    head == 0u32 || head == list + 4u32 || bus.read32(list + 4u32) == 0u32
+}
+
+@overflow(wrap)
+pub fn exec_initsem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let sem = cpu.a[0u64]
+    if sem == 0u32 { return 8u32 }
+    bus.write8(sem + LN_TYPE, NT_SIGNALSEM)
+    bus.write16(sem + SS_NESTCOUNT, 0u16)
+    sem_queue_init(mut bus, sem)
+    bus.write32(sem + SS_OWNER, 0u32)
+    bus.write16(sem + SS_QUEUECOUNT, 0xFFFFu16)
+    12u32
+}
+
+pub const EXB_SEMAPHORELIST: u32 = 532u32
+
+@overflow(wrap)
+pub fn exec_findsem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let name = cpu.a[1u64]
+    cpu.d[0u64] = 0u32
+    if name == 0u32 { return 12u32 }
+    let want = read_cstr(mut bus, name)
+    let list = BK_EXEC_BASE + EXB_SEMAPHORELIST
+    let cur = bus.read32(list + LN_SUCC)
+    let steps = 0u32
+    while cur != 0u32 && steps < 256u32 {
+        let succ = bus.read32(cur + LN_SUCC)
+        if succ == 0u32 { break }
+        let nptr = bus.read32(cur + LN_NAME)
+        if nptr != 0u32 && read_cstr(mut bus, nptr) == want {
+            cpu.d[0u64] = cur
+            return 16u32
+        }
+        cur = succ
+        steps += 1u32
+    }
+    16u32
+}
+
+@overflow(wrap)
+pub fn exec_addsem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let sem = cpu.a[1u64]
+    if sem == 0u32 { return 8u32 }
+    if bus.read8(sem + LN_TYPE) != NT_SIGNALSEM {
+        let saved = cpu.a[0u64]
+        cpu.a[0u64] = sem
+        let _ = exec_initsem(mut cpu, mut bus)
+        cpu.a[0u64] = saved
+    }
+    let list = BK_EXEC_BASE + EXB_SEMAPHORELIST
+    if bus.read32(list + LH_HEAD) == 0u32 {
+        bus.write32(list, list + 4u32)
+        bus.write32(list + 4u32, 0u32)
+        bus.write32(list + 8u32, list)
+    }
+    let pred = bus.read32(list + LH_TAILPRED)
+    if pred != 0u32 {
+        list_insert(mut bus, list, sem, pred)
+    }
+    12u32
+}
+
+@overflow(wrap)
+pub fn exec_remsem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let sem = cpu.a[1u64]
+    if sem != 0u32 { list_remove(mut bus, sem) }
+    8u32
+}
+
+@overflow(wrap)
+priv fn sem_take(mut bus: Bus, sem: u32, task: u32) {
+    let owner = bus.read32(sem + SS_OWNER)
+    let nest = bus.read16(sem + SS_NESTCOUNT)
+    if owner == task {
+        bus.write16(sem + SS_NESTCOUNT, nest + 1u16)
+    } else {
+        bus.write32(sem + SS_OWNER, task)
+        bus.write16(sem + SS_NESTCOUNT, 1u16)
+        bus.write16(sem + SS_QUEUECOUNT, 0u16)
+    }
+}
+
+@overflow(wrap)
+pub fn exec_obtainsem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let sem = cpu.a[0u64]
+    if sem == 0u32 { return 8u32 }
+    let task = sig_this_task(mut bus)
+    let owner = bus.read32(sem + SS_OWNER)
+    if owner == 0u32 || owner == task {
+        sem_take(mut bus, sem, task)
+        return 16u32
+    }
+    // Queue this task, then Wait. ReleaseSemaphore grants the lock before waking us.
+    let req = mem_alloc(mut bus, 12u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if req != 0u32 {
+        bus.write32(req + 8u32, task)
+        let list = sem + SS_WAITQUEUE
+        let pred = bus.read32(list + 8u32)
+        bus.write32(req, list + 4u32)
+        bus.write32(req + 4u32, pred)
+        bus.write32(pred, req)
+        bus.write32(list + 8u32, req)
+        let qc = bus.read16(sem + SS_QUEUECOUNT)
+        bus.write16(sem + SS_QUEUECOUNT, qc + 1u16)
+    }
+    let saved = cpu.d[0u64]
+    cpu.d[0u64] = SIGF_SINGLE
+    let cyc = exec_wait(mut cpu, mut bus)
+    cpu.d[0u64] = saved
+    cyc
+}
+
+@overflow(wrap)
+pub fn exec_attemptsem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let sem = cpu.a[0u64]
+    cpu.d[0u64] = 0u32
+    if sem == 0u32 { return 8u32 }
+    let task = sig_this_task(mut bus)
+    let owner = bus.read32(sem + SS_OWNER)
+    if owner == 0u32 || owner == task {
+        sem_take(mut bus, sem, task)
+        cpu.d[0u64] = 0xFFFFFFFFu32
+    }
+    12u32
+}
+
+@overflow(wrap)
+pub fn exec_releasesem(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let sem = cpu.a[0u64]
+    if sem == 0u32 { return 8u32 }
+    let nest = bus.read16(sem + SS_NESTCOUNT)
+    if nest > 1u16 {
+        bus.write16(sem + SS_NESTCOUNT, nest - 1u16)
+        return 12u32
+    }
+    if !sem_queue_empty(mut bus, sem) {
+        let list = sem + SS_WAITQUEUE
+        let req = bus.read32(list)
+        let succ = bus.read32(req)
+        let pred = bus.read32(req + 4u32)
+        if succ != 0u32 && pred != 0u32 {
+            bus.write32(pred, succ)
+            bus.write32(succ + 4u32, pred)
+        }
+        let waiter = bus.read32(req + 8u32)
+        mem_free_pub(mut bus, req, 12u32)
+        bus.write32(sem + SS_OWNER, waiter)
+        bus.write16(sem + SS_NESTCOUNT, 1u16)
+        let qc = bus.read16(sem + SS_QUEUECOUNT)
+        if qc > 0u16 { bus.write16(sem + SS_QUEUECOUNT, qc - 1u16) }
+        if waiter != 0u32 {
+            sig_or_task(mut bus, waiter, SIGF_SINGLE)
+            tasks_on_signal(mut cpu, mut bus, waiter)
+        }
+        return 16u32
+    }
+    bus.write32(sem + SS_OWNER, 0u32)
+    bus.write16(sem + SS_NESTCOUNT, 0u16)
+    bus.write16(sem + SS_QUEUECOUNT, 0xFFFFu16)
+    12u32
+}
+
 @overflow(wrap)
 pub fn exec_deleteioreq(mut cpu: Cpu, mut bus: Bus) -> u32 {
     let req = cpu.a[0u64]

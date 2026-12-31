@@ -350,6 +350,62 @@ pub fn Ide.read8(mut d: Ide, addr: u32) -> u8 {
     d.read8_inner(addr)
 }
 
+// Debugger peek: stored Gayle/ATA values, without clearing IRQ or advancing the data FIFO.
+pub fn Ide.peek8(d: Ide, addr: u32) -> u8 {
+    let off = addr & 0xFFFFu32
+    if off >= 0x8000u32 && off < 0x9000u32 {
+        let v = d.gayle_cs
+        if d.irq && (d.devctl & 0x02u8) == 0u8 {
+            return v | 0x80u8
+        }
+        return v
+    }
+    if off >= 0x9000u32 && off < 0xA000u32 {
+        return d.gayle_irq
+    }
+    if off >= 0xA000u32 && off < 0xB000u32 {
+        return d.gayle_int
+    }
+    if off >= 0xB000u32 && off < 0xC000u32 {
+        return d.gayle_cfg
+    }
+    if off >= 0x4000u32 {
+        return 0u8
+    }
+    let reg = ide_reg(addr)
+    if !d.present {
+        if reg == 7u32 || reg == 0x406u32 {
+            return 0x7Fu8
+        }
+        return 0xFFu8
+    }
+    if !d.selected() && reg != 6u32 {
+        return 0u8
+    }
+    if reg == 0u32 {
+        if !d.selected() || (d.status & IDE_ST_DRQ) == 0u8 || d.writing {
+            return 0xFFu8
+        }
+        if d.buf_pos >= 512u64 || d.buf_pos >= d.buf.len() {
+            return 0u8
+        }
+        return d.buf[d.buf_pos]
+    }
+    if reg == 1u32 { return d.error }
+    if reg == 2u32 { return d.sector_count }
+    if reg == 3u32 { return d.sector_num }
+    if reg == 4u32 { return d.cyl_lo }
+    if reg == 5u32 { return d.cyl_hi }
+    if reg == 6u32 { return d.drive_head }
+    if reg == 7u32 || reg == 0x406u32 {
+        return d.status | IDE_ST_DRDY | IDE_ST_DSC
+    }
+    if reg == 0x407u32 {
+        return 0xFFu8
+    }
+    0xFFu8
+}
+
 fn Ide.read8_inner(mut d: Ide, addr: u32) -> u8 {
     let off = addr & 0xFFFFu32
     if off >= 0x8000u32 && off < 0x9000u32 {

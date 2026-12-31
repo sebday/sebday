@@ -1,6 +1,6 @@
 namespace amiga_core
 
-// Clean-room exec memory allocator for BloodKick 40.68.
+// Clean-room exec memory allocator for Bloodstart 40.68.
 // Public NDK 3.1 MemHeader / MemChunk layouts, LVOs, and autodoc behaviour only.
 
 // MemHeader field offsets (public NDK exec/memory.h)
@@ -97,8 +97,13 @@ priv fn mem_alloc_from(mut bus: Bus, mh: u32, size: u32) -> u32 {
 
 @overflow(wrap)
 pub fn mem_alloc(mut bus: Bus, byte_size: u32, reqs: u32) -> u32 {
+    let prev_phys = bus.phys_chip
+    if bus.bloodstart { bus.phys_chip = true }
     let size = mem_round(byte_size)
-    if size == 0u32 { return 0u32 }
+    if size == 0u32 {
+        bus.phys_chip = prev_phys
+        return 0u32
+    }
     let addr = if (reqs & MEMF_CHIP) != 0u32 {
         mem_alloc_from(mut bus, BK_CHIP_MH, size)
     } else {
@@ -108,6 +113,7 @@ pub fn mem_alloc(mut bus: Bus, byte_size: u32, reqs: u32) -> u32 {
     if addr != 0u32 && (reqs & MEMF_CLEAR) != 0u32 {
         mem_clear_block(mut bus, addr, size)
     }
+    bus.phys_chip = prev_phys
     addr
 }
 
@@ -299,6 +305,61 @@ pub fn exec_freevec(mut cpu: Cpu, mut bus: Bus) -> u32 {
         mem_free(mut bus, block, size)
     }
     8u32
+}
+
+@overflow(wrap)
+pub fn exec_allocentry(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    // AllocEntry(A0=MemList). Success returns the same list with me_Addr filled.
+    // Failure returns the list pointer with bit 31 set, after freeing partial blocks.
+    let list = cpu.a[0u64]
+    cpu.d[0u64] = list
+    if list == 0u32 { return 12u32 }
+    let count = bus.read16(list + 14u32).to_u32()
+    let i = 0u32
+    let failed = false
+    while i < count && i < 64u32 {
+        let entry = list + 16u32 + i * 8u32
+        let reqs = bus.read32(entry)
+        let len = bus.read32(entry + 4u32)
+        let addr = mem_alloc(mut bus, len, reqs)
+        if addr == 0u32 {
+            failed = true
+            break
+        }
+        bus.write32(entry, addr)
+        i += 1u32
+    }
+    if failed {
+        let j = 0u32
+        while j < i {
+            let entry = list + 16u32 + j * 8u32
+            let addr = bus.read32(entry)
+            let len = bus.read32(entry + 4u32)
+            if addr != 0u32 { mem_free_pub(mut bus, addr, len) }
+            bus.write32(entry, 0u32)
+            j += 1u32
+        }
+        cpu.d[0u64] = list | 0x80000000u32
+    }
+    16u32
+}
+
+@overflow(wrap)
+pub fn exec_freeentry(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let list = cpu.a[0u64]
+    if list == 0u32 { return 12u32 }
+    let count = bus.read16(list + 14u32).to_u32()
+    let i = 0u32
+    while i < count && i < 64u32 {
+        let entry = list + 16u32 + i * 8u32
+        let addr = bus.read32(entry)
+        let len = bus.read32(entry + 4u32)
+        if addr != 0u32 && (addr & 0x80000000u32) == 0u32 {
+            mem_free_pub(mut bus, addr, len)
+        }
+        i += 1u32
+    }
+    12u32
 }
 
 @overflow(wrap)

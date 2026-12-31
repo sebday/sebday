@@ -1,0 +1,526 @@
+namespace amiga_core
+
+// Clean-room iffparse.library for Bloodstart 0.1 (40.68 ABI).
+// Public NDK 3.1 libraries/iffparse.h, iffparse_lib.fd, and autodocs only.
+
+pub const IFF_HANDLE_SIZE: u32 = 48u32
+pub const IFF_STREAM: u32 = 0u32       // iff_Stream (BPTR for DOS, or custom)
+pub const IFF_FLAGS: u32 = 4u32        // iff_Flags
+pub const IFF_DEPTH: u32 = 8u32        // iff_Depth
+pub const IFF_MODE: u32 = 12u32        // private: IFFF_READ=0 / IFFF_WRITE=1
+pub const IFF_IS_DOS: u32 = 16u32      // private: 1 if InitIFFasDOS
+pub const IFF_TOP_CTX: u32 = 20u32     // private: current ContextNode*
+pub const IFF_STOP_LIST: u32 = 24u32   // private: head of (type, id, next) stop list
+pub const IFF_PROP_LIST: u32 = 28u32   // private: head of (type, id, next) prop list
+pub const IFF_PROPS_FOUND: u32 = 32u32 // private: head of StoredProperty list
+pub const IFF_STOPEXIT_LIST: u32 = 36u32 // private: head of StopOnExit (type, id, next) list
+
+// NDK struct ContextNode (24 bytes): MinNode(8) + cn_ID(4) + cn_Type(4) + cn_Size(4) + cn_Scan(4)
+pub const CN_ID: u32 = 8u32
+pub const CN_TYPE: u32 = 12u32
+pub const CN_SIZE: u32 = 16u32
+pub const CN_SCAN: u32 = 20u32
+pub const CN_PARENT: u32 = 24u32
+pub const CN_POPPING: u32 = 28u32
+pub const CN_STRUCT_SIZE: u32 = 32u32
+
+// NDK struct StoredProperty (12 bytes): sp_Size(4) + sp_Data(4) + internal metadata
+pub const SP_SIZE: u32 = 0u32
+pub const SP_DATA: u32 = 4u32
+pub const SP_TYPE: u32 = 8u32
+pub const SP_ID: u32 = 12u32
+pub const SP_NEXT: u32 = 16u32
+pub const SP_STRUCT_SIZE: u32 = 20u32
+
+pub const IFFERR_EOF: u32 = 0xFFFFFFFFu32      // -1
+pub const IFFERR_EOC: u32 = 0xFFFFFFFEu32      // -2
+pub const IFFERR_NOSCOPE: u32 = 0xFFFFFFFDu32  // -3
+pub const IFFERR_NOMEM: u32 = 0xFFFFFFFCu32    // -4
+pub const IFFERR_READ: u32 = 0xFFFFFFFBu32     // -5
+pub const IFFERR_NOTIFF: u32 = 0xFFFFFFF7u32   // -9
+
+pub const IFFPARSE_SCAN: u32 = 0u32
+pub const IFFPARSE_STEP: u32 = 1u32
+pub const IFFPARSE_RAWSTEP: u32 = 2u32
+
+pub const ID_FORM: u32 = 0x464F524Du32
+pub const ID_LIST: u32 = 0x4C495354u32
+pub const ID_CAT: u32  = 0x43415420u32
+pub const ID_PROP: u32 = 0x50524F50u32
+
+@overflow(wrap)
+priv fn iff_is_container(id: u32) -> bool {
+    id == ID_FORM || id == ID_LIST || id == ID_CAT || id == ID_PROP
+}
+
+@overflow(wrap)
+priv fn iff_dos_read(mut bus: Bus, fh: u32, dst: u32, len: u32) -> u32 {
+    if fh == 0u32 || len == 0u32 { return 0u32 }
+    let slot = dos_fh_slot(mut bus, fh << 2u32)
+    if slot == 0u32 || slot == 0xFFFFFFFEu32 { return 0u32 }
+    let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+    let pos = dos_ws_r32(mut bus, base + 16u32)
+    let size = dos_ws_r32(mut bus, base + 20u32)
+    let data = dos_ws_r32(mut bus, base + 24u32)
+    let left = if pos < size { size - pos } else { 0u32 }
+    let n = if len < left { len } else { left }
+    let i = 0u32
+    while i < n {
+        bus.write8(dst + i, bus.read8(data + pos + i))
+        i += 1u32
+    }
+    dos_ws_w32(mut bus, base + 16u32, pos + n)
+    n
+}
+
+@overflow(wrap)
+priv fn iff_dos_read32(mut bus: Bus, fh: u32) -> (bool, u32) {
+    let slot = dos_fh_slot(mut bus, fh << 2u32)
+    if slot == 0u32 || slot == 0xFFFFFFFEu32 { return (false, 0u32) }
+    let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+    let pos = dos_ws_r32(mut bus, base + 16u32)
+    let size = dos_ws_r32(mut bus, base + 20u32)
+    let data = dos_ws_r32(mut bus, base + 24u32)
+    if pos + 4u32 > size { return (false, 0u32) }
+    let b0 = bus.read8(data + pos).to_u32()
+    let b1 = bus.read8(data + pos + 1u32).to_u32()
+    let b2 = bus.read8(data + pos + 2u32).to_u32()
+    let b3 = bus.read8(data + pos + 3u32).to_u32()
+    dos_ws_w32(mut bus, base + 16u32, pos + 4u32)
+    (true, (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3)
+}
+
+@overflow(wrap)
+priv fn iff_dos_skip(mut bus: Bus, fh: u32, n: u32) {
+    if n == 0u32 { return }
+    let slot = dos_fh_slot(mut bus, fh << 2u32)
+    if slot == 0u32 || slot == 0xFFFFFFFEu32 { return }
+    let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+    let pos = dos_ws_r32(mut bus, base + 16u32)
+    let size = dos_ws_r32(mut bus, base + 20u32)
+    let next = if pos + n > size { size } else { pos + n }
+    dos_ws_w32(mut bus, base + 16u32, next)
+}
+
+@overflow(wrap)
+priv fn iff_list_add(mut bus: Bus, iff: u32, list_off: u32, typ: u32, id: u32) -> u32 {
+    if iff == 0u32 { return IFFERR_NOMEM }
+    let node = bk_alloc(mut bus, 12u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if node == 0u32 { return IFFERR_NOMEM }
+    bus.write32(node, typ)
+    bus.write32(node + 4u32, id)
+    bus.write32(node + 8u32, bus.read32(iff + list_off))
+    bus.write32(iff + list_off, node)
+    0u32
+}
+
+@overflow(wrap)
+priv fn iff_list_has(mut bus: Bus, iff: u32, list_off: u32, typ: u32, id: u32) -> bool {
+    let cur = bus.read32(iff + list_off)
+    let guard = 0u32
+    while cur != 0u32 && guard < 256u32 {
+        let ct = bus.read32(cur)
+        let cid = bus.read32(cur + 4u32)
+        if (ct == typ || ct == 0u32) && (cid == id || cid == 0u32) { return true }
+        cur = bus.read32(cur + 8u32)
+        guard += 1u32
+    }
+    false
+}
+
+@overflow(wrap)
+priv fn iff_push_ctx(mut bus: Bus, iff: u32, id: u32, typ: u32, size: u32) -> u32 {
+    let cn = bk_alloc(mut bus, CN_STRUCT_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+    if cn == 0u32 { return 0u32 }
+    let prev = bus.read32(iff + IFF_TOP_CTX)
+    bus.write32(cn + CN_ID, id)
+    bus.write32(cn + CN_TYPE, typ)
+    bus.write32(cn + CN_SIZE, size)
+    bus.write32(cn + CN_SCAN, 0u32)
+    bus.write32(cn + CN_PARENT, prev)
+    bus.write32(iff + IFF_TOP_CTX, cn)
+    bus.write32(iff + IFF_DEPTH, bus.read32(iff + IFF_DEPTH) + 1u32)
+    cn
+}
+
+@overflow(wrap)
+priv fn iff_pop_ctx(mut bus: Bus, iff: u32) {
+    let top = bus.read32(iff + IFF_TOP_CTX)
+    if top == 0u32 { return }
+    let parent = bus.read32(top + CN_PARENT)
+    bus.write32(iff + IFF_TOP_CTX, parent)
+    let d = bus.read32(iff + IFF_DEPTH)
+    if d > 0u32 { bus.write32(iff + IFF_DEPTH, d - 1u32) }
+}
+
+@overflow(wrap)
+priv fn iff_resolve_fh(mut bus: Bus, iff: u32) -> u32 {
+    if iff == 0u32 { return 0u32 }
+    let s = bus.read32(iff + IFF_STREAM)
+    if s == 0u32 { return 0u32 }
+    let direct = dos_fh_slot(mut bus, s << 2u32)
+    if direct != 0u32 && direct != 0xFFFFFFFEu32 {
+        return s
+    }
+    if s >= 0x00000400u32 && s < 0x00FFFFC0u32 {
+        let off = 0u32
+        while off < 64u32 {
+            let cand = bus.read32(s + off)
+            if cand != 0u32 && (cand & 0xC0000000u32) == 0u32 {
+                let sl = dos_fh_slot(mut bus, cand << 2u32)
+                if sl != 0u32 && sl != 0xFFFFFFFEu32 {
+                    return cand
+                }
+            }
+            off += 4u32
+        }
+    }
+    0u32
+}
+
+@overflow(wrap)
+priv fn iff_parse(mut bus: Bus, iff: u32, control: u32) -> u32 {
+    if iff == 0u32 { return IFFERR_EOF }
+    let fh = iff_resolve_fh(mut bus, iff)
+    if fh == 0u32 { return IFFERR_EOF }
+    let steps = 0u32
+    while steps < 256u32 {
+        steps += 1u32
+        let top = bus.read32(iff + IFF_TOP_CTX)
+        if top != 0u32 {
+            if bus.read32(top + CN_POPPING) != 0u32 {
+                iff_pop_ctx(mut bus, iff)
+                continue
+            }
+            let tid = bus.read32(top + CN_ID)
+            let tsize = bus.read32(top + CN_SIZE)
+            let tscan = bus.read32(top + CN_SCAN)
+            if !iff_is_container(tid) {
+                // Finish any unread bytes + odd pad byte of leaf chunk, then pop.
+                let ttype = bus.read32(top + CN_TYPE)
+                let rem = if tsize > tscan { tsize - tscan } else { 0u32 }
+                let pad = tsize & 1u32
+                iff_dos_skip(mut bus, fh, rem + pad)
+                let parent = bus.read32(top + CN_PARENT)
+                if parent != 0u32 {
+                    let pscan = bus.read32(parent + CN_SCAN)
+                    bus.write32(parent + CN_SCAN, pscan + 8u32 + tsize + pad)
+                }
+                if control == IFFPARSE_STEP || control == IFFPARSE_RAWSTEP || (control == IFFPARSE_SCAN && iff_list_has(mut bus, iff, IFF_STOPEXIT_LIST, ttype, tid)) {
+                    bus.write32(top + CN_POPPING, 1u32)
+                    return IFFERR_EOC
+                }
+                iff_pop_ctx(mut bus, iff)
+                continue
+            }
+            // Container exhausted?
+            if tscan >= tsize {
+                let ttype = bus.read32(top + CN_TYPE)
+                let pad = tsize & 1u32
+                iff_dos_skip(mut bus, fh, pad)
+                let parent = bus.read32(top + CN_PARENT)
+                if parent != 0u32 {
+                    let pscan = bus.read32(parent + CN_SCAN)
+                    bus.write32(parent + CN_SCAN, pscan + 8u32 + tsize + pad)
+                }
+                if control == IFFPARSE_STEP || control == IFFPARSE_RAWSTEP || (control == IFFPARSE_SCAN && iff_list_has(mut bus, iff, IFF_STOPEXIT_LIST, ttype, tid)) {
+                    bus.write32(top + CN_POPPING, 1u32)
+                    return IFFERR_EOC
+                }
+                iff_pop_ctx(mut bus, iff)
+                continue
+            }
+        }
+        // Read next chunk header (ID + size)
+        let r_id = iff_dos_read32(mut bus, fh)
+        if !r_id.0 { return IFFERR_EOF }
+        let r_sz = iff_dos_read32(mut bus, fh)
+        if !r_sz.0 { return IFFERR_EOF }
+        let cid = r_id.1
+        let csz = r_sz.1
+        if iff_is_container(cid) {
+            let r_typ = iff_dos_read32(mut bus, fh)
+            if !r_typ.0 { return IFFERR_EOF }
+            let cn = iff_push_ctx(mut bus, iff, cid, r_typ.1, csz)
+            if cn == 0u32 { return IFFERR_NOMEM }
+            bus.write32(cn + CN_SCAN, 4u32) // consumed 4-byte form type
+            if control == IFFPARSE_STEP || control == IFFPARSE_RAWSTEP {
+                return 0u32
+            }
+            if control == IFFPARSE_SCAN && iff_list_has(mut bus, iff, IFF_STOP_LIST, r_typ.1, cid) {
+                return 0u32
+            }
+            continue
+        }
+        let parent_type = if top != 0u32 { bus.read32(top + CN_TYPE) } else { 0u32 }
+        let cn = iff_push_ctx(mut bus, iff, cid, parent_type, csz)
+        if cn == 0u32 { return IFFERR_NOMEM }
+        if control == IFFPARSE_SCAN {
+            if iff_list_has(mut bus, iff, IFF_PROP_LIST, parent_type, cid) {
+                let buf = bk_alloc(mut bus, if csz > 0u32 { csz } else { 4u32 }, MEMF_PUBLIC | MEMF_CLEAR)
+                if buf != 0u32 {
+                    let got = iff_dos_read(mut bus, fh, buf, csz)
+                    bus.write32(cn + CN_SCAN, got)
+                    let sp = bk_alloc(mut bus, SP_STRUCT_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+                    if sp != 0u32 {
+                        bus.write32(sp + SP_SIZE, got)
+                        bus.write32(sp + SP_DATA, buf)
+                        bus.write32(sp + SP_TYPE, parent_type)
+                        bus.write32(sp + SP_ID, cid)
+                        bus.write32(sp + SP_NEXT, bus.read32(iff + IFF_PROPS_FOUND))
+                        bus.write32(iff + IFF_PROPS_FOUND, sp)
+                    }
+                }
+            }
+            if iff_list_has(mut bus, iff, IFF_STOP_LIST, parent_type, cid) {
+                return 0u32
+            }
+            continue
+        }
+        return 0u32
+    }
+    IFFERR_EOF
+}
+
+@overflow(wrap)
+priv fn iff_read_chunk_bytes(mut bus: Bus, iff: u32, buf: u32, num: u32) -> u32 {
+    if iff == 0u32 || buf == 0u32 { return 0u32 }
+    let top = bus.read32(iff + IFF_TOP_CTX)
+    if top == 0u32 { return 0u32 }
+    let size = bus.read32(top + CN_SIZE)
+    let scan = bus.read32(top + CN_SCAN)
+    let left = if size > scan { size - scan } else { 0u32 }
+    let want = if num < left { num } else { left }
+    if want == 0u32 { return 0u32 }
+    let fh = iff_resolve_fh(mut bus, iff)
+    let got = iff_dos_read(mut bus, fh, buf, want)
+    bus.write32(top + CN_SCAN, scan + got)
+    got
+}
+
+@overflow(wrap)
+priv fn iff_good_id(id: u32) -> u32 {
+    let i = 0u32
+    while i < 4u32 {
+        let ch = (id >> ((3u32 - i) * 8u32)) & 0xFFu32
+        if ch < 0x20u32 || ch > 0x7Eu32 { return 0u32 }
+        i += 1u32
+    }
+    1u32
+}
+
+@overflow(wrap)
+pub fn iffparse_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    match trap_id {
+        TRAP_IFF_ALLOC => {
+            cpu.d[0u64] = bk_alloc(mut bus, IFF_HANDLE_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+            16u32
+        },
+        TRAP_IFF_OPEN => {
+            let iff = cpu.a[0u64]
+            if iff != 0u32 {
+                bus.write32(iff + IFF_MODE, cpu.d[0u64])
+                bus.write32(iff + IFF_DEPTH, 0u32)
+                bus.write32(iff + IFF_TOP_CTX, 0u32)
+                // Custom buffered stream wrappers (like DPaint V) pre-read header bytes from the
+                // underlying DOS FH before OpenIFF; rewind to 0 when reading via direct DOS FH.
+                if cpu.d[0u64] == 0u32 {
+                    let s = bus.read32(iff + IFF_STREAM)
+                    let fh = iff_resolve_fh(mut bus, iff)
+                    if fh != 0u32 && fh != s {
+                        let slot = dos_fh_slot(mut bus, fh << 2u32)
+                        if slot != 0u32 && slot != 0xFFFFFFFEu32 {
+                            let base = DOS_FH_BASE + (slot - 1u32) * DOS_FH_STRIDE
+                            dos_ws_w32(mut bus, base + 16u32, 0u32)
+                        }
+                    }
+                }
+            }
+            cpu.d[0u64] = 0u32
+            12u32
+        },
+        TRAP_IFF_PARSE => {
+            cpu.d[0u64] = iff_parse(mut bus, cpu.a[0u64], cpu.d[0u64])
+            24u32
+        },
+        TRAP_IFF_CLOSE => {
+            let iff = cpu.a[0u64]
+            if iff != 0u32 {
+                bus.write32(iff + IFF_DEPTH, 0u32)
+                bus.write32(iff + IFF_TOP_CTX, 0u32)
+            }
+            8u32
+        },
+        TRAP_IFF_FREE => { 8u32 },
+        TRAP_IFF_READBYTES => {
+            cpu.d[0u64] = iff_read_chunk_bytes(mut bus, cpu.a[0u64], cpu.a[1u64], cpu.d[0u64])
+            20u32
+        },
+        TRAP_IFF_WRITEBYTES => {
+            let iff = cpu.a[0u64]
+            let n = cpu.d[0u64]
+            if iff != 0u32 && bus.read32(iff + IFF_IS_DOS) != 0u32 {
+                let fh = bus.read32(iff + IFF_STREAM)
+                cpu.d[0u64] = dos_write_fh(mut bus, fh, cpu.a[1u64], n)
+            } else {
+                cpu.d[0u64] = n
+            }
+            16u32
+        },
+        TRAP_IFF_READRECS => {
+            let rec_sz = cpu.d[0u64]
+            let cnt = cpu.d[1u64]
+            if rec_sz == 0u32 {
+                cpu.d[0u64] = 0u32
+            } else {
+                let got = iff_read_chunk_bytes(mut bus, cpu.a[0u64], cpu.a[1u64], rec_sz * cnt)
+                cpu.d[0u64] = got / rec_sz
+            }
+            20u32
+        },
+        TRAP_IFF_WRITERECS => {
+            let rec_sz = cpu.d[0u64]
+            let cnt = cpu.d[1u64]
+            let iff = cpu.a[0u64]
+            if iff != 0u32 && bus.read32(iff + IFF_IS_DOS) != 0u32 && rec_sz != 0u32 {
+                let fh = bus.read32(iff + IFF_STREAM)
+                let wrote = dos_write_fh(mut bus, fh, cpu.a[1u64], rec_sz * cnt)
+                cpu.d[0u64] = wrote / rec_sz
+            } else {
+                cpu.d[0u64] = cnt
+            }
+            16u32
+        },
+        TRAP_IFF_PUSHCHUNK => {
+            let _ = iff_push_ctx(mut bus, cpu.a[0u64], cpu.d[1u64], cpu.d[0u64], cpu.d[2u64])
+            cpu.d[0u64] = 0u32
+            12u32
+        },
+        TRAP_IFF_POPCHUNK => {
+            iff_pop_ctx(mut bus, cpu.a[0u64])
+            cpu.d[0u64] = 0u32
+            12u32
+        },
+        TRAP_IFF_PROPCHUNK => {
+            cpu.d[0u64] = iff_list_add(mut bus, cpu.a[0u64], IFF_PROP_LIST, cpu.d[0u64], cpu.d[1u64])
+            12u32
+        },
+        TRAP_IFF_PROPCHUNKS => {
+            let iff = cpu.a[0u64]
+            let arr = cpu.a[1u64]
+            let n = cpu.d[0u64]
+            let i = 0u32
+            while i < n && arr != 0u32 {
+                let _ = iff_list_add(mut bus, iff, IFF_PROP_LIST, bus.read32(arr + i * 8u32), bus.read32(arr + i * 8u32 + 4u32))
+                i += 1u32
+            }
+            cpu.d[0u64] = 0u32
+            16u32
+        },
+        TRAP_IFF_STOPCHUNK => {
+            cpu.d[0u64] = iff_list_add(mut bus, cpu.a[0u64], IFF_STOP_LIST, cpu.d[0u64], cpu.d[1u64])
+            12u32
+        },
+        TRAP_IFF_STOPCHUNKS => {
+            let iff = cpu.a[0u64]
+            let arr = cpu.a[1u64]
+            let n = cpu.d[0u64]
+            let i = 0u32
+            while i < n && arr != 0u32 {
+                let _ = iff_list_add(mut bus, iff, IFF_STOP_LIST, bus.read32(arr + i * 8u32), bus.read32(arr + i * 8u32 + 4u32))
+                i += 1u32
+            }
+            cpu.d[0u64] = 0u32
+            16u32
+        },
+        TRAP_IFF_COLLCHUNK | TRAP_IFF_COLLCHUNKS => {
+            cpu.d[0u64] = 0u32
+            12u32
+        },
+        TRAP_IFF_STOPONEXIT => {
+            cpu.d[0u64] = iff_list_add(mut bus, cpu.a[0u64], IFF_STOPEXIT_LIST, cpu.d[0u64], cpu.d[1u64])
+            12u32
+        },
+        TRAP_IFF_FINDPROP => {
+            let iff = cpu.a[0u64]
+            let want_t = cpu.d[0u64]
+            let want_id = cpu.d[1u64]
+            cpu.d[0u64] = 0u32
+            if iff != 0u32 {
+                let cur = bus.read32(iff + IFF_PROPS_FOUND)
+                let guard = 0u32
+                while cur != 0u32 && guard < 256u32 {
+                    if bus.read32(cur + SP_TYPE) == want_t && bus.read32(cur + SP_ID) == want_id {
+                        cpu.d[0u64] = cur
+                        break
+                    }
+                    cur = bus.read32(cur + SP_NEXT)
+                    guard += 1u32
+                }
+            }
+            16u32
+        },
+        TRAP_IFF_FINDCOLL => {
+            cpu.d[0u64] = 0u32
+            12u32
+        },
+        TRAP_IFF_CURRENTCHUNK => {
+            let iff = cpu.a[0u64]
+            cpu.d[0u64] = if iff != 0u32 { bus.read32(iff + IFF_TOP_CTX) } else { 0u32 }
+            12u32
+        },
+        TRAP_IFF_PARENTCHUNK => {
+            let cn = cpu.a[0u64]
+            cpu.d[0u64] = if cn != 0u32 { bus.read32(cn + CN_PARENT) } else { 0u32 }
+            12u32
+        },
+        TRAP_IFF_INIT => {
+            let iff = cpu.a[0u64]
+            if iff != 0u32 {
+                bus.write32(iff + IFF_FLAGS, cpu.d[0u64])
+                let fh = bus.read32(iff + IFF_STREAM)
+                let slot = dos_fh_slot(mut bus, fh << 2u32)
+                let is_dos = if slot != 0u32 && slot != 0xFFFFFFFEu32 { 1u32 } else { 0u32 }
+                bus.write32(iff + IFF_IS_DOS, is_dos)
+            }
+            12u32
+        },
+        TRAP_IFF_INITDOS => {
+            let iff = cpu.a[0u64]
+            if iff != 0u32 {
+                bus.write32(iff + IFF_IS_DOS, 1u32)
+            }
+            12u32
+        },
+        TRAP_IFF_INITCLIP => {
+            let iff = cpu.a[0u64]
+            if iff != 0u32 {
+                bus.write32(iff + IFF_IS_DOS, 0u32)
+            }
+            12u32
+        },
+        TRAP_IFF_OPENCLIP => {
+            cpu.d[0u64] = bk_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+            16u32
+        },
+        TRAP_IFF_CLOSECLIP => { 8u32 },
+        TRAP_IFF_GOODID | TRAP_IFF_GOODTYPE => {
+            cpu.d[0u64] = iff_good_id(cpu.d[0u64])
+            8u32
+        },
+        TRAP_IFF_IDTOSTR => {
+            let id = cpu.d[0u64]
+            let buf = cpu.a[0u64]
+            if buf != 0u32 {
+                bus.write8(buf, ((id >> 24u32) & 0xFFu32).to_u8())
+                bus.write8(buf + 1u32, ((id >> 16u32) & 0xFFu32).to_u8())
+                bus.write8(buf + 2u32, ((id >> 8u32) & 0xFFu32).to_u8())
+                bus.write8(buf + 3u32, (id & 0xFFu32).to_u8())
+                bus.write8(buf + 4u32, 0u8)
+            }
+            cpu.d[0u64] = buf
+            12u32
+        },
+        _ => { 0u32 },
+    }
+}

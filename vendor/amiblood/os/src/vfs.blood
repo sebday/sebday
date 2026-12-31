@@ -42,10 +42,10 @@ pub fn default_about_text() -> str {
     b.push_str("rewritten from scratch in Blood (0.0.26).\n\n")
     b.push_str("I'm also good at selling things online - running numerous Shopify\n")
     b.push_str("stores and developing apps at day.marketing and day.technology.\n\n")
-    b.push_str("SYSTEM SPECS (amigabos 3.1)\n")
+    b.push_str("SYSTEM SPECS (Amiblood 0.1)\n")
     b.push_str("--------------------------------------------------------------------\n")
     b.push_str("  Machine : Amiga A1200 (amiblood 68EC020 + AGA + Paula)\n")
-    b.push_str("  OS      : amigabos 3.1 written in pure Blood\n")
+    b.push_str("  OS      : Bloodbench 0.1 written in pure Blood\n")
     b.push_str("  Memory  : 2 MB Chip RAM + 8 MB Trapdoor Fast RAM\n")
     b.push_str("  Display : 640x512 HiRes Interlaced / Commodore 1084S CRT\n")
     b.push_str("  Stack   : Arch Linux · Hyprland · Ghostty · Blood\n\n")
@@ -55,37 +55,46 @@ pub fn default_about_text() -> str {
     b.push_str("  10  Gifted a Psion 3a.\n")
     b.push_str("  12  Bought an HTML book on holiday in Wales.\n")
     b.push_str("  13  Bought my first PC.\n")
-    b.push_str("  42  Rebuilding the Amiga A1200 & BloodBench 3.1.0 in Blood.\n")
+    b.push_str("  42  Rebuilding the Amiga A1200 & Bloodbench 0.1 in Blood.\n")
     try { b.to_str()? } catch { std.Malformed => "" }
 }
 
 pub fn default_readme_text() -> str {
     let b = std.bytes.Bytes.new()
-    b.push_str("AMIBLOOD  //  BLOODBENCH RELEASE 3.1.0\n")
+    b.push_str("AMIBLOOD 0.1  //  BLOODBENCH 0.1\n")
     b.push_str("====================================================================\n\n")
-    b.push_str("Clean-room Amiga A1200 emulator, Kickstart 40.68 ROM, and desktop\n")
-    b.push_str("OS written from scratch in pure Blood.\n\n")
+    b.push_str("Clean-room Amiga A1200 emulator, Kickstart 3.1-compat ROM, and\n")
+    b.push_str("desktop OS written from scratch in pure Blood.\n\n")
     b.push_str("THE STACK\n")
     b.push_str("--------------------------------------------------------------------\n")
-    b.push_str("  amiblood      : Pure Blood Amiga A1200 emulator (MC68EC020 CPU,\n")
+    b.push_str("  Amiblood 0.1  : Pure Blood Amiga A1200 emulator (MC68EC020 CPU,\n")
     b.push_str("                  AGA/ECS video, sub-line Copper, Blitter, Paula\n")
     b.push_str("                  stereo audio + LED filter, CIA-A/B, floppy, IDE).\n")
-    b.push_str("  BloodKick     : Clean-room 512 KB Kickstart 40.68 ROM written in\n")
+    b.push_str("  Bloodstart 0.1: Clean-room 512 KB Kickstart ROM (OS 3.1 ABI) in\n")
     b.push_str("                  Blood (exec, dos, graphics, layers, intuition,\n")
     b.push_str("                  trackdisk, timer, scsi, gadtools, icon, keymap).\n")
-    b.push_str("  BloodBench    : 640x256 PAL HiRes desktop with Intuition windows,\n")
+    b.push_str("  Bloodbench 0.1: 640x256 PAL HiRes desktop with Intuition windows,\n")
     b.push_str("                  Topaz 8 font, MultiView, AmigaShell, RAM Disk,\n")
     b.push_str("                  Classic 3.1 / Enhanced modes, and instant flip\n")
     b.push_str("                  into live A1200 software.\n\n")
     b.push_str("CONTROLS\n")
     b.push_str("--------------------------------------------------------------------\n")
-    b.push_str("  - Double-click any disk or demo to boot on the emulated A1200.\n")
-    b.push_str("  - Drag & drop any .adf onto the web stage to boot it live.\n")
+    b.push_str("  Bloodbench & Apps:\n")
+    b.push_str("  - Double-click any disk, app, or demo to boot on the A1200.\n")
     b.push_str("  - Hold RIGHT MOUSE BUTTON for the Workbench menu bar.\n")
-    b.push_str("  - Enhanced mode: double-click title bars to maximize, mouse\n")
-    b.push_str("    wheel scroll, Light/Dark palettes, Shell Up/Down history.\n")
-    b.push_str("  - In-game: Esc/F9 returns, F5/F6 swaps disks, Tab fast-forwards,\n")
-    b.push_str("    F10 toggles BloodKick 40.68 / Kickstart 3.1.\n\n")
+    b.push_str("  - Esc (or top-right depth gadget): flip to/from Bloodbench\n")
+    b.push_str("    (keeps the running app/game alive in the background).\n")
+    b.push_str("  - Shift+Esc (or Tools -> Stop App / Game): close app cleanly.\n")
+    b.push_str("  - Tools -> Restart All: stop A1200 and reboot everything.\n")
+    b.push_str("  - Enhanced mode: double-click title bars to maximize, wheel\n")
+    b.push_str("    scroll, Light/Dark palettes, Shell Up/Down history.\n\n")
+    b.push_str("  Games (Galaga, etc.) & Hotkeys:\n")
+    b.push_str("  - Joystick Port 2: Arrow keys + Left/Right Ctrl (fire) or pad.\n")
+    b.push_str("  - F9: Toggle Autofire (hold Ctrl/fire for rapid fire).\n")
+    b.push_str("  - F2: Shader (Sharp/CRT)   F11: Fullscreen   F12: FPS HUD\n")
+    b.push_str("  - F5/F6: Swap disks        F7/F8: Save/Load  Tab: Fast-fwd\n")
+    b.push_str("  - F10: Toggle Bloodstart 0.1 / Kickstart 3.1\n")
+    b.push_str("  - DeluxePaint V: Right-Alt+L cycles bundled AGA demo art.\n\n")
     b.push_str("TRY THE AMIGADOS SHELL\n")
     b.push_str("--------------------------------------------------------------------\n")
     b.push_str("  Open 'Shell' and try: dir, list SYS:, avail, info, date,\n")
@@ -93,7 +102,7 @@ pub fn default_readme_text() -> str {
     try { b.to_str()? } catch { std.Malformed => "" }
 }
 
-pub fn default_amibench_text() -> str {
+pub fn default_bloodbench_text() -> str {
     default_readme_text()
 }
 
@@ -126,6 +135,49 @@ pub fn Vfs.add_post(mut vfs: Vfs, title: str, slug: str, body: str) {
         app_id: APP_NONE,
         slug: slug.clone(),
         content: body.clone(),
+    })
+}
+
+pub fn Vfs.clear_volume(mut vfs: Vfs, volume: str) {
+    let kept: Vec<VfsEntry> = []
+    for i in 0u64..vfs.entries.len() {
+        if vfs.entries[i].volume != volume {
+            kept.push(VfsEntry {
+                volume: vfs.entries[i].volume.clone(),
+                name: vfs.entries[i].name.clone(),
+                kind: vfs.entries[i].kind,
+                icon: vfs.entries[i].icon,
+                app_id: vfs.entries[i].app_id,
+                slug: vfs.entries[i].slug.clone(),
+                content: vfs.entries[i].content.clone(),
+            })
+        }
+    }
+    vfs.entries = move kept
+}
+
+pub fn Vfs.add_df0_file(mut vfs: Vfs, name: str, hunk: bool, content: str) {
+    let slug = if hunk { "68k:DF0:${name}" } else { "" }
+    vfs.entries.push(VfsEntry {
+        volume: "DF0:",
+        name: name.clone(),
+        kind: ENTRY_FILE,
+        icon: ICON_DOC,
+        app_id: APP_NONE,
+        slug,
+        content: content.clone(),
+    })
+}
+
+pub fn Vfs.add_df0_dir(mut vfs: Vfs, name: str) {
+    vfs.entries.push(VfsEntry {
+        volume: "DF0:",
+        name: name.clone(),
+        kind: ENTRY_DIR,
+        icon: ICON_DRAWER,
+        app_id: APP_NONE,
+        slug: "",
+        content: "",
     })
 }
 
@@ -259,9 +311,23 @@ pub fn Vfs.copy_to_ram_as(mut vfs: Vfs, src_vol: str, src_name: str, dst_name: s
     }
 }
 
+fn vfs_name_eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i = 0u64
+    while i < a.len() {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        let la = if ca >= 65u8 && ca <= 90u8 { ca + 32u8 } else { ca }
+        let lb = if cb >= 65u8 && cb <= 90u8 { cb + 32u8 } else { cb }
+        if la != lb { return false }
+        i += 1u64
+    }
+    true
+}
+
 pub fn Vfs.find(vfs: Vfs, volume: str, name: str) -> Option<u64> {
     for i in 0u64..vfs.entries.len() {
-        if vfs.entries[i].volume == volume && vfs.entries[i].name == name {
+        if vfs.entries[i].volume == volume && vfs_name_eq_ci(vfs.entries[i].name, name) {
             return .Some(i)
         }
     }

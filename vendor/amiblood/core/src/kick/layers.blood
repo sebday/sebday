@@ -1,6 +1,6 @@
 namespace amiga_core
 
-// Clean-room layers.library for BloodKick 40.68.
+// Clean-room layers.library for Bloodstart 40.68.
 // Public NDK 3.1 graphics/layers.h and graphics/clip.h layouts only.
 
 pub const LI_TOPLAYER: u32 = 0u32

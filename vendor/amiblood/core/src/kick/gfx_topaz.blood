@@ -1,15 +1,17 @@
 namespace amiga_core
 
-// Clean-room Topaz 8 (8x8) bitmap font for BloodKick graphics.library.
+// Clean-room Topaz 8 (8x8) bitmap font for Bloodstart graphics.library.
 // Public NDK 3.1 TextFont / TextAttr layouts only. Glyphs are original 8x8
 // ASCII 32..126 bitmaps, not copied from Kickstart or Workbench ROMs.
 
 pub const BK_TOPAZ_FONT: u32 = 0x0000C000u32
+pub const BK_TOPAZ9_FONT: u32 = 0x0000D800u32
 pub const TOPAZ_TF_SIZE: u32 = 52u32
 pub const TOPAZ_LOCHAR: u32 = 32u32
 pub const TOPAZ_HICHAR: u32 = 126u32
 pub const TOPAZ_NCHARS: u32 = 95u32
 pub const TOPAZ_MODULO: u32 = 95u32
+pub const TOPAZ9_MODULO: u32 = 120u32
 
 pub const TF_YSIZE: u32 = 20u32
 pub const TF_STYLE: u32 = 22u32
@@ -188,4 +190,84 @@ pub fn gfx_install_topaz(mut bus: Bus) -> u32 {
 
 pub fn gfx_topaz_ready(mut bus: Bus) -> u32 {
     gfx_install_topaz(mut bus)
+}
+
+// Expand an 8-bit glyph row into a 10-pixel Topaz 9 (60-column) cell.
+priv fn topaz9_row_bits(ch: u8, row: u32) -> u16 {
+    if row >= 8u32 { return 0u16 }
+    let r = topaz8_row(ch, row).to_u16()
+    if ch == 95u8 && r != 0u16 {
+        return 0x03FFu16
+    }
+    let b7 = (r >> 7u16) & 1u16
+    let b6 = (r >> 6u16) & 1u16
+    let b5 = (r >> 5u16) & 1u16
+    let b4 = (r >> 4u16) & 1u16
+    let b3 = (r >> 3u16) & 1u16
+    let b2 = (r >> 2u16) & 1u16
+    let b1 = (r >> 1u16) & 1u16
+    let b0 = r & 1u16
+    // Widen 8px bitmap to 9px body + 1px trailing gap (10px total advance).
+    (b7 << 9u16) | (b6 << 8u16) | (b5 << 7u16) | (b4 << 6u16) | (b4 << 5u16)
+        | (b3 << 4u16) | (b2 << 3u16) | (b1 << 2u16) | (b0 << 1u16)
+}
+
+@overflow(wrap)
+pub fn gfx_install_topaz9(mut bus: Bus) -> u32 {
+    let font = BK_TOPAZ9_FONT
+    if bus.read16(font + TF_YSIZE) == 9u16 && bus.read32(font + TF_CHARDATA) != 0u32 {
+        return font
+    }
+    let i = 0u32
+    while i < TOPAZ_TF_SIZE {
+        bus.write8(font + i, 0u8)
+        i += 1u32
+    }
+    let chardata = font + TOPAZ_TF_SIZE
+    let charloc = chardata + (TOPAZ9_MODULO * 9u32)
+    let clear = 0u32
+    while clear < TOPAZ9_MODULO * 9u32 {
+        bus.write8(chardata + clear, 0u8)
+        clear += 1u32
+    }
+    bus.write16(font + TF_YSIZE, 9u16)
+    bus.write8(font + TF_STYLE, 0u8)
+    bus.write8(font + TF_FLAGS, FPF_ROMFONT | FPF_DESIGNED)
+    bus.write16(font + TF_XSIZE, 10u16)
+    bus.write16(font + TF_BASELINE, 7u16)
+    bus.write16(font + TF_BOLDSMEAR, 1u16)
+    bus.write16(font + TF_ACCESSORS, 1u16)
+    bus.write8(font + TF_LOCHAR, 32u8)
+    bus.write8(font + TF_HICHAR, 126u8)
+    bus.write32(font + TF_CHARDATA, chardata)
+    bus.write16(font + TF_MODULO, TOPAZ9_MODULO.to_u16())
+    bus.write32(font + TF_CHARLOC, charloc)
+    bus.write32(font + TF_CHARSPACE, 0u32)
+    bus.write32(font + TF_CHARKERN, 0u32)
+
+    let ci = 0u32
+    while ci < TOPAZ_NCHARS {
+        let ch = (TOPAZ_LOCHAR + ci).to_u8()
+        let bitoff = ci * 10u32
+        let row = 0u32
+        while row < 9u32 {
+            let bits = topaz9_row_bits(ch, row)
+            let col = 0u32
+            while col < 10u32 {
+                if ((bits >> (9u32 - col).to_u16()) & 1u16) != 0u16 {
+                    let bp = bitoff + col
+                    let addr = chardata + row * TOPAZ9_MODULO + (bp >> 3u32)
+                    let cur = bus.read8(addr)
+                    let mask = (1u32 << (7u32 - (bp & 7u32))).to_u8()
+                    bus.write8(addr, cur | mask)
+                }
+                col += 1u32
+            }
+            row += 1u32
+        }
+        bus.write16(charloc + ci * 4u32, bitoff.to_u16())
+        bus.write16(charloc + ci * 4u32 + 2u32, 10u16)
+        ci += 1u32
+    }
+    font
 }

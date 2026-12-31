@@ -162,10 +162,49 @@ test "floppy dma wordsync reads encoded track" {
     assert !floppy.dma_on
     assert (custom.intreq & INT_DSKBLK) != 0u16
     assert (custom.intreq & INT_DSKSYN) != 0u16
-    // First stored word is the second sync mark.
+    // First stored word is the second sync mark. The matched sync is swallowed,
+    // so the next word is sector info rather than another $4489.
     let w0 = (chip[0u64].to_u16() << 8u16) | chip[1u64].to_u16()
+    let w1 = (chip[2u64].to_u16() << 8u16) | chip[3u64].to_u16()
     assert w0 == 0x4489u16
+    assert w1 != 0x4489u16
     assert custom.dskpt == 8u32
+}
+
+test "floppy dma write commits a decoded sector" {
+    let floppy = Floppy.new()
+    let adf = pattern_adf()
+    assert floppy.insert_adf(0u64, adf)
+    floppy.set_write_protect(0u64, false)
+    let cia_a = Cia.new(true)
+    let cia_b = Cia.new(false)
+    let custom = Custom.new()
+    let payload = Vec.filled<u8>(512u64, 0x5Au8)
+    let mfm = Vec.filled<u8>(MFM_SECTOR, 0u8)
+    let _ = mfm_encode_sector(mut mfm, 0u64, payload.view_of(), 0u64, 0u8, 0u8, 11u8, 0u8)
+    let chip = Vec.filled<u8>(4096u64, 0u8)
+    let i = 0u64
+    while i < mfm.len() {
+        chip[i] = mfm[i]
+        i += 1u64
+    }
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Fu8))
+    custom.dmacon = DMA_MASTER | DMA_DISK
+    custom.dskpt = 0u32
+    let words = (MFM_SECTOR / 2u64).to_u16()
+    floppy.write_dsklen(0xC000u16 | words, mut custom)
+    floppy.write_dsklen(0xC000u16 | words, mut custom)
+    assert floppy.dma_on
+    assert floppy.dma_write
+    let spins: u32 = 0u32
+    while floppy.dma_on && spins < 2000000u32 {
+        floppy.tick(64u32, floppy.prb, mut cia_a, mut cia_b, mut custom, mut chip)
+        spins = spins + 64u32
+    }
+    assert !floppy.dma_on
+    assert floppy.drive[0u64].data[0u64] == 0x5Au8
+    assert floppy.drive[0u64].data[511u64] == 0x5Au8
 }
 
 test "floppy dma stays busy until MFM time finishes" {
@@ -199,4 +238,29 @@ test "floppy dma stays busy until MFM time finishes" {
     }
     assert !floppy.dma_on
     assert (custom.intreq & INT_DSKBLK) != 0u16
+}
+
+test "floppy wordsync dma raises DSKSYN before the stored payload" {
+    let floppy = Floppy.new()
+    assert floppy.insert_adf(0u64, pattern_adf())
+    let cia_a = Cia.new(true)
+    let cia_b = Cia.new(false)
+    let custom = Custom.new()
+    let chip = Vec.filled<u8>(64u64, 0u8)
+    floppy.prb_write(0xFFu8)
+    floppy.prb_write(select_df0(0x7Fu8))
+    custom.dmacon = DMA_MASTER | DMA_DISK
+    custom.adkcon = ADK_WORDSYNC
+    custom.dsksync = 0x4489u16
+    custom.dskpt = 0u32
+    floppy.write_dsklen(0x8002u16, mut custom)
+    floppy.write_dsklen(0x8002u16, mut custom)
+    let spins = 0u32
+    while floppy.dma_on && spins < 2000000u32 {
+        floppy.tick(64u32, floppy.prb, mut cia_a, mut cia_b, mut custom, mut chip)
+        spins = spins + 64u32
+    }
+    assert (custom.intreq & INT_DSKSYN) != 0u16
+    let w0 = (chip[0u64].to_u16() << 8u16) | chip[1u64].to_u16()
+    assert w0 == 0x4489u16
 }

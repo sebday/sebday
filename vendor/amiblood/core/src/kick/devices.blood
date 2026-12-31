@@ -1,6 +1,6 @@
 namespace amiga_core
 
-// Clean-room trackdisk.device and timer.device for BloodKick 40.68.
+// Clean-room trackdisk.device and timer.device for Bloodstart 40.68.
 // Public NDK 3.1 io.h / devices/timer.h / devices/trackdisk.h conventions.
 
 pub const CMD_READ: u16 = 2u16
@@ -111,6 +111,15 @@ pub fn devices_open(mut cpu: Cpu, mut bus: Bus) -> u32 {
     } else if name == "serial.device" {
         bus.write32(ioreq + IO_DEVICE, BK_SERIAL_DEV)
         bus.write32(ioreq + IO_UNIT, unit)
+        bus.write8(ioreq + IO_ERROR, 0u8)
+        cpu.d[0u64] = 0u32
+    } else if name == "audio.device" {
+        bus.write32(ioreq + IO_DEVICE, BK_AUDIO_DEV)
+        let data = bus.read32(ioreq + 34u32)
+        let len = bus.read32(ioreq + 38u32)
+        let mask = if data != 0u32 && len > 0u32 { bus.read8(data).to_u32() } else { 0x0Fu32 }
+        bus.write32(ioreq + IO_UNIT, if mask != 0u32 { mask } else { 0x0Fu32 })
+        if bus.read16(ioreq + 32u32) == 0u16 { bus.write16(ioreq + 32u32, 1u16) }
         bus.write8(ioreq + IO_ERROR, 0u8)
         cpu.d[0u64] = 0u32
     } else {
@@ -703,7 +712,7 @@ pub fn devices_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_SCSI_BEGINIO => { scsi_beginio(mut cpu, mut bus) },
         TRAP_SCSI_ABORTIO => { scsi_abortio(mut cpu, mut bus) },
         TRAP_INPUT_BEGINIO | TRAP_KBD_BEGINIO | TRAP_GAMEPORT_BEGINIO => { input_beginio(mut cpu, mut bus) },
-        TRAP_CONSOLE_BEGINIO | TRAP_SERIAL_BEGINIO => {
+        TRAP_CONSOLE_BEGINIO | TRAP_SERIAL_BEGINIO | TRAP_AUDIO_BEGINIO => {
             stub_device_execute(mut cpu, mut bus, cpu.a[1u64])
             16u32
         },

@@ -1,7 +1,7 @@
 namespace amiga_core
 
 priv fn m5_boot() -> Amiga {
-    let m = Amiga.new_bloodkick()
+    let m = Amiga.new_bloodstart()
     m.reset()
     m.run_frames(2u64)
     m
@@ -32,7 +32,7 @@ priv fn m5_fb_nonblack(m: Amiga) -> bool {
     false
 }
 
-test "BloodKick two-task AddTask Signal Wait switches 68020 context" {
+test "Bloodstart two-task AddTask Signal Wait switches 68020 context" {
     let m = m5_boot()
     let worker = 0x00031000u32
     let stack = 0x00031800u32
@@ -94,7 +94,36 @@ test "BloodKick two-task AddTask Signal Wait switches 68020 context" {
     assert m.bus.read32(flag_m) == 0x22222222u32
 }
 
-test "BloodKick OpenScreenTagList OpenWindow PrintIText DrawBorder RefreshGadgets" {
+test "Bloodstart wb_host OpenWindow is listed for Bloodbench" {
+    let m = m5_boot()
+    m.wb_set_host(true)
+    let nw = 0x00033000u32
+    let title = 0x00033040u32
+    m5_put_cstr(mut m, title, "Hello68k")
+    m.bus.write16(nw + 0u32, 24u16)
+    m.bus.write16(nw + 2u32, 24u16)
+    m.bus.write16(nw + 4u32, 160u16)
+    m.bus.write16(nw + 6u32, 60u16)
+    m.bus.write8(nw + 8u32, 0u8)
+    m.bus.write8(nw + 9u32, 1u8)
+    m.bus.write32(nw + 10u32, IDCMP_CLOSEWINDOW | IDCMP_MOUSEBUTTONS)
+    m.bus.write32(nw + 14u32, WFLG_ACTIVATE | WFLG_WINDOWCLOSE)
+    m.bus.write32(nw + 18u32, 0u32)
+    m.bus.write32(nw + 22u32, 0u32)
+    m.bus.write32(nw + 26u32, title)
+    m.bus.write32(nw + 30u32, 0u32)
+    m.cpu.a[0u64] = nw
+    let _ = intuition_trap(TRAP_INTUI_OPENWINDOW, mut m.cpu, mut m.bus)
+    let win = m.cpu.d[0u64]
+    assert win != 0u32
+    let views = m.wb_windows()
+    assert views.len() == 1u64
+    assert views[0].title == "Hello68k"
+    assert views[0].pixels.len() == (views[0].w * views[0].h).to_u64()
+    m.wb_send_close(win)
+}
+
+test "Bloodstart OpenScreenTagList OpenWindow PrintIText DrawBorder RefreshGadgets" {
     let m = m5_boot()
     let tags = 0x00032000u32
     let title = 0x00032080u32
@@ -105,7 +134,7 @@ test "BloodKick OpenScreenTagList OpenWindow PrintIText DrawBorder RefreshGadget
     let border = 0x00032180u32
     let xy = 0x000321A0u32
     let gad = 0x000321C0u32
-    m5_put_cstr(mut m, title, "BloodKick")
+    m5_put_cstr(mut m, title, "Bloodstart")
     m5_put_cstr(mut m, wtitle, "M5")
     m5_put_cstr(mut m, text, "Hello")
 
@@ -229,7 +258,7 @@ test "BloodKick OpenScreenTagList OpenWindow PrintIText DrawBorder RefreshGadget
     assert m5_fb_nonblack(m)
 }
 
-test "BloodKick IDCMP mouse and key messages reach UserPort" {
+test "Bloodstart IDCMP mouse and key messages reach UserPort" {
     let m = m5_boot()
     let tags = 0x00033000u32
     let wtags = 0x00033040u32
@@ -287,7 +316,7 @@ test "BloodKick IDCMP mouse and key messages reach UserPort" {
     assert saw_key
 }
 
-test "BloodKick scsi.device CMD_READ copies RDSK block 0" {
+test "Bloodstart scsi.device CMD_READ copies RDSK block 0" {
     let m = m5_boot()
     let image = Vec.filled<u8>(1024u64, 0u8)
     image[0u64] = 0x52u8
@@ -324,7 +353,7 @@ test "BloodKick scsi.device CMD_READ copies RDSK block 0" {
     assert m.bus.read8(buf + 3u32) == 0x4Bu8
 }
 
-test "BloodKick gadtools icon keymap diskfont mathieeesingbas" {
+test "Bloodstart gadtools icon keymap diskfont mathieeesingbas" {
     let m = m5_boot()
     m.cpu.a[0u64] = 0u32
     m.cpu.a[1u64] = 0u32
@@ -402,7 +431,33 @@ test "BloodKick gadtools icon keymap diskfont mathieeesingbas" {
     let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
 }
 
-test "BloodKick mathtrans opens and computes FFP sqrt sine and IEEE conversion" {
+test "Bloodstart MoveScreen applies dx dy to LeftEdge and TopEdge" {
+    let m = m5_boot()
+    assert m.bus.read16(BK_INTUI_BASE - 162u32) == 0x4EF9u16
+    assert m.bus.read32(BK_INTUI_BASE - 162u32 + 2u32) == trap_stub_addr(TRAP_INTUI_MOVESCREEN)
+    let screen = intui_open_screen_common(mut m.bus, 0i32, 0i32, 320i32, 256i32, 2u32, 0u8, 1u8, 0u32, 0u32)
+    assert screen != 0u32
+    m.cpu.a[0u64] = screen
+    m.cpu.d[0u64] = 4u32
+    m.cpu.d[1u64] = 12u32
+    let cycles = intuition_trap(TRAP_INTUI_MOVESCREEN, mut m.cpu, mut m.bus)
+    assert cycles == 16u32
+    assert gfx_rword(mut m.bus, screen + SC_LEFTEDGE) == 4i32
+    assert gfx_rword(mut m.bus, screen + SC_TOPEDGE) == 12i32
+    assert m.bus.bk.unimpl_seen == 0u64
+}
+
+test "Bloodstart WBenchToFront fails when no Workbench screen is open" {
+    let m = m5_boot()
+    assert m.bus.read16(BK_INTUI_BASE - 342u32) == 0x4EF9u16
+    assert m.bus.read32(BK_INTUI_BASE - 342u32 + 2u32) == trap_stub_addr(TRAP_INTUI_WBENCHTOFRONT)
+    let cycles = intuition_trap(TRAP_INTUI_WBENCHTOFRONT, mut m.cpu, mut m.bus)
+    assert cycles == 8u32
+    assert m.cpu.d[0u64] == 0u32
+    assert m.bus.bk.unimpl_seen == 0u64
+}
+
+test "Bloodstart mathtrans opens and computes FFP sqrt sine and IEEE conversion" {
     let m = m5_boot()
     let name = 0x00036000u32
     m5_put_cstr(mut m, name, "mathtrans.library")
@@ -440,7 +495,7 @@ test "BloodKick mathtrans opens and computes FFP sqrt sine and IEEE conversion" 
     assert m.cpu.d[0u64] == 0x80000041u32
 }
 
-test "BloodKick M5 library bases stay inside B200..D000 and LVOs match" {
+test "Bloodstart M5 library bases stay inside B200..D000 and LVOs match" {
     let m = m5_boot()
     assert BK_GADTOOLS_BASE >= 0x0000B200u32
     assert BK_GAMEPORT_DEV < 0x0000D000u32
@@ -448,6 +503,7 @@ test "BloodKick M5 library bases stay inside B200..D000 and LVOs match" {
     assert BK_MATHTRANS_BASE + 34u32 <= BK_TOPAZ_FONT
     assert m.bus.read16(BK_INTUI_BASE - 612u32) == 0x4EF9u16
     assert m.bus.read32(BK_INTUI_BASE - 612u32 + 2u32) == trap_stub_addr(TRAP_INTUI_OPENSCREENTAGS)
+    assert m.bus.read32(BK_INTUI_BASE - 84u32 + 2u32) == trap_stub_addr(TRAP_INTUI_CURRENTTIME)
     assert m.bus.read16(BK_SCSI_DEV - 30u32) == 0x4EF9u16
     assert m.bus.read16(0x00F81000u32 + (0x24Fu16 * 4u16).to_u32()) == (0xA000u16 | 0x24Fu16)
     m.cpu.a[1u64] = 0u32
@@ -456,4 +512,18 @@ test "BloodKick M5 library bases stay inside B200..D000 and LVOs match" {
     m.cpu.a[1u64] = name
     let _ = exec_trap(TRAP_EXEC_OPENLIB, mut m.cpu, mut m.bus)
     assert m.cpu.d[0u64] == BK_GADTOOLS_BASE
+}
+
+test "Bloodstart CurrentTime writes PAL seconds and microseconds" {
+    let m = m5_boot()
+    let secs = 0x00024100u32
+    let micros = 0x00024104u32
+    m.bus.write32(secs, 0xFFFFFFFFu32)
+    m.bus.write32(micros, 0xFFFFFFFFu32)
+    m.cpu.a[0u64] = secs
+    m.cpu.a[1u64] = micros
+    let before = m.bus.bk.vblank_count
+    let _ = intuition_trap(TRAP_INTUI_CURRENTTIME, mut m.cpu, mut m.bus)
+    assert m.bus.read32(secs) == before / 50u32
+    assert m.bus.read32(micros) == (before % 50u32) * 20000u32
 }

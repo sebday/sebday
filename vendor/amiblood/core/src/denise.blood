@@ -1,0 +1,752 @@
+namespace amiga_core
+
+// Denise / Lisa: playfield fetch, HAM/EHB/DBLPF, sprites, collisions, interlace.
+
+@overflow(wrap)
+fn pf_scroll_px(bplcon1: u16, playfield2: bool, fmode: u16) -> i32 {
+    let h2 = if playfield2 { (bplcon1 >> 4u16) & 0x0Fu16 } else { bplcon1 & 0x0Fu16 }
+    let h01 = if playfield2 { (bplcon1 >> 12u16) & 3u16 } else { (bplcon1 >> 8u16) & 3u16 }
+    let h67 = if playfield2 { (bplcon1 >> 14u16) & 3u16 } else { (bplcon1 >> 10u16) & 3u16 }
+    let mode = fmode & 3u16
+    let wide = if mode == 3u16 { h67 } else if mode != 0u16 { h67 & 1u16 } else { 0u16 }
+    let lores = h2.to_i32() + wide.to_i32() * 16i32
+    // Framebuffer pixels are hires: one lores pixel is two columns, one half-lores step is one column.
+    lores * 2i32 + (h01.to_i32() / 2i32)
+}
+
+@overflow(wrap)
+fn pf2_colour_offset(bplcon3: u16) -> u64 {
+    let of = (bplcon3 >> 10u16) & 7u16
+    match of {
+        0u16 => 0u64,
+        1u16 => 2u64,
+        2u16 => 4u64,
+        3u16 => 8u64,
+        4u16 => 16u64,
+        5u16 => 32u64,
+        6u16 => 64u64,
+        _ => 128u64,
+    }
+}
+
+fn Custom.diw_vstart(c: Custom) -> u32 {
+    let raw = ((c.diwstrt >> 8u16) & 0xFFu16).to_u32()
+    if c.diwhigh_written {
+        raw | (((c.diwhigh & 7u16).to_u32()) << 8u32)
+    } else {
+        raw
+    }
+}
+
+fn Custom.diw_vstop(c: Custom) -> u32 {
+    let raw = ((c.diwstop >> 8u16) & 0xFFu16).to_u32()
+    if c.diwhigh_written {
+        raw | ((((c.diwhigh >> 8u16) & 7u16).to_u32()) << 8u32)
+    } else if (raw & 0x80u32) == 0u32 {
+        raw | 0x100u32
+    } else {
+        raw
+    }
+}
+
+// FMODE=0 bitplane DMA runs in 8-colour-clock units. A DDFSTOP inside a unit
+// still completes that unit, so the span rounds up. Hires moves two words per
+// unit: $3C/$D4 and $38/$CC fetch 40 words, and Galaga's $38/$D8 fetches 42.
+fn Custom.bpl_fetch_words(c: Custom) -> u32 {
+    let hires = (c.bplcon0 & 0x8000u16) != 0u16
+    let ddf_s = c.ddfstrt.to_u32()
+    let ddf_e = c.ddfstop.to_u32()
+    let fmode_bpl = c.fmode & 3u16
+    let words: u32 = if ddf_e >= ddf_s {
+        let diff = ddf_e - ddf_s
+        if fmode_bpl == 3u16 {
+            let blocks = if hires { (diff / 16u32) + 1u32 } else { (diff / 32u32) + 1u32 }
+            blocks * 4u32
+        } else if fmode_bpl == 1u16 || fmode_bpl == 2u16 {
+            let blocks = if hires { (diff / 8u32) + 1u32 } else { (diff / 16u32) + 1u32 }
+            blocks * 2u32
+        } else if hires {
+            (((diff + 7u32) / 8u32) + 1u32) * 2u32
+        } else {
+            ((diff + 7u32) / 8u32) + 1u32
+        }
+    } else if hires {
+        40u32
+    } else {
+        20u32
+    }
+    let max_words: u32 = if fmode_bpl != 0u16 {
+        if hires { 64u32 } else { 48u32 }
+    } else if hires {
+        46u32
+    } else {
+        24u32
+    }
+    if words > max_words { max_words } else { words }
+}
+
+// Bitplane DMA runs on every line inside DIWSTRT..DIWSTOP, including lines
+// above the PAL framebuffer. Those fetches still advance BPLxPT.
+@overflow(wrap)
+fn Custom.bitplane_dma_advance(mut c: Custom, chip: [u8], chip_mask: u32) {
+    if c.cop_midline {
+        c.copper_restore_snap()
+        let _ = c.copper_apply_upto(0i32, 0u32)
+    }
+    if (c.dmacon & (DMA_MASTER | DMA_BPL)) != (DMA_MASTER | DMA_BPL) {
+        c.finish_copper_replay()
+        return
+    }
+    let bpu = (((c.bplcon0 >> 12u16) & 0x07u16) | (((c.bplcon0 >> 4u16) & 1u16) << 3u16)).to_u64()
+    if bpu == 0u64 {
+        c.finish_copper_replay()
+        return
+    }
+    let v = c.vpos
+    if v < c.diw_vstart() || v >= c.diw_vstop() {
+        c.finish_copper_replay()
+        return
+    }
+    let bpl_count = if bpu > 8u64 { 8u64 } else { bpu }
+    let fetch_words = c.bpl_fetch_words()
+    let w = 0u32
+    while w < fetch_words {
+        let p = 0u64
+        while p < bpl_count {
+            let _ = chip_r16(chip, chip_mask, c.bplpt[p])
+            c.bplpt[p] = (c.bplpt[p] + 2u32) & chip_mask
+            p = p + 1u64
+        }
+        w = w + 1u32
+    }
+    let m1 = c.bpl1mod.to_i32()
+    let m2 = c.bpl2mod.to_i32()
+    let p = 0u64
+    while p < bpl_count {
+        let m = if (p & 1u64) == 0u64 { m1 } else { m2 }
+        c.bplpt[p] = ((c.bplpt[p].to_i32() + m).to_u32()) & chip_mask
+        p = p + 1u64
+    }
+    if c.vpos < c.fb_vstart || c.vpos >= c.fb_vstart + 256u32 {
+        c.dma_border_lines = c.dma_border_lines + 1u32
+    }
+    c.finish_copper_replay()
+}
+
+// Render one PAL scanline (`vpos`) into our 640x256 RGBA framebuffer!
+// Visible PAL lines: vpos 44..299 -> fb y = 0..255.
+@overflow(wrap)
+pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
+    let v = c.vpos
+    c.pf_line_valid = false
+    if v == 0u32 {
+        c.fb_vstart = 44u32
+    }
+    // A window that opens above line 44 still fetches. Show that first picture
+    // line at framebuffer y=0 instead of slicing the top off the display.
+    if (c.dmacon & (DMA_MASTER | DMA_BPL)) == (DMA_MASTER | DMA_BPL) {
+        let bpu_now = (((c.bplcon0 >> 12u16) & 0x07u16) | (((c.bplcon0 >> 4u16) & 1u16) << 3u16)).to_u64()
+        if bpu_now != 0u64 && v >= c.diw_vstart() && v < c.diw_vstop() && v < c.fb_vstart {
+            c.fb_vstart = v
+        }
+    }
+    if v < c.fb_vstart || v >= c.fb_vstart + 256u32 {
+        c.bitplane_dma_advance(chip, chip_mask)
+        return
+    }
+    if c.cop_midline {
+        c.copper_restore_snap()
+        let _ = c.copper_apply_upto(0i32, 0u32)
+    }
+    let fb_y = (v - c.fb_vstart).to_u64()
+    let row_base = fb_y * FB_W
+    let bg = c.color_argb[0u64]
+
+    // Fill scanline with COLOR00 (border/background)
+    let ev = 0u32
+    for x in 0u64..FB_W {
+        if c.cop_midline {
+            ev = c.copper_apply_upto(x.to_i32(), ev)
+        }
+        c.fb[row_base + x] = c.color_argb[0u64]
+    }
+    let _ = bg
+
+    // Check if bitplane DMA is enabled and BPU > 0
+    if (c.dmacon & (DMA_MASTER | DMA_BPL)) != (DMA_MASTER | DMA_BPL) {
+        c.finish_copper_replay()
+        return
+    }
+
+    // Check if bitplane DMA is enabled and BPU > 0
+    if (c.dmacon & (DMA_MASTER | DMA_BPL)) != (DMA_MASTER | DMA_BPL) {
+        c.finish_copper_replay()
+        return
+    }
+    // The background pass replays mid-line Copper MOVEs, so rewind and then
+    // re-apply the start-of-line MOVEs before bitplane DMA reads BPLCON/BPLPT.
+    // Leaving the snapshot in place drops those Copper writes and stripes the
+    // playfield whenever the same line also changes a colour mid-screen.
+    let fetch_ev = 0u32
+    if c.cop_midline {
+        c.copper_restore_snap()
+        fetch_ev = c.copper_apply_upto(0i32, 0u32)
+    }
+    // AGA BPU is bits 14..12 plus bit 4.
+    let bpu = (((c.bplcon0 >> 12u16) & 0x07u16) | (((c.bplcon0 >> 4u16) & 1u16) << 3u16)).to_u64()
+    if v == 100u32 {
+        c.line_bplcon0 = c.bplcon0
+        c.line_bplcon1 = c.bplcon1
+        c.line_bpl1mod = c.bpl1mod
+        c.line_bpl2mod = c.bpl2mod
+        c.line_ddfstrt = c.ddfstrt
+        c.line_ddfstop = c.ddfstop
+        c.line_diwstrt = c.diwstrt
+        c.line_diwstop = c.diwstop
+        c.line_bplpt0 = c.bplpt[0u64]
+        c.line_bplpt1 = c.bplpt[1u64]
+        c.line_dmacon = c.dmacon
+        c.line_fmode = c.fmode
+        c.line_midline = c.cop_midline
+        c.line_bpu = bpu.to_u32()
+        c.line_fetch_words = 0u32
+    }
+    if bpu == 0u64 {
+        c.finish_copper_replay()
+        return
+    }
+    let bpl_count = if bpu > 8u64 { 8u64 } else { bpu }
+
+    // Display window. DIWHIGH supplies the high bits after it has been written.
+    let v_start_raw = ((c.diwstrt >> 8u16) & 0xFFu16).to_u32()
+    let v_stop_raw = ((c.diwstop >> 8u16) & 0xFFu16).to_u32()
+    let v_start = if c.diwhigh_written {
+        v_start_raw | (((c.diwhigh & 7u16).to_u32()) << 8u32)
+    } else {
+        v_start_raw
+    }
+    let v_stop = if c.diwhigh_written {
+        v_stop_raw | ((((c.diwhigh >> 8u16) & 7u16).to_u32()) << 8u32)
+    } else if (v_stop_raw & 0x80u32) == 0u32 {
+        v_stop_raw | 0x100u32
+    } else {
+        v_stop_raw
+    }
+    if v < v_start || v >= v_stop {
+        c.finish_copper_replay()
+        return
+    }
+    let h_start = if c.diwhigh_written {
+        ((c.diwstrt & 0xFFu16).to_u32()) | ((((c.diwhigh >> 5u16) & 1u16).to_u32()) << 8u32)
+    } else {
+        (c.diwstrt & 0xFFu16).to_u32()
+    }
+    let h_stop = if c.diwhigh_written {
+        ((c.diwstop & 0xFFu16).to_u32()) | ((((c.diwhigh >> 13u16) & 1u16).to_u32()) << 8u32)
+    } else {
+        ((c.diwstop & 0xFFu16).to_u32()) | 0x100u32
+    }
+    // Beam H $81 is the left edge of the 640-pixel framebuffer.
+    let win_x0 = (h_start.to_i32() - 0x81i32) * 2i32
+    let win_x1 = (h_stop.to_i32() - 0x81i32) * 2i32
+
+    let hires = (c.bplcon0 & 0x8000u16) != 0u16
+    let ham = (c.bplcon0 & 0x0800u16) != 0u16
+    let dblpf = (c.bplcon0 & 0x0400u16) != 0u16 && !ham
+    let ehb = (bpl_count == 6u64) && !ham && !dblpf && ((c.bplcon2 & 0x0200u16) == 0u16)
+
+    // Number of 16-bit words fetched per bitplane on this line.
+    // Same count bitplane_dma_advance uses, including the 8-clock fetch unit.
+    let ddf_s = c.ddfstrt.to_u32()
+    let fmode_bpl = c.fmode & 3u16
+    let fetch_words = c.bpl_fetch_words()
+    if v == 100u32 {
+        c.line_fetch_words = fetch_words
+        c.line_bplpt0 = c.bplpt[0u64]
+        c.line_bplpt1 = c.bplpt[1u64]
+        c.line_bplcon0 = c.bplcon0
+        c.line_bpl1mod = c.bpl1mod
+        c.line_bpl2mod = c.bpl2mod
+    }
+
+    // First fetched pixel appears 8.5 clocks after DDFSTRT in lores, 4.5 in hires.
+    // BPLCON1 delays playfield 1 by whole lores pixels.
+    // 64-bit fetch uses the same display origin as lores, so DIW $81 lands on fb x=0.
+    let fetch_beam = if fmode_bpl == 3u16 {
+        ddf_s.to_i32() * 2i32 + 17i32
+    } else if hires {
+        ddf_s.to_i32() * 2i32 + 9i32
+    } else {
+        ddf_s.to_i32() * 2i32 + 17i32
+    }
+    let scroll = pf_scroll_px(c.bplcon1, false, c.fmode)
+    let scroll2 = pf_scroll_px(c.bplcon1, true, c.fmode)
+    let base_x = (fetch_beam - 0x81i32) * 2i32 + scroll
+    let base_x2 = (fetch_beam - 0x81i32) * 2i32 + scroll2
+
+    let ham_r: u32 = (c.color_argb[0u64] >> 16u32) & 0xFFu32
+    let ham_g: u32 = (c.color_argb[0u64] >> 8u32) & 0xFFu32
+    let ham_b: u32 = c.color_argb[0u64] & 0xFFu32
+    let pix_ev = fetch_ev
+    if c.cop_midline {
+        pix_ev = c.copper_apply_upto(base_x, pix_ev)
+    }
+    let cover_i = 0u64
+    while cover_i < 640u64 {
+        c.pf_cover[cover_i] = 0u8
+        c.pf_planes[cover_i] = 0u8
+        cover_i = cover_i + 1u64
+    }
+
+    for w in 0u32..fetch_words {
+        if c.cop_midline {
+            let fetch_x = if hires {
+                base_x + (w * 16u32).to_i32()
+            } else {
+                base_x + (w * 32u32).to_i32()
+            }
+            pix_ev = c.copper_apply_upto(fetch_x, pix_ev)
+        }
+        // Fetch 1 word from each active bitplane. Same even addresses and chip_mask as chip_r16.
+        let p0: u16 = if bpl_count >= 1u64 { chip_r16(chip, chip_mask, c.bplpt[0u64]) } else { 0u16 }
+        let p1: u16 = if bpl_count >= 2u64 { chip_r16(chip, chip_mask, c.bplpt[1u64]) } else { 0u16 }
+        let p2: u16 = if bpl_count >= 3u64 { chip_r16(chip, chip_mask, c.bplpt[2u64]) } else { 0u16 }
+        let p3: u16 = if bpl_count >= 4u64 { chip_r16(chip, chip_mask, c.bplpt[3u64]) } else { 0u16 }
+        let p4: u16 = if bpl_count >= 5u64 { chip_r16(chip, chip_mask, c.bplpt[4u64]) } else { 0u16 }
+        let p5: u16 = if bpl_count >= 6u64 { chip_r16(chip, chip_mask, c.bplpt[5u64]) } else { 0u16 }
+        let p6: u16 = if bpl_count >= 7u64 { chip_r16(chip, chip_mask, c.bplpt[6u64]) } else { 0u16 }
+        let p7: u16 = if bpl_count >= 8u64 { chip_r16(chip, chip_mask, c.bplpt[7u64]) } else { 0u16 }
+
+        for p in 0u64..bpl_count {
+            c.bplpt[p] = (c.bplpt[p] + 2u32) & chip_mask
+        }
+
+        // reverse_bits puts the leftmost pixel in bit 0 so each plane only shifts once per pixel.
+        let w0 = p0.reverse_bits()
+        let w1 = p1.reverse_bits()
+        let w2 = p2.reverse_bits()
+        let w3 = p3.reverse_bits()
+        let w4 = p4.reverse_bits()
+        let w5 = p5.reverse_bits()
+        let w6 = p6.reverse_bits()
+        let w7 = p7.reverse_bits()
+
+        for bit in 0u16..16u16 {
+            let idx = ((w0 & 1u16)
+                | ((w1 & 1u16) << 1u16)
+                | ((w2 & 1u16) << 2u16)
+                | ((w3 & 1u16) << 3u16)
+                | ((w4 & 1u16) << 4u16)
+                | ((w5 & 1u16) << 5u16)
+                | ((w6 & 1u16) << 6u16)
+                | ((w7 & 1u16) << 7u16)).to_u64()
+            w0 = w0 >> 1u16
+            w1 = w1 >> 1u16
+            w2 = w2 >> 1u16
+            w3 = w3 >> 1u16
+            w4 = w4 >> 1u16
+            w5 = w5 >> 1u16
+            w6 = w6 >> 1u16
+            w7 = w7 >> 1u16
+
+            let sx_guess = if hires {
+                base_x + (w * 16u32 + bit.to_u32()).to_i32()
+            } else {
+                base_x + ((w * 16u32 + bit.to_u32()) * 2u32).to_i32()
+            }
+            if c.cop_midline {
+                pix_ev = c.copper_apply_upto(sx_guess, pix_ev)
+            }
+
+            let bplam = ((c.bplcon4 >> 8u16) & 0xFFu16).to_u64()
+            let px_argb = if ham && bpl_count >= 8u64 {
+                let mode = idx & 3u64
+                let val6 = ((idx >> 2u64) & 0x3Fu64).to_u32()
+                match mode {
+                    0u64 => {
+                        let pal = (val6.to_u64() ^ bplam) & 63u64
+                        let col = 0xFF000000u32 | (c.aga_rgb[pal] & 0x00FFFFFFu32)
+                        ham_r = (col >> 16u32) & 0xFFu32
+                        ham_g = (col >> 8u32) & 0xFFu32
+                        ham_b = col & 0xFFu32
+                        col
+                    },
+                    1u64 => {
+                        ham_b = (val6 << 2u32) | (ham_b & 3u32)
+                        0xFF000000u32 | (ham_r << 16u32) | (ham_g << 8u32) | ham_b
+                    },
+                    2u64 => {
+                        ham_r = (val6 << 2u32) | (ham_r & 3u32)
+                        0xFF000000u32 | (ham_r << 16u32) | (ham_g << 8u32) | ham_b
+                    },
+                    _ => {
+                        ham_g = (val6 << 2u32) | (ham_g & 3u32)
+                        0xFF000000u32 | (ham_r << 16u32) | (ham_g << 8u32) | ham_b
+                    },
+                }
+            } else if ham && bpl_count >= 6u64 {
+                let mode = (idx >> 4u64) & 3u64
+                let val4 = (idx & 0x0Fu64).to_u32()
+                let val8 = (val4 << 4u32) | val4
+                match mode {
+                    0u64 => {
+                        let col = c.color_argb[(idx & 0x0Fu64) ^ (bplam & 0x0Fu64)]
+                        ham_r = (col >> 16u32) & 0xFFu32
+                        ham_g = (col >> 8u32) & 0xFFu32
+                        ham_b = col & 0xFFu32
+                        col
+                    },
+                    1u64 => {
+                        ham_b = val8
+                        0xFF000000u32 | (ham_r << 16u32) | (ham_g << 8u32) | ham_b
+                    },
+                    2u64 => {
+                        ham_r = val8
+                        0xFF000000u32 | (ham_r << 16u32) | (ham_g << 8u32) | ham_b
+                    },
+                    _ => {
+                        ham_g = val8
+                        0xFF000000u32 | (ham_r << 16u32) | (ham_g << 8u32) | ham_b
+                    },
+                }
+            } else if dblpf {
+                let pf1 = (idx & 1u64) | ((idx >> 1u64) & 2u64) | ((idx >> 2u64) & 4u64) | ((idx >> 3u64) & 8u64)
+                let pf2 = ((idx >> 1u64) & 1u64) | ((idx >> 2u64) & 2u64) | ((idx >> 3u64) & 4u64) | ((idx >> 4u64) & 8u64)
+                let pf2pri = (c.bplcon2 & 0x0040u16) != 0u16
+                let off = pf2_colour_offset(c.bplcon3)
+                let chosen = 0u64
+                if pf2pri {
+                    if pf2 != 0u64 {
+                        chosen = pf2 + off
+                    } else if pf1 != 0u64 {
+                        chosen = pf1
+                    }
+                } else if pf1 != 0u64 {
+                    chosen = pf1
+                } else if pf2 != 0u64 {
+                    chosen = pf2 + off
+                }
+                let looked = (chosen ^ bplam) & 255u64
+                0xFF000000u32 | (c.aga_rgb[looked] & 0x00FFFFFFu32)
+            } else if ehb && idx >= 32u64 {
+                let base_c = c.color_argb[(idx & 31u64) ^ (bplam & 31u64)]
+                0xFF000000u32 | ((base_c >> 1u32) & 0x007F7F7Fu32)
+            } else {
+                let looked = (idx ^ bplam) & 255u64
+                0xFF000000u32 | (c.aga_rgb[looked] & 0x00FFFFFFu32)
+            }
+            let cover = if ham {
+                1u8
+            } else if dblpf {
+                let pf1c = (idx & 1u64) | ((idx >> 1u64) & 2u64) | ((idx >> 2u64) & 4u64) | ((idx >> 3u64) & 8u64)
+                let pf2c = ((idx >> 1u64) & 1u64) | ((idx >> 2u64) & 2u64) | ((idx >> 3u64) & 4u64) | ((idx >> 4u64) & 8u64)
+                if (c.bplcon2 & 0x0040u16) != 0u16 {
+                    if pf2c != 0u64 { 2u8 } else if pf1c != 0u64 { 1u8 } else { 0u8 }
+                } else if pf1c != 0u64 {
+                    1u8
+                } else if pf2c != 0u64 {
+                    2u8
+                } else {
+                    0u8
+                }
+            } else if idx != 0u64 {
+                1u8
+            } else {
+                0u8
+            }
+
+            let sx = if dblpf && cover == 2u8 {
+                if hires {
+                    base_x2 + (w * 16u32 + bit.to_u32()).to_i32()
+                } else {
+                    base_x2 + ((w * 16u32 + bit.to_u32()) * 2u32).to_i32()
+                }
+            } else {
+                sx_guess
+            }
+            if hires {
+                if sx >= 0i32 && sx < 640i32 && sx >= win_x0 && sx < win_x1 {
+                    let ux = sx.to_u64()
+                    c.fb[row_base + ux] = px_argb
+                    c.pf_cover[ux] = cover
+                    c.pf_planes[ux] = idx.to_u8()
+                }
+            } else {
+                if sx >= 0i32 && sx < 639i32 && sx >= win_x0 && sx < win_x1 {
+                    let ux = sx.to_u64()
+                    c.fb[row_base + ux] = px_argb
+                    c.fb[row_base + ux + 1u64] = px_argb
+                    c.pf_cover[ux] = cover
+                    c.pf_cover[ux + 1u64] = cover
+                    c.pf_planes[ux] = idx.to_u8()
+                    c.pf_planes[ux + 1u64] = idx.to_u8()
+                }
+            }
+            let _ = scroll2
+        }
+    }
+
+    // Apply odd/even bitplane modulos at end of scanline!
+    if c.cop_midline {
+        pix_ev = c.copper_apply_upto(639i32, pix_ev)
+    }
+    let m1 = c.bpl1mod.to_i32()
+    let m2 = c.bpl2mod.to_i32()
+    for p in 0u64..bpl_count {
+        let m = if (p & 1u64) == 0u64 { m1 } else { m2 }
+        c.bplpt[p] = ((c.bplpt[p].to_i32() + m).to_u32()) & chip_mask
+    }
+    c.pf_line_valid = true
+    c.finish_copper_replay()
+}
+
+fn sprite_fetch_words(fmode: u16) -> u32 {
+    let mode = (fmode >> 2u16) & 3u16
+    if mode == 3u16 { 4u32 } else if mode != 0u16 { 2u32 } else { 1u32 }
+}
+
+// Load the next sprite POS/CTL pair. Writing CTL disables the sprite until VSTART.
+@overflow(wrap)
+fn Custom.load_sprite_ctl(mut c: Custom, chip: [u8], chip_mask: u32, n: u64) {
+    let words = sprite_fetch_words(c.fmode)
+    let pos = chip_r16(chip, chip_mask, c.sprpt[n])
+    let ctl = chip_r16(chip, chip_mask, c.sprpt[n] + words * 2u32)
+    c.sprpt[n] = (c.sprpt[n] + words * 4u32) & chip_mask
+    c.sprpos[n] = pos
+    c.sprctl[n] = ctl
+    c.spr_vstart[n] = (((pos >> 8u16) & 0xFFu16).to_u32()) | (((ctl >> 2u16) & 1u16).to_u32() << 8u32)
+    c.spr_vstop[n] = (((ctl >> 8u16) & 0xFFu16).to_u32()) | (((ctl >> 1u16) & 1u16).to_u32() << 8u32)
+    c.spr_armed[n] = false
+    c.spr_ctl_loaded[n] = true
+    // Two zero control words end this channel for the rest of the field.
+    if pos == 0u16 && ctl == 0u16 {
+        c.spr_dma_done[n] = true
+    }
+}
+
+@overflow(wrap)
+fn Custom.fetch_sprite_data(mut c: Custom, chip: [u8], chip_mask: u32, n: u64) {
+    let words = sprite_fetch_words(c.fmode)
+    let a = 0u64
+    let b = 0u64
+    let i = 0u32
+    while i < words {
+        a = (a << 16u64) | chip_r16(chip, chip_mask, c.sprpt[n]).to_u64()
+        c.sprpt[n] = (c.sprpt[n] + 2u32) & chip_mask
+        i = i + 1u32
+    }
+    i = 0u32
+    while i < words {
+        b = (b << 16u64) | chip_r16(chip, chip_mask, c.sprpt[n]).to_u64()
+        c.sprpt[n] = (c.sprpt[n] + 2u32) & chip_mask
+        i = i + 1u32
+    }
+    c.spr_dat_a[n] = a
+    c.spr_dat_b[n] = b
+    c.sprdata[n] = (a & 0xFFFFu64).to_u16()
+    c.sprdatb[n] = (b & 0xFFFFu64).to_u16()
+}
+
+fn sprite_in_front(c: Custom, x: u64, pair: u64) -> bool {
+    if !c.pf_line_valid || x >= 640u64 {
+        return true
+    }
+    let cover = c.pf_cover[x]
+    if cover == 0u8 {
+        return true
+    }
+    let pri = if cover == 2u8 { (c.bplcon2 >> 3u16) & 7u16 } else { c.bplcon2 & 7u16 }
+    let clamped = if pri > 4u16 { 4u16 } else { pri }
+    pair + clamped.to_u64() < 4u64
+}
+
+fn sprite_colour(c: Custom, n: u64, pix: u16) -> u32 {
+    let bank = if (n & 1u64) == 0u64 { ((c.bplcon4 >> 4u16) & 0x0Fu16).to_u64() } else { (c.bplcon4 & 0x0Fu16).to_u64() }
+    let pair = n >> 1u64
+    let idx = bank * 16u64 + pair * 4u64 + pix.to_u64()
+    0xFF000000u32 | (c.aga_rgb[idx & 255u64] & 0x00FFFFFFu32)
+}
+
+// Sprite DMA and drawing for the current scanline. Sprite pixels are lores.
+@overflow(wrap)
+pub fn Custom.draw_sprites(mut c: Custom, chip: [u8], chip_mask: u32) {
+    let v = c.vpos
+    let visible = v >= c.fb_vstart && v < c.fb_vstart + 256u32
+    let fb_y = if visible { (v - c.fb_vstart).to_u64() } else { 0u64 }
+    let row_base = fb_y * FB_W
+    let any_spr_px = false
+    if visible {
+        let mi = 0u64
+        while mi < 640u64 {
+            c.spr_mask[mi] = 0u8
+            mi = mi + 1u64
+        }
+    }
+    let dma = (c.dmacon & (DMA_MASTER | DMA_SPRITE)) == (DMA_MASTER | DMA_SPRITE)
+    // Hardware draws sprite 7 first so sprite 0, the pointer, stays on top.
+    let n = 8u64
+    while n > 0u64 {
+        n = n - 1u64
+        let vstop_fetch = false
+        // PAL Agnus sprite DMA starts on line 25 (after the Copper reloads SPRxPT during lines 0..24).
+        if dma && v >= 25u32 && !c.spr_dma_done[n] {
+            if !c.spr_ctl_loaded[n] {
+                c.load_sprite_ctl(chip, chip_mask, n)
+                vstop_fetch = true
+            } else if v == c.spr_vstop[n] {
+                // VSTOP is the line after the sprite. Those DMA slots fetch the next control words.
+                c.load_sprite_ctl(chip, chip_mask, n)
+                vstop_fetch = true
+            }
+            if !vstop_fetch && !c.spr_dma_done[n] && v == c.spr_vstart[n] {
+                c.spr_armed[n] = true
+            }
+            if !vstop_fetch && c.spr_armed[n] {
+                c.fetch_sprite_data(chip, chip_mask, n)
+            }
+        }
+        let attached_odd = (n & 1u64) == 1u64 && (c.sprctl[n] & 0x0080u16) != 0u16
+        if !attached_odd && c.spr_armed[n] {
+            let attached = (n & 1u64) == 0u64 && n + 1u64 < 8u64 && (c.sprctl[n + 1u64] & 0x0080u16) != 0u16 && c.spr_armed[n + 1u64]
+            let hstart = (((c.sprpos[n] & 0xFFu16).to_u32()) << 1u32) | ((c.sprctl[n] & 1u16).to_u32())
+            let base_x = (hstart.to_i32() - 0x81i32) * 2i32
+            let pair = n >> 1u64
+            let width = sprite_fetch_words(c.fmode) * 16u32
+            let bit = 0u32
+            while bit < width {
+                let sh = (width - 1u32 - bit).to_u16()
+                let p0 = (((c.spr_dat_a[n] >> sh.to_u64()) & 1u64) | (((c.spr_dat_b[n] >> sh.to_u64()) & 1u64) << 1u64)).to_u16()
+                let p1 = if attached {
+                    (((c.spr_dat_a[n + 1u64] >> sh.to_u64()) & 1u64) | (((c.spr_dat_b[n + 1u64] >> sh.to_u64()) & 1u64) << 1u64)).to_u16()
+                } else {
+                    0u16
+                }
+                let pix = if attached { p0 | (p1 << 2u16) } else { p0 }
+                if visible && pix != 0u16 {
+                    let sx = base_x + (bit * 2u32).to_i32()
+                    if sx >= 0i32 && sx < 639i32 {
+                        let ux = sx.to_u64()
+                        let sm: u8 = 0u8
+                        if p0 != 0u16 { sm = sm | (1u8 << n.to_u8()) }
+                        if attached && p1 != 0u16 { sm = sm | (1u8 << (n + 1u64).to_u8()) }
+                        c.spr_mask[ux] = c.spr_mask[ux] | sm
+                        c.spr_mask[ux + 1u64] = c.spr_mask[ux + 1u64] | sm
+                        any_spr_px = true
+                        if sprite_in_front(c, ux, pair) {
+                            let col = if attached {
+                                let bank = (c.bplcon4 & 0x0Fu16).to_u64()
+                                0xFF000000u32 | (c.aga_rgb[(bank * 16u64 + pix.to_u64()) & 255u64] & 0x00FFFFFFu32)
+                            } else {
+                                sprite_colour(c, n, pix)
+                            }
+                            c.fb[row_base + ux] = col
+                            c.fb[row_base + ux + 1u64] = col
+                        }
+                    }
+                }
+                bit = bit + 1u32
+            }
+        }
+    }
+    if visible && (any_spr_px || c.pf_line_valid) {
+        c.update_clxdat(any_spr_px)
+    }
+    c.store_lace_line()
+}
+
+// Hardware collision detection (CLXCON / CLXCON2 -> CLXDAT).
+@overflow(wrap)
+fn Custom.update_clxdat(mut c: Custom, any_spr_px: bool) {
+    let enbp: u8 = (((c.clxcon >> 6u16) & 0x3Fu16) | (c.clxcon2 & 0xC0u16)).to_u8()
+    let mvbp: u8 = ((c.clxcon & 0x3Fu16) | ((c.clxcon2 & 0x03u16) << 6u16)).to_u8()
+    let pf1_en = enbp & 0x55u8
+    let pf1_mv = mvbp & pf1_en
+    let pf2_en = enbp & 0xAAu8
+    let pf2_mv = mvbp & pf2_en
+    let ensp1 = (c.clxcon & 0x1000u16) != 0u16
+    let ensp3 = (c.clxcon & 0x2000u16) != 0u16
+    let ensp5 = (c.clxcon & 0x4000u16) != 0u16
+    let ensp7 = (c.clxcon & 0x8000u16) != 0u16
+    let check_pf_pf = c.pf_line_valid && (pf1_en != 0u8 || pf2_en != 0u8)
+    if !any_spr_px && !check_pf_pf {
+        return
+    }
+    let clx = c.clxdat
+    let x = 0u64
+    while x < 640u64 {
+        let sm = c.spr_mask[x]
+        if sm != 0u8 || check_pf_pf {
+            let pl = c.pf_planes[x]
+            let pf1 = c.pf_line_valid && ((pl & pf1_en) == pf1_mv)
+            let pf2 = c.pf_line_valid && ((pl & pf2_en) == pf2_mv)
+            if check_pf_pf && pf1 && pf2 {
+                clx = clx | 0x0001u16
+            }
+            if sm != 0u8 {
+                let sp0 = ((sm & 0x01u8) != 0u8) || (ensp1 && ((sm & 0x02u8) != 0u8))
+                let sp2 = ((sm & 0x04u8) != 0u8) || (ensp3 && ((sm & 0x08u8) != 0u8))
+                let sp4 = ((sm & 0x10u8) != 0u8) || (ensp5 && ((sm & 0x20u8) != 0u8))
+                let sp6 = ((sm & 0x40u8) != 0u8) || (ensp7 && ((sm & 0x80u8) != 0u8))
+                if pf1 {
+                    if sp0 { clx = clx | 0x0002u16 }
+                    if sp2 { clx = clx | 0x0004u16 }
+                    if sp4 { clx = clx | 0x0008u16 }
+                    if sp6 { clx = clx | 0x0010u16 }
+                }
+                if pf2 {
+                    if sp0 { clx = clx | 0x0020u16 }
+                    if sp2 { clx = clx | 0x0040u16 }
+                    if sp4 { clx = clx | 0x0080u16 }
+                    if sp6 { clx = clx | 0x0100u16 }
+                }
+                if sp0 && sp2 { clx = clx | 0x0200u16 }
+                if sp0 && sp4 { clx = clx | 0x0400u16 }
+                if sp0 && sp6 { clx = clx | 0x0800u16 }
+                if sp2 && sp4 { clx = clx | 0x1000u16 }
+                if sp2 && sp6 { clx = clx | 0x2000u16 }
+                if sp4 && sp6 { clx = clx | 0x4000u16 }
+            }
+        }
+        x = x + 1u64
+    }
+    c.clxdat = clx
+}
+
+fn Custom.store_lace_line(mut c: Custom) {
+    let lace = (c.bplcon0 & 0x0004u16) != 0u16
+    if !lace {
+        c.lace_have_long = false
+        c.lace_have_short = false
+        return
+    }
+    let v = c.vpos
+    if v < c.fb_vstart || v >= c.fb_vstart + 256u32 {
+        return
+    }
+    let fb_y = (v - c.fb_vstart).to_u64()
+    let row = fb_y * FB_W
+    let x = 0u64
+    while x < FB_W {
+        if c.lof {
+            c.lace_long[row + x] = c.fb[row + x]
+        } else {
+            c.lace_short[row + x] = c.fb[row + x]
+        }
+        x = x + 1u64
+    }
+    if c.lof { c.lace_have_long = true } else { c.lace_have_short = true }
+    if v == c.fb_vstart + 255u32 && c.lace_have_long && c.lace_have_short {
+        let y = 0u64
+        while y < FB_H {
+            let src_y = y >> 1u64
+            let src_row = src_y * FB_W
+            let dst = y * FB_W
+            let xx = 0u64
+            while xx < FB_W {
+                c.fb[dst + xx] = if (y & 1u64) == 0u64 { c.lace_long[src_row + xx] } else { c.lace_short[src_row + xx] }
+                xx = xx + 1u64
+            }
+            y = y + 1u64
+        }
+    }
+}

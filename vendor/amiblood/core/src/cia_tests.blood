@@ -83,6 +83,20 @@ test "cia pra fire buttons" {
     assert (pra & 0x40u8) == 0u8
 }
 
+test "cia-a pra reports disk write protect" {
+    let bus = cia_bus()
+    assert bus.floppy.insert_adf(0u64, Vec.filled<u8>(901120u64, 0u8))
+    bus.floppy.set_write_protect(0u64, true)
+    bus.floppy.prb = 0x77u8
+    bus.floppy.apply_cia_a(mut bus.cia_a)
+    let prot = bus.cia_a.read(0u8)
+    assert (prot & 0x08u8) == 0u8
+    bus.floppy.set_write_protect(0u64, false)
+    bus.floppy.apply_cia_a(mut bus.cia_a)
+    let open = bus.cia_a.read(0u8)
+    assert (open & 0x08u8) != 0u8
+}
+
 test "cia tick idle leaves stopped timers" {
     let cia = Cia.new(true)
     let ta = cia.ta
@@ -164,4 +178,53 @@ test "cia keyboard queue order handshake and rotate" {
     assert cia.sdr == 0xDBu8
     assert cia.key_queue.len() == 0u64
     assert cia.key_head == 0u64
+}
+
+test "cia timer b continuous underflow irq" {
+    let cia = Cia.new(false)
+    cia.write(6u8, 4u8)
+    cia.write(7u8, 0u8)
+    cia.write(13u8, 0x82u8)
+    cia.write(15u8, 0x01u8) // start continuous, E-clock
+    cia.tick(3u32)
+    assert cia.tb == 1u16
+    assert !cia.irq_active()
+    cia.tick(1u32)
+    assert cia.irq_active()
+    assert (cia.icr_data & 0x02u8) != 0u8
+    cia.tick(4u32)
+    assert cia.tb == 4u16
+}
+
+test "cia timer b one-shot stops" {
+    let cia = Cia.new(false)
+    cia.write(6u8, 3u8)
+    cia.write(7u8, 0u8)
+    cia.write(13u8, 0x82u8)
+    cia.write(15u8, 0x09u8) // start one-shot
+    cia.tick(3u32)
+    assert cia.irq_active()
+    assert (cia.crb & 0x01u8) == 0u8
+    assert cia.tb == 3u16
+    cia.tick(10u32)
+    assert cia.tb == 3u16
+}
+
+test "cia tod alarm raises irq" {
+    let cia = Cia.new(false)
+    cia.write(15u8, 0x80u8) // CRB ALARM
+    cia.write(8u8, 2u8)
+    cia.write(9u8, 0u8)
+    cia.write(10u8, 0u8)
+    cia.write(15u8, 0x00u8)
+    cia.write(10u8, 0u8)
+    cia.write(9u8, 0u8)
+    cia.write(8u8, 0u8) // TODLO last starts the counter
+    cia.write(13u8, 0x84u8) // ALARM mask
+    cia.tick_tod()
+    assert !cia.irq_active()
+    cia.tick_tod()
+    assert cia.tod == 2u32
+    assert cia.irq_active()
+    assert (cia.icr_data & 0x04u8) != 0u8
 }

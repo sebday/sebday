@@ -3,13 +3,17 @@ namespace amiga_core
 // Pure top-level Amiga machine: 68000/68020 CPU + A1200 bus + PAL beam loop.
 // Zero FFI, zero Fs, zero Stdio — compiles cleanly to native and wasm32.
 
+// Chipset clock is 7.09379 MHz -> 454 cycles per PAL line.
+// A1200 14.18 MHz 32-bit 68EC020 + Fast RAM runs ~4x faster than a 7 MHz 68000.
 pub const CPU_CYCLES_PER_LINE: u32 = 454u32
+pub const CPU020_SPEED_MULT: u32 = 4u32
 
 pub struct Amiga {
     pub cpu: Cpu
     pub bus: Bus
     pub frame: u64
     pub trace_every: u64
+    pub chip_clk_rem: u32
 }
 
 pub fn Amiga.new(move rom: Vec<u8>) -> Amiga {
@@ -18,12 +22,13 @@ pub fn Amiga.new(move rom: Vec<u8>) -> Amiga {
         bus: Bus.new(move rom),
         frame: 0u64,
         trace_every: 0u64,
+        chip_clk_rem: 0u32,
     }
 }
 
-/// Creates a 100% pure-Blood A1200 machine booted with our built-in BloodKick 40.68 ROM.
-pub fn Amiga.new_bloodkick() -> Amiga {
-    let m = Amiga.new(build_bloodkick_rom())
+/// Creates a 100% pure-Blood A1200 machine booted with our built-in Bloodstart 40.68 ROM.
+pub fn Amiga.new_bloodstart() -> Amiga {
+    let m = Amiga.new(build_bloodstart_rom())
     m.reset()
     m
 }
@@ -33,6 +38,7 @@ pub fn Amiga.reset(mut m: Amiga) {
     // A1200 Kickstart 3.1 reset PC is $F800D2. Kickstart 1.3 uses $FC00D2.
     m.cpu.cpu020 = m.cpu.pc == 0x00F800D2u32
     m.frame = 0u64
+    m.chip_clk_rem = 0u32
 }
 
 // Cold reset that keeps inserted floppies and attached IDE hard disk.
@@ -56,11 +62,11 @@ pub fn Amiga.hard_reset(mut m: Amiga) {
     }
     if df0_in {
         let _ = m.bus.floppy.insert_adf(0u64, move df0)
-        m.bus.floppy.set_write_protect(0u64, true)
+        m.bus.floppy.set_write_protect(0u64, false)
     }
     if df1_in {
         let _ = m.bus.floppy.insert_adf(1u64, move df1)
-        m.bus.floppy.set_write_protect(1u64, true)
+        m.bus.floppy.set_write_protect(1u64, false)
     }
     m.cpu = Cpu.new()
     m.reset()
@@ -94,7 +100,7 @@ pub fn Amiga.set_joy1(mut m: Amiga, joy1_dat: u16, fire: bool) {
 }
 
 pub fn Amiga.push_key(mut m: Amiga, raw_code: u8) {
-    m.bus.cia_a.key_queue.push(raw_code)
+    m.bus.cia_a.push_key(raw_code)
 }
 
 pub fn Amiga.mix_audio(mut m: Amiga) -> Vec<i16> {
@@ -102,17 +108,34 @@ pub fn Amiga.mix_audio(mut m: Amiga) -> Vec<i16> {
 }
 
 @overflow(wrap)
-fn Amiga.step_cpu(mut m: Amiga, budget: u32) {
+fn Amiga.step_cpu(mut m: Amiga, budget: u32, clock_div: u32) {
     let left = budget
+    let line_chip_cyc = 0u32
     while left > 0u32 {
+        if m.cpu.break_armed && !m.cpu.break_skip && m.cpu.pc == m.cpu.break_pc {
+            m.cpu.break_hit = true
+            return
+        }
         let ipl = m.bus.custom.pending_ipl()
         let _ = m.cpu.check_interrupt(mut m.bus, ipl)
+        if m.cpu.break_armed && !m.cpu.break_skip && m.cpu.pc == m.cpu.break_pc {
+            m.cpu.break_hit = true
+            return
+        }
         let cyc = m.cpu.step(mut m.bus)
-        m.bus.tick_cycles(cyc)
-        // VHPOSR bits 7..0 are H8..H1, one count per two CPU cycles.
-        m.bus.custom.hpos = m.bus.custom.hpos + (cyc / 2u32)
-        if m.bus.custom.hpos > 226u32 {
-            m.bus.custom.hpos = 226u32
+        if m.bus.watch_hit {
+            m.cpu.break_hit = true
+        }
+        if m.cpu.break_hit { return }
+        let chip_total = m.chip_clk_rem + cyc
+        let chip_cyc = chip_total / clock_div
+        m.chip_clk_rem = chip_total % clock_div
+        if chip_cyc > 0u32 {
+            m.bus.tick_cycles(chip_cyc)
+            line_chip_cyc = line_chip_cyc + chip_cyc
+            // VHPOSR bits 7..0 are H8..H1, one count per two 7.09 MHz chipset cycles.
+            let hp = line_chip_cyc / 2u32
+            m.bus.custom.hpos = if hp > 226u32 { 226u32 } else { hp }
         }
         if cyc >= left {
             left = 0u32
@@ -150,7 +173,9 @@ pub fn Amiga.run_line(mut m: Amiga) {
     m.bus.custom.render_scanline(m.bus.chip.view_of(), CHIP_RAM_MASK)
     // Sprite DMA runs on every line, including the vertical blank.
     m.bus.custom.draw_sprites(m.bus.chip.view_of(), CHIP_RAM_MASK)
-    m.step_cpu(CPU_CYCLES_PER_LINE)
+    let clock_div = if m.cpu.cpu020 { CPU020_SPEED_MULT } else { 1u32 }
+    m.step_cpu(CPU_CYCLES_PER_LINE * clock_div, clock_div)
+    if m.cpu.break_hit { return }
     let prb = cia_b_prb_levels(m.bus.cia_b)
     m.bus.floppy.tick_line(prb, mut m.bus.cia_a, mut m.bus.cia_b, mut m.bus.custom, mut m.bus.chip)
     m.bus.cia_b.tick_tod()
@@ -170,7 +195,22 @@ pub fn Amiga.run_frame(mut m: Amiga) {
     let start = m.frame
     while m.frame == start {
         m.run_line()
+        if m.cpu.break_hit { return }
     }
+}
+
+// One instruction plus the matching chipset ticks, used by the live debugger.
+pub fn Amiga.debug_step(mut m: Amiga) {
+    m.cpu.break_hit = false
+    m.cpu.break_skip = true
+    m.bus.watch_hit = false
+    let ipl = m.bus.custom.pending_ipl()
+    let _ = m.cpu.check_interrupt(mut m.bus, ipl)
+    let cyc = m.cpu.step(mut m.bus)
+    if m.bus.watch_hit {
+        m.cpu.break_hit = true
+    }
+    m.bus.tick_cycles(if cyc == 0u32 { 4u32 } else { cyc })
 }
 
 pub fn Amiga.run_frames(mut m: Amiga, n: u64) {

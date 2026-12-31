@@ -704,17 +704,8 @@ fn Floppy.feed_bit(mut f: Floppy, bit: u8, unit: u64, mut custom: Custom, mut ch
             f.word_equal = true
             f.dma_wait_sync = false
             f.bits_in_word = 0u32
-            // Trackdisk expects the matching sync word as the first DMA word.
-            if f.dma_on && (custom.dmacon & (DMA_MASTER | DMA_DISK)) == (DMA_MASTER | DMA_DISK) && !f.dma_write {
-                chip_write_word(mut chip, custom.dskpt, f.shift)
-                custom.dskpt = custom.dskpt + 2u32
-                if f.dma_left > 0u32 {
-                    f.dma_left = f.dma_left - 1u32
-                }
-                if f.dma_left == 0u32 {
-                    f.finish_dma(mut custom)
-                }
-            }
+            // HRM: WORDSYNC holds DMA until DSKSYNC matches, then read DMA
+            // starts with the following word. The matched sync is swallowed.
         }
         return
     }
@@ -811,11 +802,7 @@ pub fn Floppy.turbo_read(mut f: Floppy, mut custom: Custom, mut chip: Vec<u8>) {
         }
         custom.intreq = custom.intreq | INT_DSKSYN
         f.dma_wait_sync = false
-        chip_write_word(mut chip, custom.dskpt, f.shift)
-        custom.dskpt = custom.dskpt + 2u32
-        if f.dma_left > 0u32 {
-            f.dma_left = f.dma_left - 1u32
-        }
+        // Swallow the matched sync; the next stored word is the one after it.
     }
     while f.dma_left > 0u32 {
         let word = 0u16

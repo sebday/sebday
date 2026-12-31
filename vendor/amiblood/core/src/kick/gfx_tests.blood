@@ -1,7 +1,7 @@
 namespace amiga_core
 
 priv fn gfx_boot() -> Amiga {
-    let m = Amiga.new_bloodkick()
+    let m = Amiga.new_bloodstart()
     m.reset()
     m.run_frames(2u64)
     m
@@ -22,7 +22,7 @@ priv fn gfx_park_cpu(mut m: Amiga) {
     m.cpu.sr = 0x2000u16
 }
 
-test "BloodKick InitBitMap AllocRaster RastPort pixels lines and blit" {
+test "Bloodstart InitBitMap AllocRaster RastPort pixels lines and blit" {
     let m = gfx_boot()
     let bm = 0x00021000u32
     let rp = 0x00021040u32
@@ -133,7 +133,7 @@ test "BloodKick InitBitMap AllocRaster RastPort pixels lines and blit" {
     assert bm_get_pixel(mut m.bus, dst, 2i32, 2i32) == 1i32
 }
 
-test "BloodKick OpenFont Topaz 8 Text JAM1 and JAM2" {
+test "Bloodstart OpenFont Topaz 8 Text JAM1 and JAM2" {
     let m = gfx_boot()
     let name = 0x00022000u32
     let tattr = 0x00022020u32
@@ -227,7 +227,7 @@ test "BloodKick OpenFont Topaz 8 Text JAM1 and JAM2" {
     assert jam1_ink > 4i32
 }
 
-test "BloodKick MakeVPort MrgCop LoadView renders rect and Topaz into framebuffer" {
+test "Bloodstart MakeVPort MrgCop LoadView renders rect and Topaz into framebuffer" {
     let m = gfx_boot()
     let bm = 0x00023000u32
     let rp = 0x00023040u32
@@ -349,10 +349,24 @@ test "BloodKick MakeVPort MrgCop LoadView renders rect and Topaz into framebuffe
         fy += 1u64
     }
     assert found
+    // The second glyph of "BK" starts at bitmap x=56, framebuffer x=112 in lores.
+    let second = false
+    fy = 94u64
+    while fy < 102u64 {
+        let fx = 112u64
+        while fx < 128u64 {
+            if m.bus.custom.fb[fy * FB_W + fx] == green {
+                second = true
+            }
+            fx += 1u64
+        }
+        fy += 1u64
+    }
+    assert second
     assert m.bus.custom.fb[0u64] != 0u32 || m.bus.custom.color_argb[0u64] == ocs_to_argb(0u16)
 }
 
-test "BloodKick layers NewLayerInfo CreateUpfront WhichLayer Delete Dispose" {
+test "Bloodstart layers NewLayerInfo CreateUpfront WhichLayer Delete Dispose" {
     let m = gfx_boot()
     let bm = 0x00024000u32
     m.cpu.a[0u64] = bm
@@ -410,7 +424,7 @@ test "BloodKick layers NewLayerInfo CreateUpfront WhichLayer Delete Dispose" {
     assert m.cpu.d[0u64] == BK_LAYERS_BASE
 }
 
-test "BloodKick SetChipRev reports AGA chip revision bits" {
+test "Bloodstart SetChipRev reports AGA chip revision bits" {
     let m = gfx_boot()
     assert m.bus.read16(BK_GFX_BASE - 888u32) == 0x4EF9u16
     assert m.bus.read32(BK_GFX_BASE - 888u32 + 2u32) == trap_stub_addr(TRAP_GFX_SETCHIPREV)
@@ -424,4 +438,34 @@ test "BloodKick SetChipRev reports AGA chip revision bits" {
     m.cpu.d[0u64] = 0x20u32
     let _ = graphics_trap(TRAP_GFX_SETCHIPREV, mut m.cpu, mut m.bus)
     assert m.cpu.d[0u64] == 0u32
+}
+
+test "Bloodstart OpenFont Topaz 9 returns 10x9 ROM font and TextLength scales" {
+    let m = gfx_boot()
+    let name = 0x00022000u32
+    let tattr = 0x00022020u32
+    let strp = 0x00022040u32
+    gfx_put_cstr(mut m, name, "topaz.font")
+    gfx_put_cstr(mut m, strp, "GALAGA")
+    m.bus.write32(tattr + TA_NAME, name)
+    m.bus.write16(tattr + TA_YSIZE, 9u16)
+    m.cpu.a[0u64] = tattr
+    let _ = graphics_trap(TRAP_GFX_OPENFONT, mut m.cpu, mut m.bus)
+    let font = m.cpu.d[0u64]
+    assert font == BK_TOPAZ9_FONT
+    assert m.bus.read16(font + TF_YSIZE) == 9u16
+    assert m.bus.read16(font + TF_XSIZE) == 10u16
+    assert m.bus.read16(font + TF_BASELINE) == 7u16
+
+    let rp = 0x00022140u32
+    m.cpu.a[1u64] = rp
+    let _ = graphics_trap(TRAP_GFX_INITRASTPORT, mut m.cpu, mut m.bus)
+    m.cpu.a[1u64] = rp
+    m.cpu.a[0u64] = font
+    let _ = graphics_trap(TRAP_GFX_SETFONT, mut m.cpu, mut m.bus)
+    m.cpu.a[1u64] = rp
+    m.cpu.a[0u64] = strp
+    m.cpu.d[0u64] = 6u32
+    let _ = graphics_trap(TRAP_GFX_TEXTLENGTH, mut m.cpu, mut m.bus)
+    assert m.cpu.d[0u64] == 60u32
 }

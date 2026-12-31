@@ -1,0 +1,112 @@
+namespace amiga_core
+
+// Paula audio: AUDxDAT interrupt mode, LED low-pass filter, stereo mix.
+
+// AUDxDAT write. With DMA off, Paula enters interrupt mode and requests AUDx.
+@overflow(wrap)
+fn Custom.audio_dat(mut c: Custom, ch: u64, val: u16) {
+    let hi = ((val >> 8u16) & 0xFFu16).to_u8()
+    c.audsamp[ch] = if hi >= 128u8 { hi.to_i16() - 256i16 } else { hi.to_i16() }
+    let dma_bit = 1u16 << ch.to_u16()
+    if (c.dmacon & (DMA_MASTER | dma_bit)) != (DMA_MASTER | dma_bit) {
+        c.aud_manual[ch] = true
+        c.aud_manual_cnt[ch] = 0u32
+        c.intreq = c.intreq | (INT_AUD0 << ch.to_u16())
+    }
+}
+
+// Interrupt-mode audio keeps requesting AUDx once per sample period.
+@overflow(wrap)
+pub fn Custom.tick_audio_manual(mut c: Custom) {
+    let ch = 0u64
+    while ch < 4u64 {
+        let dma_bit = 1u16 << ch.to_u16()
+        let dma = (c.dmacon & (DMA_MASTER | dma_bit)) == (DMA_MASTER | dma_bit)
+        if dma {
+            c.aud_manual[ch] = false
+        } else if c.aud_manual[ch] {
+            let per = if c.audper[ch] == 0u16 { 1u32 } else { c.audper[ch].to_u32() }
+            // One PAL scanline is about 227 colour clocks.
+            c.aud_manual_cnt[ch] = c.aud_manual_cnt[ch] + 227u32
+            if c.aud_manual_cnt[ch] >= per {
+                c.aud_manual_cnt[ch] = c.aud_manual_cnt[ch] - per
+                if c.aud_manual_cnt[ch] >= per {
+                    c.aud_manual_cnt[ch] = 0u32
+                }
+                c.intreq = c.intreq | (INT_AUD0 << ch.to_u16())
+            }
+        }
+        ch = ch + 1u64
+    }
+}
+
+pub fn Custom.set_audio_filter(mut c: Custom, pra: u8) {
+    // CIA-A PRA bit 1 low turns the power LED off and enables the audio filter.
+    c.audio_filter = (pra & 0x02u8) == 0u8
+}
+
+// Mix one PAL frame of Paula output as 44100 Hz stereo, stepping once per scanline.
+@overflow(wrap)
+pub fn Custom.mix_frame(mut c: Custom, chip: [u8], chip_mask: u32) -> Vec<i16> {
+    if c.mix_buf.len() != 882u64 * 2u64 {
+        c.mix_buf = Vec.filled<i16>(882u64 * 2u64, 0i16)
+    }
+    let sample = 0u64
+    let line = 0u32
+    let sample_acc = 0u32
+    while line < PAL_LINES {
+        // 882 output samples across 312 PAL lines.
+        sample_acc = sample_acc + 882u32
+        while sample_acc >= PAL_LINES && sample < 882u64 {
+            sample_acc = sample_acc - PAL_LINES
+            let left = 0i32
+            let right = 0i32
+            let ch = 0u64
+            while ch < 4u64 {
+                let mask = DMA_MASTER | (1u16 << ch.to_u16())
+                let dma = (c.dmacon & mask) == mask
+                if dma {
+                    let per = if c.audper[ch] < 124u16 { 124u32 } else { c.audper[ch].to_u32() }
+                    c.audcnt[ch] = c.audcnt[ch] + 3546895u32
+                    while c.audcnt[ch] >= per * 44100u32 {
+                        c.audcnt[ch] = c.audcnt[ch] - per * 44100u32
+                        if c.audleft[ch] == 0u32 {
+                            c.audptr[ch] = c.audlc[ch]
+                            let len = if c.audlen[ch] == 0u16 { 65536u32 } else { c.audlen[ch].to_u32() }
+                            c.audleft[ch] = len * 2u32
+                            c.intreq = c.intreq | (INT_AUD0 << ch.to_u16())
+                        }
+                        let addr = c.audptr[ch] & chip_mask
+                        let raw = chip[addr.to_u64()]
+                        c.audsamp[ch] = if raw >= 128u8 { ((raw.to_i16()) - 256i16) } else { raw.to_i16() }
+                        c.audptr[ch] = (c.audptr[ch] + 1u32) & chip_mask
+                        c.audleft[ch] = c.audleft[ch] - 1u32
+                    }
+                    let vol = c.audvol[ch].to_i32()
+                    let s = c.audsamp[ch].to_i32() * vol
+                    if ch == 0u64 || ch == 3u64 { left = left + s } else { right = right + s }
+                }
+                ch = ch + 1u64
+            }
+            if left > 32767i32 { left = 32767i32 }
+            if left < -32768i32 { left = -32768i32 }
+            if right > 32767i32 { right = 32767i32 }
+            if right < -32768i32 { right = -32768i32 }
+            if c.audio_filter {
+                // One-pole ~3.3 kHz low-pass at 44100 Hz.
+                c.lp_l = c.lp_l + (((left - c.lp_l) * 82i32) / 256i32)
+                c.lp_r = c.lp_r + (((right - c.lp_r) * 82i32) / 256i32)
+                left = c.lp_l
+                right = c.lp_r
+            } else {
+                c.lp_l = left
+                c.lp_r = right
+            }
+            c.mix_buf[sample * 2u64] = left.to_i16()
+            c.mix_buf[sample * 2u64 + 1u64] = right.to_i16()
+            sample = sample + 1u64
+        }
+        line = line + 1u32
+    }
+    c.mix_buf.clone()
+}

@@ -1,6 +1,6 @@
 namespace sebday_amiga
 
-test "sebday_amiga SSR renders BloodBench canvas and mobile reader fallback" {
+test "sebday_amiga SSR renders Bloodbench canvas and mobile reader fallback" {
     let props = Props {
         posts: [
             PostDoc { title: "I love AI", url: "/2026/12/26-ai/", body: "Notes on coding with agents." },
@@ -19,9 +19,12 @@ test "sebday_amiga SSR renders BloodBench canvas and mobile reader fallback" {
     assert html.contains("data-bw-drop")
     assert html.contains("Touch / Mobile Reader")
     assert html.contains("/posts/")
+    assert overlay_title(MODE_BENCH) == "Bloodbench 0.1"
+    assert overlay_title(MODE_KICK) == "Bloodstart 0.1"
+    assert !s.emu_live
 }
 
-test "web desktop injects posts and personal icons into BloodBench" {
+test "web desktop injects posts and personal icons into Bloodbench" {
     let os = make_os(
         [PostDoc { title: "Palettes", url: "/2026/11/02-palettes/", body: "Gradient palettes." }],
         "Sebastien Day",
@@ -114,4 +117,66 @@ test "web desktop injects posts and personal icons into BloodBench" {
     let (x1, y1) = map_ptr(st, 1.0f32, 1.0f32)
     assert x0 == 0i32 && y0 == 0i32
     assert x1 == 639i32 && y1 == 255i32
+}
+
+test "Bloodstart ADF insert is writable and mounts DF0 into Bloodbench" {
+    let os = make_os([], "Sebastien Day")
+    os.skip_boot()
+    let emu = amiga_core.Amiga.new_bloodstart()
+    let adf = Vec.filled<u8>(ADF_BYTES, 0u8)
+    assert emu.insert_adf(0u64, move adf, false)
+    assert emu.bus.floppy.drive[0u64].inserted
+    assert !emu.bus.floppy.drive[0u64].wprot
+    mount_df0_into_os(mut os, mut emu)
+    let found_df0 = false
+    for i in 0u64..os.vfs.entries.len() {
+        if os.vfs.entries[i].volume == "DF0:" {
+            found_df0 = true
+        }
+    }
+    assert found_df0
+    let found_icon = false
+    for i in 0u64..os.icons.len() {
+        if os.icons[i].label == "DF0" && os.icons[i].volume == "DF0:" {
+            found_icon = true
+        }
+        if os.icons[i].label == "About Seb" { assert os.icons[i].app_id == APP_WEB_ABOUT }
+    }
+    assert found_icon
+}
+
+test "StopA1200 ejects DF0 and returns to Bloodbench" {
+    let os = make_os([], "Sebastien Day")
+    os.skip_boot()
+    let emu = amiga_core.Amiga.new_bloodstart()
+    let adf = Vec.filled<u8>(ADF_BYTES, 0u8)
+    assert emu.insert_adf(0u64, move adf, false)
+    mount_df0_into_os(mut os, mut emu)
+    let s = State {
+        os_handle: match std.hot.try_box_new(move os) { .Ok(h) => h, .Err(_) => 0u64 },
+        emu_handle: match std.hot.try_box_new(move emu) { .Ok(h) => h, .Err(_) => 0u64 },
+        emu_live: true,
+        active_title: "Deluxe Galaga",
+        mode: MODE_KICK,
+    }
+    assert s.os_handle != 0u64
+    assert s.emu_handle != 0u64
+    stop_a1200(mut s)
+    assert !s.emu_live
+    assert s.mode == MODE_BENCH
+    assert s.active_title == "Bloodstart 0.1"
+    let .Some(os2) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else {
+        assert false
+        return
+    }
+    let still_df0 = false
+    for i in 0u64..os2.vfs.entries.len() {
+        if os2.vfs.entries[i].volume == "DF0:" { still_df0 = true }
+    }
+    assert !still_df0
+    let .Some(emu2) = std.hot.try_box_take<amiga_core.Amiga>(s.emu_handle) else {
+        assert false
+        return
+    }
+    assert !emu2.bus.floppy.drive[0u64].inserted
 }

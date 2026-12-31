@@ -2,7 +2,7 @@ namespace ssg
 
 pub const SITE_URL: str = "https://sebday.dev"
 pub const SITE_TITLE: str = "Sebastien Day"
-pub const SITE_DESC: str = "Amiga A1200 BloodBench in Blood WASM and notes on code, Linux, hardware, and sheds."
+pub const SITE_DESC: str = "Amiga A1200 Bloodbench 0.1 in Blood WASM and notes on code, Linux, hardware, and sheds."
 pub const SITE_AUTHOR: str = "Sebastien Day"
 
 pub struct Post {

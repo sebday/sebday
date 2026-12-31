@@ -145,7 +145,7 @@ priv fn scsi_do_cmd(mut bus: Bus, cmd: u32) -> u8 {
 }
 
 @overflow(wrap)
-priv fn scsi_finish(mut bus: Bus, req: u32) {
+pub fn scsi_finish(mut bus: Bus, req: u32) {
     let flags = bus.read8(req + IO_FLAGS)
     if (flags & IOF_QUICK) != 0u8 {
         bus.write8(req + LN_TYPE, NT_REPLYMSG)
@@ -212,23 +212,8 @@ pub fn scsi_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
 }
 
 @overflow(wrap)
-pub fn input_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
-    if req == 0u32 { return }
-    bus.write8(req + IO_ERROR, 0u8)
-    bus.write32(req + IO_ACTUAL, 0u32)
-    cpu.d[0u64] = 0u32
-    scsi_finish(mut bus, req)
-}
-
-@overflow(wrap)
 pub fn scsi_beginio(mut cpu: Cpu, mut bus: Bus) -> u32 {
     scsi_execute(mut cpu, mut bus, cpu.a[1u64])
-    16u32
-}
-
-@overflow(wrap)
-pub fn input_beginio(mut cpu: Cpu, mut bus: Bus) -> u32 {
-    input_execute(mut cpu, mut bus, cpu.a[1u64])
     16u32
 }
 

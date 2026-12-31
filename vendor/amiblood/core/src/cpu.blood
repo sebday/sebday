@@ -66,6 +66,10 @@ pub struct Cpu {
     pub trace_pcs: bool
     pub pc_ring: [u32; 32]
     pub pc_ring_i: u64
+    pub break_armed: bool
+    pub break_pc: u32
+    pub break_hit: bool
+    pub break_skip: bool
 }
 
 pub fn Cpu.new() -> Cpu {
@@ -106,6 +110,10 @@ pub fn Cpu.new() -> Cpu {
         trace_pcs: false,
         pc_ring: [0u32; 32],
         pc_ring_i: 0u64,
+        break_armed: false,
+        break_pc: 0u32,
+        break_hit: false,
+        break_skip: false,
     }
 }
 
@@ -295,10 +303,8 @@ pub fn Cpu.exception(mut c: Cpu, mut bus: Bus, vector: u32, new_ipl: Option<u8>)
     // Autovector interrupts 24-31 skip debug logging and the extra bus peeks.
     let log_priv = (vector < 24u32 || vector > 31u32) && c.exc_vec.len() < 40u64
     if vector < 24u32 || vector > 31u32 {
-        if c.last_exc == 0u32 {
-            c.last_exc = vector
-            c.last_exc_pc = c.pc
-        }
+        c.last_exc = vector
+        c.last_exc_pc = c.pc
         if vector == 5u32 && c.last_illegal_pc == 0u32 {
             c.last_illegal_op = old_sr
             c.last_illegal_pc = c.pc
@@ -1071,6 +1077,11 @@ pub fn Cpu.step(mut c: Cpu, mut bus: Bus) -> u32 {
 
     let op_pc = c.pc
     c.note_pc(op_pc)
+    if c.break_armed && !c.break_skip && op_pc == c.break_pc {
+        c.break_hit = true
+        return 0u32
+    }
+    c.break_skip = false
     let op = c.fetch16(mut bus)
     c.insn_count = c.insn_count + 1u64
     let grp = (op >> 12u16) & 0x0Fu16
@@ -1818,11 +1829,11 @@ pub fn Cpu.step(mut c: Cpu, mut bus: Bus) -> u32 {
         },
 
         // ============================================================
-        // Group 10 (0xA): Line-A Emulator Exception (or BloodKick ROM trap)
+        // Group 10 (0xA): Line-A Emulator Exception (or Bloodstart ROM trap)
         // ============================================================
         10u16 => {
-            if bus.bloodkick && op_pc >= 0x00F80000u32 && op_pc < 0x01000000u32 {
-                cyc = bloodkick_trap(op & 0x0FFFu16, mut c, mut bus)
+            if bus.bloodstart && op_pc >= 0x00F80000u32 && op_pc < 0x01000000u32 {
+                cyc = bloodstart_trap(op & 0x0FFFu16, mut c, mut bus)
             } else {
                 c.pc = op_pc
                 c.exception(mut bus, 10u32, .None)

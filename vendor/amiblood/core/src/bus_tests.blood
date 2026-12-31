@@ -55,3 +55,57 @@ test "trapdoor fast ram autoconfig reports 8 mb" {
     bus.write32(0x00200000u32, 0x0BADF00Du32)
     assert bus.read32(0x00200000u32) == 0x0BADF00Du32
 }
+
+test "peek8 reads physical chip ram while overlay is set" {
+    let rom = Vec.filled<u8>(16u64, 0x11u8)
+    let bus = Bus.new(move rom)
+    bus.chip[0u64] = 0xABu8
+    bus.chip[1u64] = 0xCDu8
+    assert bus.cia_a.ovl()
+    assert bus.read8(0u32) == 0x11u8
+    assert bus.peek8(0u32) == 0xABu8
+    assert bus.peek8(1u32) == 0xCDu8
+}
+
+test "peek8 does not clear cia icr or clock gayle id" {
+    let bus = ram_bus()
+    bus.cia_a.icr_data = 0x81u8
+    let icr = bus.peek8(0xBFED01u32)
+    assert icr == 0x81u8
+    assert bus.cia_a.icr_data == 0x81u8
+    let before = bus.gayle_id_cnt
+    let _ = bus.peek8(0xDE1000u32)
+    assert bus.gayle_id_cnt == before
+    let _ = bus.read8(0xDE1000u32)
+    assert bus.gayle_id_cnt == before + 1u32
+}
+
+test "find bytes scans chip ram and stops at 16 hits" {
+    let bus = ram_bus()
+    bus.write8(0x100u32, 0x4Eu8)
+    bus.write8(0x101u32, 0x75u8)
+    bus.write8(0x200u32, 0x4Eu8)
+    bus.write8(0x201u32, 0x75u8)
+    let needle = Vec.new<u8>()
+    needle.push(0x4Eu8)
+    needle.push(0x75u8)
+    let hits = bus.find_bytes(0x100u32, 0x110u32, needle.view_of())
+    assert hits.len() == 2u64
+    assert hits[0u64] == 0x100u32
+    assert hits[1u64] == 0x200u32
+}
+
+test "write watch hits on overlapping stores and ignores peeks" {
+    let bus = ram_bus()
+    assert bus.watch_add(0x300u32, 2u32)
+    bus.write8(0x2FFu32, 0x11u8)
+    assert !bus.watch_hit
+    let _ = bus.peek8(0x300u32)
+    assert !bus.watch_hit
+    bus.write16(0x300u32, 0xABCDu16)
+    assert bus.watch_hit
+    assert bus.watch_hit_addr == 0x300u32
+    bus.watch_hit = false
+    bus.write32(0x2FEu32, 0x01020304u32)
+    assert bus.watch_hit
+}

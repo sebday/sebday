@@ -1,6 +1,6 @@
 namespace amiga_core
 
-// Clean-room planar BitMap / RastPort drawing for BloodKick graphics.library.
+// Clean-room planar BitMap / RastPort drawing for Bloodstart graphics.library.
 // Public NDK 3.1 graphics/gfx.h and graphics/rastport.h layouts only.
 
 pub const BM_BYTESPERROW: u32 = 0u32
@@ -22,6 +22,7 @@ pub const RP_LINEPTRN: u32 = 34u32
 pub const RP_CPX: u32 = 36u32
 pub const RP_CPY: u32 = 38u32
 pub const RP_FONT: u32 = 52u32
+pub const RP_ALGOSTYLE: u32 = 56u32
 pub const RP_TXHEIGHT: u32 = 58u32
 pub const RP_TXWIDTH: u32 = 60u32
 pub const RP_TXBASELINE: u32 = 62u32
@@ -145,33 +146,77 @@ pub fn bm_put_pixel(mut bus: Bus, bm: u32, x: i32, y: i32, pen: u32, drmd: u8, m
 }
 
 @overflow(wrap)
+pub fn rp_layer_bounds(mut bus: Bus, rp: u32) -> (bool, i32, i32, i32, i32) {
+    if rp == 0u32 || bus.bk.wb_host { return (false, 0i32, 0i32, 0i32, 0i32) }
+    let layer = bus.read32(rp + RP_LAYER)
+    if layer == 0u32 { return (false, 0i32, 0i32, 0i32, 0i32) }
+    let x0 = gfx_rword(mut bus, layer + LY_BOUNDS)
+    let y0 = gfx_rword(mut bus, layer + LY_BOUNDS + 2u32)
+    let x1 = gfx_rword(mut bus, layer + LY_BOUNDS + 4u32)
+    let y1 = gfx_rword(mut bus, layer + LY_BOUNDS + 6u32)
+    (true, x0, y0, x1, y1)
+}
+
+@overflow(wrap)
+pub fn rp_occluded(mut bus: Bus, rp: u32, px: i32, py: i32) -> bool {
+    if rp == 0u32 || bus.bk.wb_host { return false }
+    let layer = bus.read32(rp + RP_LAYER)
+    if layer == 0u32 { return false }
+    let f = bus.read32(layer + LY_FRONT)
+    let steps = 0u32
+    while f != 0u32 && steps < 32u32 {
+        let fx0 = gfx_rword(mut bus, f + LY_BOUNDS)
+        let fy0 = gfx_rword(mut bus, f + LY_BOUNDS + 2u32)
+        let fx1 = gfx_rword(mut bus, f + LY_BOUNDS + 4u32)
+        let fy1 = gfx_rword(mut bus, f + LY_BOUNDS + 6u32)
+        if px >= fx0 && px <= fx1 && py >= fy0 && py <= fy1 {
+            return true
+        }
+        f = bus.read32(f + LY_FRONT)
+        steps += 1u32
+    }
+    false
+}
+
+@overflow(wrap)
 pub fn rp_write_pixel(mut bus: Bus, rp: u32, x: i32, y: i32) -> i32 {
     let bm = rp_bitmap(mut bus, rp)
     if bm == 0u32 { return -1i32 }
+    let lb = rp_layer_bounds(mut bus, rp)
+    let px = x + lb.1
+    let py = y + lb.2
+    if lb.0 && (px < lb.1 || py < lb.2 || px > lb.3 || py > lb.4) { return 0i32 }
+    if rp_occluded(mut bus, rp, px, py) { return 0i32 }
     let fg = bus.read8(rp + RP_FGPEN).to_u32()
     let drmd = bus.read8(rp + RP_DRAWMODE)
     let mask = bus.read8(rp + RP_MASK)
-    bm_put_pixel(mut bus, bm, x, y, fg, drmd, mask)
+    bm_put_pixel(mut bus, bm, px, py, fg, drmd, mask)
     0i32
 }
 
 @overflow(wrap)
 pub fn rp_read_pixel(mut bus: Bus, rp: u32, x: i32, y: i32) -> i32 {
-    bm_get_pixel(mut bus, rp_bitmap(mut bus, rp), x, y)
+    let lb = rp_layer_bounds(mut bus, rp)
+    bm_get_pixel(mut bus, rp_bitmap(mut bus, rp), x + lb.1, y + lb.2)
 }
 
 @overflow(wrap)
 pub fn rp_set_rast(mut bus: Bus, rp: u32, pen: u32) {
     let bm = rp_bitmap(mut bus, rp)
     if bm == 0u32 { return }
-    let w = bm_width(mut bus, bm).to_i32()
-    let h = bm_rows(mut bus, bm).to_i32()
+    let lb = rp_layer_bounds(mut bus, rp)
+    let x0 = if lb.0 { lb.1 } else { 0i32 }
+    let y0 = if lb.0 { lb.2 } else { 0i32 }
+    let x1 = if lb.0 { lb.3 } else { bm_width(mut bus, bm).to_i32() - 1i32 }
+    let y1 = if lb.0 { lb.4 } else { bm_rows(mut bus, bm).to_i32() - 1i32 }
     let mask = bus.read8(rp + RP_MASK)
-    let y = 0i32
-    while y < h {
-        let x = 0i32
-        while x < w {
-            bm_put_pixel(mut bus, bm, x, y, pen, JAM2, mask)
+    let y = y0
+    while y <= y1 {
+        let x = x0
+        while x <= x1 {
+            if !rp_occluded(mut bus, rp, x, y) {
+                bm_put_pixel(mut bus, bm, x, y, pen, JAM2, mask)
+            }
             x += 1i32
         }
         y += 1i32
@@ -182,10 +227,17 @@ pub fn rp_set_rast(mut bus: Bus, rp: u32, pen: u32) {
 pub fn rp_rect_fill(mut bus: Bus, rp: u32, x0: i32, y0: i32, x1: i32, y1: i32) {
     let bm = rp_bitmap(mut bus, rp)
     if bm == 0u32 { return }
-    let xa = if x0 < x1 { x0 } else { x1 }
-    let xb = if x0 < x1 { x1 } else { x0 }
-    let ya = if y0 < y1 { y0 } else { y1 }
-    let yb = if y0 < y1 { y1 } else { y0 }
+    let lb = rp_layer_bounds(mut bus, rp)
+    let xa = (if x0 < x1 { x0 } else { x1 }) + lb.1
+    let xb = (if x0 < x1 { x1 } else { x0 }) + lb.1
+    let ya = (if y0 < y1 { y0 } else { y1 }) + lb.2
+    let yb = (if y0 < y1 { y1 } else { y0 }) + lb.2
+    if lb.0 {
+        if xa < lb.1 { xa = lb.1 }
+        if xb > lb.3 { xb = lb.3 }
+        if ya < lb.2 { ya = lb.2 }
+        if yb > lb.4 { yb = lb.4 }
+    }
     let fg = bus.read8(rp + RP_FGPEN).to_u32()
     let bg = bus.read8(rp + RP_BGPEN).to_u32()
     let drmd = bus.read8(rp + RP_DRAWMODE)
@@ -195,13 +247,15 @@ pub fn rp_rect_fill(mut bus: Bus, rp: u32, x0: i32, y0: i32, x1: i32, y1: i32) {
     while y <= yb {
         let x = xa
         while x <= xb {
-            if (drmd & COMPLEMENT) != 0u8 {
-                let cur = bm_get_pixel(mut bus, bm, x, y)
-                if cur >= 0i32 {
-                    bm_put_pixel(mut bus, bm, x, y, (cur.to_u32() ^ 0xFFu32), JAM2, mask)
+            if !rp_occluded(mut bus, rp, x, y) {
+                if (drmd & COMPLEMENT) != 0u8 {
+                    let cur = bm_get_pixel(mut bus, bm, x, y)
+                    if cur >= 0i32 {
+                        bm_put_pixel(mut bus, bm, x, y, (cur.to_u32() ^ 0xFFu32), JAM2, mask)
+                    }
+                } else {
+                    bm_put_pixel(mut bus, bm, x, y, pen, JAM2, mask)
                 }
-            } else {
-                bm_put_pixel(mut bus, bm, x, y, pen, JAM2, mask)
             }
             x += 1i32
         }
@@ -296,32 +350,48 @@ pub fn glyph_index(font: u32, mut bus: Bus, ch: u8) -> u32 {
 pub fn rp_scroll_raster(mut bus: Bus, rp: u32, dx: i32, dy: i32, xmin: i32, ymin: i32, xmax: i32, ymax: i32) {
     let bm = rp_bitmap(mut bus, rp)
     if bm == 0u32 { return }
-    if xmin > xmax || ymin > ymax { return }
+    let lb = rp_layer_bounds(mut bus, rp)
+    let x0 = xmin + lb.1
+    let y0 = ymin + lb.2
+    let x1 = xmax + lb.1
+    let y1 = ymax + lb.2
+    if lb.0 {
+        if x0 < lb.1 { x0 = lb.1 }
+        if y0 < lb.2 { y0 = lb.2 }
+        if x1 > lb.3 { x1 = lb.3 }
+        if y1 > lb.4 { y1 = lb.4 }
+    }
+    if x0 > x1 || y0 > y1 { return }
+    let mask = bus.read8(rp + RP_MASK)
     if dy != 0i32 {
-        let y = if dy > 0i32 { ymin } else { ymax }
-        let yend = if dy > 0i32 { ymax + 1i32 } else { ymin - 1i32 }
+        let y = if dy > 0i32 { y0 } else { y1 }
+        let yend = if dy > 0i32 { y1 + 1i32 } else { y0 - 1i32 }
         let step = if dy > 0i32 { 1i32 } else { -1i32 }
         while y != yend {
             let sy = y + dy
-            let x = xmin
-            while x <= xmax {
-                let pen = if sy >= ymin && sy <= ymax { bm_get_pixel(mut bus, bm, x, sy) } else { 0i32 }
-                bm_put_pixel(mut bus, bm, x, y, if pen < 0i32 { 0u32 } else { pen.to_u32() }, JAM2, 0xFFu8)
+            let x = x0
+            while x <= x1 {
+                if !rp_occluded(mut bus, rp, x, y) {
+                    let pen = if sy >= y0 && sy <= y1 && !rp_occluded(mut bus, rp, x, sy) { bm_get_pixel(mut bus, bm, x, sy) } else { 0i32 }
+                    bm_put_pixel(mut bus, bm, x, y, if pen < 0i32 { 0u32 } else { pen.to_u32() }, JAM2, mask)
+                }
                 x += 1i32
             }
             y += step
         }
     }
     if dx != 0i32 {
-        let y = ymin
-        while y <= ymax {
-            let x = if dx > 0i32 { xmin } else { xmax }
-            let xend = if dx > 0i32 { xmax + 1i32 } else { xmin - 1i32 }
+        let y = y0
+        while y <= y1 {
+            let x = if dx > 0i32 { x0 } else { x1 }
+            let xend = if dx > 0i32 { x1 + 1i32 } else { x0 - 1i32 }
             let step = if dx > 0i32 { 1i32 } else { -1i32 }
             while x != xend {
                 let sx = x + dx
-                let pen = if sx >= xmin && sx <= xmax { bm_get_pixel(mut bus, bm, sx, y) } else { 0i32 }
-                bm_put_pixel(mut bus, bm, x, y, if pen < 0i32 { 0u32 } else { pen.to_u32() }, JAM2, 0xFFu8)
+                if !rp_occluded(mut bus, rp, x, y) {
+                    let pen = if sx >= x0 && sx <= x1 && !rp_occluded(mut bus, rp, sx, y) { bm_get_pixel(mut bus, bm, sx, y) } else { 0i32 }
+                    bm_put_pixel(mut bus, bm, x, y, if pen < 0i32 { 0u32 } else { pen.to_u32() }, JAM2, mask)
+                }
                 x += step
             }
             y += 1i32
@@ -330,10 +400,57 @@ pub fn rp_scroll_raster(mut bus: Bus, rp: u32, dx: i32, dy: i32, xmin: i32, ymin
 }
 
 @overflow(wrap)
+pub fn rp_blt_template(mut bus: Bus, src: u32, xsrc: i32, src_mod: i32, rp: u32, xdest: i32, ydest: i32, w: i32, h: i32) {
+    if src == 0u32 || rp == 0u32 || w <= 0i32 || h <= 0i32 { return }
+    let bm = rp_bitmap(mut bus, rp)
+    if bm == 0u32 { return }
+    let lb = rp_layer_bounds(mut bus, rp)
+    let fg = bus.read8(rp + RP_FGPEN).to_u32()
+    let bg = bus.read8(rp + RP_BGPEN).to_u32()
+    let drmd = bus.read8(rp + RP_DRAWMODE)
+    let mask = bus.read8(rp + RP_MASK)
+    let jam2 = (drmd & JAM2) != 0u8
+    let invers = (drmd & INVERSVID) != 0u8
+    let complement = (drmd & COMPLEMENT) != 0u8
+    let row = 0i32
+    while row < h {
+        let py = ydest + row + lb.2
+        if !lb.0 || (py >= lb.2 && py <= lb.4) {
+            let row_addr = (src.to_i32() + row * src_mod).to_u32()
+            let col = 0i32
+            while col < w {
+                let px = xdest + col + lb.1
+                if (!lb.0 || (px >= lb.1 && px <= lb.3)) && !rp_occluded(mut bus, rp, px, py) {
+                    let bitpos = (xsrc + col).to_u32()
+                    let byte = bus.read8(row_addr + (bitpos >> 3u32))
+                    let on = ((byte >> (7u32 - (bitpos & 7u32)).to_u8()) & 1u8) != 0u8
+                    let ink = if invers { !on } else { on }
+                    if complement {
+                        if ink {
+                            let cur = bm_get_pixel(mut bus, bm, px, py)
+                            if cur >= 0i32 {
+                                bm_put_pixel(mut bus, bm, px, py, cur.to_u32() ^ 0xFFu32, JAM2, mask)
+                            }
+                        }
+                    } else if ink {
+                        bm_put_pixel(mut bus, bm, px, py, fg, JAM2, mask)
+                    } else if jam2 {
+                        bm_put_pixel(mut bus, bm, px, py, bg, JAM2, mask)
+                    }
+                }
+                col += 1i32
+            }
+        }
+        row += 1i32
+    }
+}
+
+@overflow(wrap)
 pub fn rp_text(mut bus: Bus, rp: u32, str_addr: u32, count: u32) {
     if rp == 0u32 || str_addr == 0u32 || count == 0u32 { return }
     let bm = rp_bitmap(mut bus, rp)
     if bm == 0u32 { return }
+    let lb = rp_layer_bounds(mut bus, rp)
     let font = if bus.read32(rp + RP_FONT) != 0u32 { bus.read32(rp + RP_FONT) } else { gfx_install_topaz(mut bus) }
     let ysize = bus.read16(font + TF_YSIZE).to_u32()
     let baseline = bus.read16(font + TF_BASELINE).to_i32()
@@ -348,11 +465,11 @@ pub fn rp_text(mut bus: Bus, rp: u32, str_addr: u32, count: u32) {
     let jam2 = (drmd & JAM2) != 0u8
     let invers = (drmd & INVERSVID) != 0u8
     let complement = (drmd & COMPLEMENT) != 0u8
-    let cx = gfx_rword(mut bus, rp + RP_CPX)
     let cy = gfx_rword(mut bus, rp + RP_CPY)
     let top = cy - baseline
     let n = 0u32
     while n < count {
+        let cx = gfx_rword(mut bus, rp + RP_CPX)
         let ch = bus.read8(str_addr + n)
         let idx = glyph_index(font, mut bus, ch)
         let gw = if idx == 0xFFFFFFFFu32 { xsize } else { bus.read16(charloc + idx * 4u32 + 2u32).to_i32() }
@@ -365,8 +482,12 @@ pub fn rp_text(mut bus: Bus, rp: u32, str_addr: u32, count: u32) {
                 let byte = bus.read8(chardata + row * modulo + (bitpos >> 3u32))
                 let on = ((byte >> (7u32 - (bitpos & 7u32)).to_u8()) & 1u8) != 0u8
                 let ink = if invers { !on } else { on }
-                let px = cx + col
-                let py = top + row.to_i32()
+                let px = cx + col + lb.1
+                let py = top + row.to_i32() + lb.2
+                if (lb.0 && (px < lb.1 || py < lb.2 || px > lb.3 || py > lb.4)) || rp_occluded(mut bus, rp, px, py) {
+                    col += 1i32
+                    continue
+                }
                 if complement {
                     if ink {
                         let cur = bm_get_pixel(mut bus, bm, px, py)
@@ -410,12 +531,54 @@ pub fn rp_text_length(mut bus: Bus, rp: u32, str_addr: u32, count: u32) -> u32 {
 }
 
 @overflow(wrap)
+pub fn bm_blit_copy_rp(mut bus: Bus, src: u32, srp: u32, sx: i32, sy: i32, dst: u32, drp: u32, dx: i32, dy: i32, w: i32, h: i32, minterm: u8, mask: u8) {
+    if src == 0u32 || dst == 0u32 || w <= 0i32 || h <= 0i32 { return }
+    let rev_y = src == dst && dy > sy
+    let rev_x = src == dst && dy == sy && dx > sx
+    let yi = 0i32
+    while yi < h {
+        let y = if rev_y { h - 1i32 - yi } else { yi }
+        let xi = 0i32
+        while xi < w {
+            let x = if rev_x { w - 1i32 - xi } else { xi }
+            let dpx = dx + x
+            let dpy = dy + y
+            if !rp_occluded(mut bus, drp, dpx, dpy) {
+                let sp = if srp != 0u32 && rp_occluded(mut bus, srp, sx + x, sy + y) {
+                    0i32
+                } else {
+                    bm_get_pixel(mut bus, src, sx + x, sy + y)
+                }
+                if sp >= 0i32 {
+                    if minterm == 0xC0u8 || minterm == 0u8 {
+                        bm_put_pixel(mut bus, dst, dpx, dpy, sp.to_u32(), JAM2, mask)
+                    } else if minterm == 0x30u8 {
+                        let dp = bm_get_pixel(mut bus, dst, dpx, dpy)
+                        if dp >= 0i32 {
+                            bm_put_pixel(mut bus, dst, dpx, dpy, dp.to_u32() ^ sp.to_u32(), JAM2, mask)
+                        }
+                    } else {
+                        bm_put_pixel(mut bus, dst, dpx, dpy, sp.to_u32(), JAM2, mask)
+                    }
+                }
+            }
+            xi += 1i32
+        }
+        yi += 1i32
+    }
+}
+
+@overflow(wrap)
 pub fn bm_blit_copy(mut bus: Bus, src: u32, sx: i32, sy: i32, dst: u32, dx: i32, dy: i32, w: i32, h: i32, minterm: u8, mask: u8) {
     if src == 0u32 || dst == 0u32 || w <= 0i32 || h <= 0i32 { return }
-    let y = 0i32
-    while y < h {
-        let x = 0i32
-        while x < w {
+    let rev_y = src == dst && dy > sy
+    let rev_x = src == dst && dy == sy && dx > sx
+    let yi = 0i32
+    while yi < h {
+        let y = if rev_y { h - 1i32 - yi } else { yi }
+        let xi = 0i32
+        while xi < w {
+            let x = if rev_x { w - 1i32 - xi } else { xi }
             let sp = bm_get_pixel(mut bus, src, sx + x, sy + y)
             if sp >= 0i32 {
                 if minterm == 0xC0u8 || minterm == 0u8 {
@@ -429,9 +592,9 @@ pub fn bm_blit_copy(mut bus: Bus, src: u32, sx: i32, sy: i32, dst: u32, dx: i32,
                     bm_put_pixel(mut bus, dst, dx + x, dy + y, sp.to_u32(), JAM2, mask)
                 }
             }
-            x += 1i32
+            xi += 1i32
         }
-        y += 1i32
+        yi += 1i32
     }
 }
 

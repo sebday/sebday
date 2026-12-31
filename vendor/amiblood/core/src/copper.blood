@@ -1,0 +1,340 @@
+namespace amiga_core
+
+// Agnus Copper: WAIT/SKIP beam compares, mid-line MOVE replay, COPJMP lists.
+
+// Copper WAIT/SKIP beam compare. Vertical bits sit above horizontal, so a later
+// line satisfies the wait regardless of horizontal position.
+@overflow(wrap)
+fn copper_reached(v: u32, h: u32, wv: u32, wh: u32, vm: u32, hm: u32) -> bool {
+    let vb = (v & 0xFFu32) & vm
+    let vw = wv & vm
+    if vb > vw {
+        return true
+    }
+    if vb < vw {
+        return false
+    }
+    (h & hm) >= (wh & hm)
+}
+
+@overflow(wrap)
+fn copper_fb_x(h: u32) -> i32 {
+    // Copper HP is a colour clock. On the DIWSTRT scale, lores pixel ~= 2*h+4.
+    let lores = (h * 2u32 + 4u32).to_i32()
+    (lores - 0x81i32) * 2i32
+}
+
+fn Custom.copper_snapshot(mut c: Custom) {
+    let i = 0u64
+    while i < 32u64 {
+        c.snap_color_raw[i] = c.color_raw[i]
+        c.snap_color_argb[i] = c.color_argb[i]
+        i = i + 1u64
+    }
+    let p = 0u64
+    while p < 256u64 {
+        c.snap_aga_rgb[p] = c.aga_rgb[p]
+        p = p + 1u64
+    }
+    c.snap_bplcon0 = c.bplcon0
+    c.snap_bplcon1 = c.bplcon1
+    c.snap_bplcon2 = c.bplcon2
+    c.snap_bplcon3 = c.bplcon3
+    c.snap_bplcon4 = c.bplcon4
+    c.snap_bpl1mod = c.bpl1mod
+    c.snap_bpl2mod = c.bpl2mod
+    let bp = 0u64
+    while bp < 8u64 {
+        c.snap_bplpt[bp] = c.bplpt[bp]
+        bp = bp + 1u64
+    }
+    c.snap_diwstrt = c.diwstrt
+    c.snap_diwstop = c.diwstop
+    c.snap_ddfstrt = c.ddfstrt
+    c.snap_ddfstop = c.ddfstop
+    c.snap_diwhigh = c.diwhigh
+    c.snap_diwhigh_written = c.diwhigh_written
+    c.snap_fmode = c.fmode
+}
+
+fn Custom.copper_save_end(mut c: Custom) {
+    let i = 0u64
+    while i < 32u64 {
+        c.end_color_raw[i] = c.color_raw[i]
+        c.end_color_argb[i] = c.color_argb[i]
+        i = i + 1u64
+    }
+    let p = 0u64
+    while p < 256u64 {
+        c.end_aga_rgb[p] = c.aga_rgb[p]
+        p = p + 1u64
+    }
+    c.end_bplcon0 = c.bplcon0
+    c.end_bplcon1 = c.bplcon1
+    c.end_bplcon2 = c.bplcon2
+    c.end_bplcon3 = c.bplcon3
+    c.end_bplcon4 = c.bplcon4
+    c.end_bpl1mod = c.bpl1mod
+    c.end_bpl2mod = c.bpl2mod
+    c.end_diwstrt = c.diwstrt
+    c.end_diwstop = c.diwstop
+    c.end_ddfstrt = c.ddfstrt
+    c.end_ddfstop = c.ddfstop
+    c.end_diwhigh = c.diwhigh
+    c.end_diwhigh_written = c.diwhigh_written
+    c.end_fmode = c.fmode
+}
+
+fn Custom.copper_restore_snap(mut c: Custom) {
+    let i = 0u64
+    while i < 32u64 {
+        c.color_raw[i] = c.snap_color_raw[i]
+        c.color_argb[i] = c.snap_color_argb[i]
+        i = i + 1u64
+    }
+    let p = 0u64
+    while p < 256u64 {
+        c.aga_rgb[p] = c.snap_aga_rgb[p]
+        p = p + 1u64
+    }
+    c.bplcon0 = c.snap_bplcon0
+    c.bplcon1 = c.snap_bplcon1
+    c.bplcon2 = c.snap_bplcon2
+    c.bplcon3 = c.snap_bplcon3
+    c.bplcon4 = c.snap_bplcon4
+    c.bpl1mod = c.snap_bpl1mod
+    c.bpl2mod = c.snap_bpl2mod
+    let bp = 0u64
+    while bp < 8u64 {
+        c.bplpt[bp] = c.snap_bplpt[bp]
+        bp = bp + 1u64
+    }
+    c.diwstrt = c.snap_diwstrt
+    c.diwstop = c.snap_diwstop
+    c.ddfstrt = c.snap_ddfstrt
+    c.ddfstop = c.snap_ddfstop
+    c.diwhigh = c.snap_diwhigh
+    c.diwhigh_written = c.snap_diwhigh_written
+    c.fmode = c.snap_fmode
+}
+
+fn Custom.copper_restore_end(mut c: Custom) {
+    let i = 0u64
+    while i < 32u64 {
+        c.color_raw[i] = c.end_color_raw[i]
+        c.color_argb[i] = c.end_color_argb[i]
+        i = i + 1u64
+    }
+    let p = 0u64
+    while p < 256u64 {
+        c.aga_rgb[p] = c.end_aga_rgb[p]
+        p = p + 1u64
+    }
+    c.bplcon0 = c.end_bplcon0
+    c.bplcon1 = c.end_bplcon1
+    c.bplcon2 = c.end_bplcon2
+    c.bplcon3 = c.end_bplcon3
+    c.bplcon4 = c.end_bplcon4
+    c.bpl1mod = c.end_bpl1mod
+    c.bpl2mod = c.end_bpl2mod
+    c.diwstrt = c.end_diwstrt
+    c.diwstop = c.end_diwstop
+    c.ddfstrt = c.end_ddfstrt
+    c.ddfstop = c.end_ddfstop
+    c.diwhigh = c.end_diwhigh
+    c.diwhigh_written = c.end_diwhigh_written
+    c.fmode = c.end_fmode
+}
+
+fn Custom.copper_record(mut c: Custom, h: u32, reg: u16, val: u16) {
+    let x = copper_fb_x(h)
+    if c.cop_ev_n < 128u32 {
+        let n = c.cop_ev_n.to_u64()
+        c.cop_ev_x[n] = x
+        c.cop_ev_reg[n] = reg
+        c.cop_ev_val[n] = val
+        c.cop_ev_n = c.cop_ev_n + 1u32
+        if x > 0i32 && x < 640i32 {
+            c.cop_midline = true
+        }
+    }
+}
+
+// Step the Copper across the current scanline, honouring horizontal WAIT/SKIP.
+@overflow(wrap)
+pub fn Custom.run_copper_line(mut c: Custom, mut chip: Vec<u8>, chip_mask: u32) {
+    c.cop_midline = false
+    c.cop_ev_n = 0u32
+    if c.cop_stopped {
+        return
+    }
+    if (c.dmacon & (DMA_MASTER | DMA_COPPER)) != (DMA_MASTER | DMA_COPPER) {
+        return
+    }
+
+    c.copper_snapshot()
+    // Limit Copper instructions per scanline to prevent infinite loops on corrupt lists
+    let v_low = c.vpos & 0xFFu32
+    let beam_h = 0u32
+    let steps = 0u32
+    while steps < 512u32 {
+        steps = steps + 1u32
+        if c.cop_waiting {
+            let bfd_ok = c.cop_wait_bfd || !c.blt_busy
+            if bfd_ok && copper_reached(v_low, beam_h, c.cop_wait_v, c.cop_wait_h, c.cop_wait_vmask, c.cop_wait_hmask) {
+                c.cop_waiting = false
+                beam_h = beam_h + 4u32
+                if beam_h >= HPOS_MAX - 1u32 {
+                    c.copper_finish_line()
+                    return
+                }
+            } else {
+                let v_masked = v_low & c.cop_wait_vmask
+                let w_masked = c.cop_wait_v & c.cop_wait_vmask
+                if v_masked < w_masked {
+                    c.copper_finish_line()
+                    return
+                }
+                // Same line: advance the Copper beam to the horizontal compare point.
+                let next_h = beam_h + 1u32
+                let found = false
+                while next_h < HPOS_MAX {
+                    if copper_reached(v_low, next_h, c.cop_wait_v, c.cop_wait_h, c.cop_wait_vmask, c.cop_wait_hmask) {
+                        beam_h = next_h
+                        found = true
+                        break
+                    }
+                    next_h = next_h + 1u32
+                }
+                if !found {
+                    c.copper_finish_line()
+                    return
+                }
+                if bfd_ok {
+                    c.cop_waiting = false
+                    // Waking from WAIT (notably WAIT $FFDF at end of line 255) takes 4 colour clocks.
+                    // If that crosses the end of the line, the next instruction runs on vpos + 1.
+                    beam_h = beam_h + 4u32
+                    if beam_h >= HPOS_MAX - 1u32 {
+                        c.copper_finish_line()
+                        return
+                    }
+                } else {
+                    c.copper_finish_line()
+                    return
+                }
+            }
+        }
+
+        let ir1 = chip_r16(chip.view_of(), chip_mask, c.cop_pc)
+        let ir2 = chip_r16(chip.view_of(), chip_mask, c.cop_pc + 2u32)
+        c.cop_pc = (c.cop_pc + 4u32) & chip_mask
+
+        if (ir1 & 0x0001u16) == 0u16 {
+            // MOVE instruction: write ir2 to custom register (ir1 & 0x1FE)
+            let reg = ir1 & 0x01FEu16
+            let min_reg: u16 = if (c.copcon & 0x0002u16) != 0u16 { 0x0040u16 } else { 0x0080u16 }
+            if reg < min_reg {
+                // Illegal register stops Copper until next VBlank
+                c.cop_stopped = true
+                c.copper_finish_line()
+                return
+            }
+            c.write16(reg, ir2)
+            c.copper_record(beam_h, reg, ir2)
+            if c.blt_pending {
+                c.run_blitter(mut chip, chip_mask)
+            }
+        } else {
+            // WAIT (ir2 bit 0 == 0) or SKIP (ir2 bit 0 == 1)
+            if ir1 == 0xFFFFu16 && ir2 == 0xFFFEu16 {
+                // Standard end-of-copperlist sentinel
+                c.cop_stopped = true
+                c.copper_finish_line()
+                return
+            }
+            let wv = ((ir1 >> 8u16) & 0x00FFu16).to_u32()
+            let wh = (ir1 & 0x00FEu16).to_u32()
+            let vm = (((ir2 >> 8u16) & 0x007Fu16).to_u32()) | 0x80u32
+            let hm = (ir2 & 0x00FEu16).to_u32()
+            let is_skip = (ir2 & 0x0001u16) != 0u16
+            let bfd = (ir2 & 0x8000u16) != 0u16
+
+            if is_skip {
+                if copper_reached(v_low, beam_h, wv, wh, vm, hm) {
+                    // Skip next 4-byte Copper instruction
+                    c.cop_pc = (c.cop_pc + 4u32) & chip_mask
+                }
+            } else {
+                let reached = copper_reached(v_low, beam_h, wv, wh, vm, hm) && (bfd || !c.blt_busy)
+                if !reached {
+                    c.cop_waiting = true
+                    c.cop_wait_v = wv
+                    c.cop_wait_h = wh
+                    c.cop_wait_vmask = vm
+                    c.cop_wait_hmask = hm
+                    c.cop_wait_bfd = bfd
+                    let v_masked = v_low & vm
+                    let w_masked = wv & vm
+                    if v_masked < w_masked {
+                        c.copper_finish_line()
+                        return
+                    }
+                    // Horizontal wait on this line: keep stepping once the beam catches up.
+                }
+            }
+        }
+        // Copper MOVE/WAIT fetch costs four colour clocks (two memory cycles).
+        // Reaching the end of the scanline rolls the next instruction to vpos + 1.
+        beam_h = beam_h + 4u32
+        if beam_h >= HPOS_MAX - 1u32 {
+            c.copper_finish_line()
+            return
+        }
+    }
+    c.copper_finish_line()
+}
+
+fn Custom.copper_finish_line(mut c: Custom) {
+    if !c.cop_midline {
+        return
+    }
+    // Keep the end-of-line register file for the CPU. The renderer rewinds to
+    // the start-of-line snapshot and replays mid-line MOVEs at their beam x.
+    c.copper_save_end()
+}
+
+fn Custom.copper_apply_display(mut c: Custom, reg: u16, val: u16) {
+    let r = reg & 0x01FEu16
+    let colour = r >= 0x180u16 && r <= 0x1BEu16
+    let bplpt = r >= 0x0E0u16 && r <= 0x0FEu16
+    let display = colour || bplpt || r == 0x08Eu16 || r == 0x090u16 || r == 0x092u16 || r == 0x094u16
+        || r == 0x100u16 || r == 0x102u16 || r == 0x104u16 || r == 0x106u16 || r == 0x108u16
+        || r == 0x10Au16 || r == 0x10Cu16 || r == 0x1E4u16 || r == 0x1FCu16
+    if display {
+        c.write16(r, val)
+    }
+}
+
+@overflow(wrap)
+fn Custom.copper_apply_upto(mut c: Custom, x: i32, cursor: u32) -> u32 {
+    let i = cursor
+    while i < c.cop_ev_n {
+        if c.cop_ev_x[i.to_u64()] > x {
+            return i
+        }
+        c.copper_apply_display(c.cop_ev_reg[i.to_u64()], c.cop_ev_val[i.to_u64()])
+        i = i + 1u32
+    }
+    i
+}
+
+fn Custom.finish_copper_replay(mut c: Custom) {
+    if !c.cop_midline {
+        return
+    }
+    let _ = c.copper_apply_upto(639i32, 0u32)
+    c.copper_restore_end()
+    c.cop_midline = false
+    c.cop_ev_n = 0u32
+}

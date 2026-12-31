@@ -123,7 +123,7 @@ pub fn build_site(root: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
         ""
     }
 
-    // 4. Register Tier 2 Blood WASM pages (home BloodBench, 3D shed) + Tier 0 static routes (0 B JS)
+    // 4. Register Tier 2 Blood WASM pages (home Bloodbench 0.1, 3D shed) + Tier 0 static routes (0 B JS)
     site.add_html("/", render_home(posts.view_of(), about_md, css_url, amiga_wasm_url, gpu_js_url, audio_js_url, site.canonical("/")))
     site.add_html("/posts", render_posts_index(posts.view_of(), css_url, site.canonical("/posts/")))
     site.add_html("/about", render_about(css_url, site.canonical("/about/"), false))

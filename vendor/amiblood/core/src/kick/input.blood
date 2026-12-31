@@ -1,0 +1,302 @@
+namespace amiga_core
+
+// Clean-room input.device and gameport.device for Bloodstart 40.68.
+// Public NDK 3.1 devices/input.h, devices/gameport.h, and InputEvent layout.
+
+pub const IND_ADDHANDLER: u16 = 9u16
+pub const IND_REMHANDLER: u16 = 10u16
+pub const IND_WRITEEVENT: u16 = 11u16
+pub const GPD_READEVENT: u16 = 9u16
+pub const GPD_ASKCTYPE: u16 = 10u16
+pub const GPD_SETCTYPE: u16 = 11u16
+pub const GPD_ASKTRIGGER: u16 = 12u16
+pub const GPD_SETTRIGGER: u16 = 13u16
+pub const GPCT_MOUSE: u8 = 1u8
+pub const IECLASS_RAWKEY: u8 = 1u8
+pub const IECLASS_RAWMOUSE: u8 = 2u8
+pub const IECODE_LBUTTON: u16 = 0x68u16
+pub const IECODE_RBUTTON: u16 = 0x69u16
+pub const IECODE_UP_PREFIX: u16 = 0x80u16
+pub const INPUT_EVENT_SIZE: u32 = 22u32
+pub const INPUT_EVENT_MAX: u32 = 16u32
+
+@overflow(wrap)
+priv fn input_delta(now: u8, prev: u8) -> i32 {
+    let d = now.to_i32() - prev.to_i32()
+    if d > 127i32 { d - 256i32 } else if d < -127i32 { d + 256i32 } else { d }
+}
+
+@overflow(wrap)
+priv fn input_pri(mut bus: Bus, node: u32) -> i32 {
+    let b = bus.read8(node + LN_PRI)
+    if b >= 128u8 { b.to_i32() - 256i32 } else { b.to_i32() }
+}
+
+@overflow(wrap)
+priv fn input_ensure_events(mut bus: Bus) -> u32 {
+    if bus.bk.input_event_mem != 0u32 { return bus.bk.input_event_mem }
+    let mem = bk_alloc(mut bus, INPUT_EVENT_MAX * INPUT_EVENT_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+    bus.bk.input_event_mem = mem
+    mem
+}
+
+@overflow(wrap)
+priv fn input_write_event(mut bus: Bus, ev: u32, class: u8, code: u16, x: i32, y: i32) {
+    bus.write32(ev, 0u32)
+    bus.write8(ev + 4u32, class)
+    bus.write8(ev + 5u32, 0u8)
+    bus.write16(ev + 6u32, code)
+    bus.write16(ev + 8u32, 0u16)
+    bus.write16(ev + 10u32, (x.to_u32() & 0xFFFFu32).to_u16())
+    bus.write16(ev + 12u32, (y.to_u32() & 0xFFFFu32).to_u16())
+    bus.write32(ev + 14u32, bus.bk.vblank_count / 50u32)
+    bus.write32(ev + 18u32, (bus.bk.vblank_count % 50u32) * 20000u32)
+}
+
+@overflow(wrap)
+priv fn input_append_event(mut bus: Bus, class: u8, code: u16, x: i32, y: i32) -> bool {
+    let mem = input_ensure_events(mut bus)
+    if mem == 0u32 { return false }
+    let n = 0u32
+    let cur = bus.bk.input_events
+    let last = 0u32
+    while cur != 0u32 && n < INPUT_EVENT_MAX {
+        last = cur
+        cur = bus.read32(cur)
+        n += 1u32
+    }
+    if n >= INPUT_EVENT_MAX { return false }
+    let ev = mem + n * INPUT_EVENT_SIZE
+    input_write_event(mut bus, ev, class, code, x, y)
+    if last == 0u32 {
+        bus.bk.input_events = ev
+    } else {
+        bus.write32(last, ev)
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn input_joy_dirs(dat: u16) -> (i32, i32) {
+    let left = (dat & 0x0200u16) != 0u16
+    let right = (dat & 0x0002u16) != 0u16
+    let up = ((dat & 0x0100u16) != 0u16) != left
+    let down = ((dat & 0x0001u16) != 0u16) != right
+    let x = if left { 0i32 - 1i32 } else if right { 1i32 } else { 0i32 }
+    let y = if up { 0i32 - 1i32 } else if down { 1i32 } else { 0i32 }
+    (x, y)
+}
+
+@overflow(wrap)
+pub fn input_prepare_vblank(mut bus: Bus) {
+    bus.bk.input_events = 0u32
+    if bus.bk.input_handlers.len() == 0u64 {
+        bus.bk.input_pending = false
+        if bus.cia_a.input_keys.len() > 0u64 { bus.cia_a.input_keys.clear() }
+        return
+    }
+    let _ = input_ensure_events(mut bus)
+    let qlen = bus.cia_a.input_keys.len()
+    let ki = 0u64
+    while ki < qlen {
+        let raw = bus.cia_a.input_keys[ki]
+        ki += 1u64
+        let _ = input_append_event(mut bus, IECLASS_RAWKEY, raw.to_u16(), 0i32, 0i32)
+    }
+    if qlen > 0u64 { bus.cia_a.input_keys.clear() }
+    let mx = bus.custom.mouse_x
+    let my = bus.custom.mouse_y
+    let dx = input_delta(mx, bus.bk.input_last_mx)
+    let dy = input_delta(my, bus.bk.input_last_my)
+    bus.bk.input_last_mx = mx
+    bus.bk.input_last_my = my
+    if dx != 0i32 || dy != 0i32 {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, 0u16, dx, dy)
+    }
+    let lmb = bus.cia_a.fire0
+    if lmb && !bus.bk.input_lmb {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, IECODE_LBUTTON, 0i32, 0i32)
+    } else if !lmb && bus.bk.input_lmb {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, IECODE_LBUTTON | IECODE_UP_PREFIX, 0i32, 0i32)
+    }
+    bus.bk.input_lmb = lmb
+    let rmb = bus.custom.potgor_rmb
+    if rmb && !bus.bk.input_rmb {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, IECODE_RBUTTON, 0i32, 0i32)
+    } else if !rmb && bus.bk.input_rmb {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, IECODE_RBUTTON | IECODE_UP_PREFIX, 0i32, 0i32)
+    }
+    bus.bk.input_rmb = rmb
+    let joy = bus.custom.joy1_state
+    if joy != bus.bk.input_joy {
+        let dirs = input_joy_dirs(joy)
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, 0u16, dirs.0, dirs.1)
+        bus.bk.input_joy = joy
+    }
+    let fire1 = bus.cia_a.fire1
+    if fire1 && !bus.bk.input_fire1 {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, IECODE_LBUTTON, 0i32, 0i32)
+    } else if !fire1 && bus.bk.input_fire1 {
+        let _ = input_append_event(mut bus, IECLASS_RAWMOUSE, IECODE_LBUTTON | IECODE_UP_PREFIX, 0i32, 0i32)
+    }
+    bus.bk.input_fire1 = fire1
+    bus.bk.input_pending = true
+}
+
+@overflow(wrap)
+priv fn input_launch_current(mut cpu: Cpu, mut bus: Bus) -> bool {
+    let n = bus.bk.input_handlers.len()
+    while bus.bk.input_index.to_u64() < n {
+        let node = bus.bk.input_handlers[bus.bk.input_index.to_u64()]
+        bus.bk.input_index += 1u32
+        if node == 0u32 { continue }
+        let code = bus.read32(node + IS_CODE)
+        if code == 0u32 { continue }
+        cpu.a[7u64] = cpu.a[7u64] - 4u32
+        bus.write32(cpu.a[7u64], trap_stub_addr(TRAP_INPUT_DONE))
+        cpu.a[0u64] = bus.bk.input_events
+        cpu.a[1u64] = bus.read32(node + IS_DATA)
+        cpu.pc = code
+        return true
+    }
+    false
+}
+
+@overflow(wrap)
+pub fn input_begin_handlers(mut cpu: Cpu, mut bus: Bus) -> bool {
+    if !bus.bk.input_pending || bus.bk.input_active { return false }
+    if bus.bk.input_handlers.len() == 0u64 {
+        bus.bk.input_pending = false
+        return false
+    }
+    bus.bk.input_saved_d0 = cpu.d[0u64]
+    bus.bk.input_saved_d1 = cpu.d[1u64]
+    bus.bk.input_saved_a0 = cpu.a[0u64]
+    bus.bk.input_saved_a1 = cpu.a[1u64]
+    bus.bk.input_saved_a5 = cpu.a[5u64]
+    bus.bk.input_saved_a6 = cpu.a[6u64]
+    bus.bk.input_active = true
+    bus.bk.input_index = 0u32
+    if input_launch_current(mut cpu, mut bus) {
+        return true
+    }
+    bus.bk.input_active = false
+    bus.bk.input_pending = false
+    false
+}
+
+@overflow(wrap)
+priv fn input_finish_handlers(mut cpu: Cpu, mut bus: Bus) {
+    cpu.d[0u64] = bus.bk.input_saved_d0
+    cpu.d[1u64] = bus.bk.input_saved_d1
+    cpu.a[0u64] = bus.bk.input_saved_a0
+    cpu.a[1u64] = bus.bk.input_saved_a1
+    cpu.a[5u64] = bus.bk.input_saved_a5
+    cpu.a[6u64] = bus.bk.input_saved_a6
+    bus.bk.input_active = false
+    bus.bk.input_pending = false
+    cpu.pc = BK_RTE_STUB
+}
+
+@overflow(wrap)
+pub fn input_handler_done(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    if !bus.bk.input_active {
+        cpu.pc = BK_RTE_STUB
+        return 8u32
+    }
+    // Handlers return the remaining event chain in D0.
+    bus.bk.input_events = cpu.d[0u64]
+    if input_launch_current(mut cpu, mut bus) {
+        return 12u32
+    }
+    input_finish_handlers(mut cpu, mut bus)
+    12u32
+}
+
+@overflow(wrap)
+priv fn input_add_handler(mut bus: Bus, node: u32) {
+    if node == 0u32 { return }
+    let i = 0u64
+    while i < bus.bk.input_handlers.len() {
+        if bus.bk.input_handlers[i] == node { return }
+        i += 1u64
+    }
+    let want = input_pri(mut bus, node)
+    let out = Vec.new<u32>()
+    let placed = false
+    let j = 0u64
+    while j < bus.bk.input_handlers.len() {
+        let cur = bus.bk.input_handlers[j]
+        if !placed && want > input_pri(mut bus, cur) {
+            out.push(node)
+            placed = true
+        }
+        out.push(cur)
+        j += 1u64
+    }
+    if !placed { out.push(node) }
+    bus.bk.input_handlers = out
+}
+
+@overflow(wrap)
+priv fn input_rem_handler(mut bus: Bus, node: u32) {
+    if node == 0u32 { return }
+    let out = Vec.new<u32>()
+    let i = 0u64
+    while i < bus.bk.input_handlers.len() {
+        if bus.bk.input_handlers[i] != node {
+            out.push(bus.bk.input_handlers[i])
+        }
+        i += 1u64
+    }
+    bus.bk.input_handlers = out
+}
+
+@overflow(wrap)
+priv fn gameport_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
+    let cmd = bus.read16(req + IO_COMMAND)
+    bus.write8(req + IO_ERROR, 0u8)
+    cpu.d[0u64] = 0u32
+    if cmd == GPD_ASKCTYPE {
+        let data = bus.read32(req + IO_DATA)
+        if data != 0u32 { bus.write8(data, bus.bk.input_gp_type) }
+        bus.write32(req + IO_ACTUAL, 1u32)
+    } else if cmd == GPD_SETCTYPE {
+        let data = bus.read32(req + IO_DATA)
+        if data != 0u32 { bus.bk.input_gp_type = bus.read8(data) }
+        bus.write32(req + IO_ACTUAL, 1u32)
+    } else if cmd == GPD_READEVENT {
+        bus.write32(req + IO_ACTUAL, 0u32)
+    } else {
+        bus.write32(req + IO_ACTUAL, 0u32)
+    }
+    scsi_finish(mut bus, req)
+}
+
+@overflow(wrap)
+pub fn input_execute(mut cpu: Cpu, mut bus: Bus, req: u32) {
+    if req == 0u32 { return }
+    let device = bus.read32(req + IO_DEVICE)
+    if device == BK_GAMEPORT_DEV {
+        gameport_execute(mut cpu, mut bus, req)
+        return
+    }
+    let cmd = bus.read16(req + IO_COMMAND)
+    bus.write8(req + IO_ERROR, 0u8)
+    bus.write32(req + IO_ACTUAL, 0u32)
+    cpu.d[0u64] = 0u32
+    if device == BK_INPUT_DEV {
+        if cmd == IND_ADDHANDLER {
+            input_add_handler(mut bus, bus.read32(req + IO_DATA))
+        } else if cmd == IND_REMHANDLER {
+            input_rem_handler(mut bus, bus.read32(req + IO_DATA))
+        }
+    }
+    scsi_finish(mut bus, req)
+}
+
+@overflow(wrap)
+pub fn input_beginio(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    input_execute(mut cpu, mut bus, cpu.a[1u64])
+    16u32
+}

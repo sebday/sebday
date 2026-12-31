@@ -1,0 +1,249 @@
+namespace amiga_core
+
+// Clean-room exec.library RawDoFmt for Bloodstart 40.68.
+// Public autodoc: A0=format, A1=data stream, A2=PutChProc, A3=PutChData.
+// V36 returns the next data-stream pointer in D0. Default word size, 'l' for long.
+
+@overflow(wrap)
+priv fn raw_u16(mut bus: Bus, addr: u32) -> u32 {
+    bus.read16(addr).to_u32()
+}
+
+@overflow(wrap)
+priv fn raw_u32(mut bus: Bus, addr: u32) -> u32 {
+    bus.read32(addr)
+}
+
+@overflow(wrap)
+priv fn raw_cstr(mut bus: Bus, addr: u32, limit: u32) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    if addr == 0u32 { return out }
+    let n = 0u32
+    let cap = if limit == 0u32 { 256u32 } else { limit }
+    while n < cap {
+        let b = bus.read8(addr + n)
+        if b == 0u8 { break }
+        out.push(b)
+        n += 1u32
+    }
+    out
+}
+
+priv fn raw_digit(v: u32, hex: bool) -> u8 {
+    if v < 10u32 { return (48u32 + v).to_u8() }
+    if hex { return (87u32 + v).to_u8() }
+    48u8
+}
+
+@overflow(wrap)
+priv fn raw_push_num(mut out: Vec<u8>, value: u32, signed: bool, hex: bool, width: u32, zero: bool, left: bool) {
+    let neg = signed && (value & 0x80000000u32) != 0u32
+    let mag = if neg { (0u32 - value) } else { value }
+    let digits = Vec.new<u8>()
+    let base = if hex { 16u32 } else { 10u32 }
+    let n = mag
+    if n == 0u32 {
+        digits.push(48u8)
+    } else {
+        while n > 0u32 {
+            digits.push(raw_digit(n % base, hex))
+            n = n / base
+        }
+    }
+    let body = digits.len().to_u32() + (if neg { 1u32 } else { 0u32 })
+    let pad = if width > body { width - body } else { 0u32 }
+    if !left {
+        let p = 0u32
+        let fill = if zero && !neg { 48u8 } else { 32u8 }
+        while p < pad {
+            out.push(fill)
+            p += 1u32
+        }
+    }
+    if neg { out.push(45u8) }
+    let i = digits.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push(digits[i])
+    }
+    if left {
+        let p = 0u32
+        while p < pad {
+            out.push(32u8)
+            p += 1u32
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn raw_push_text(mut out: Vec<u8>, text: [u8], width: u32, left: bool) {
+    let n = text.len().to_u32()
+    let pad = if width > n { width - n } else { 0u32 }
+    if !left {
+        let p = 0u32
+        while p < pad {
+            out.push(32u8)
+            p += 1u32
+        }
+    }
+    let i = 0u64
+    while i < text.len() {
+        out.push(text[i])
+        i += 1u64
+    }
+    if left {
+        let p = 0u32
+        while p < pad {
+            out.push(32u8)
+            p += 1u32
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn raw_format(mut bus: Bus, fmt: u32, data0: u32) -> (Vec<u8>, u32) {
+    let out = Vec.new<u8>()
+    let data = data0
+    let at = fmt
+    let guard = 0u32
+    while guard < 512u32 {
+        let ch = bus.read8(at)
+        at += 1u32
+        if ch == 0u8 { break }
+        if ch != 37u8 {
+            out.push(ch)
+            guard += 1u32
+            continue
+        }
+        let spec = bus.read8(at)
+        if spec == 37u8 {
+            out.push(37u8)
+            at += 1u32
+            guard += 1u32
+            continue
+        }
+        let left = spec == 45u8
+        if left || spec == 43u8 || spec == 32u8 { at += 1u32 }
+        let zero = bus.read8(at) == 48u8
+        let width = 0u32
+        while bus.read8(at) >= 48u8 && bus.read8(at) <= 57u8 {
+            width = width * 10u32 + (bus.read8(at) - 48u8).to_u32()
+            at += 1u32
+        }
+        let limit = 0u32
+        if bus.read8(at) == 46u8 {
+            at += 1u32
+            while bus.read8(at) >= 48u8 && bus.read8(at) <= 57u8 {
+                limit = limit * 10u32 + (bus.read8(at) - 48u8).to_u32()
+                at += 1u32
+            }
+        }
+        let longv = bus.read8(at) == 108u8
+        if longv { at += 1u32 }
+        let kind = bus.read8(at)
+        at += 1u32
+        if kind == 115u8 || kind == 98u8 {
+            let ptr = raw_u32(mut bus, data)
+            data += 4u32
+            let text = if kind == 98u8 && ptr != 0u32 {
+                let bptr = ptr << 2u32
+                let n = bus.read8(bptr).to_u32()
+                let body = Vec.new<u8>()
+                let i = 0u32
+                let cap = if limit != 0u32 && limit < n { limit } else { n }
+                while i < cap {
+                    body.push(bus.read8(bptr + 1u32 + i))
+                    i += 1u32
+                }
+                body
+            } else {
+                raw_cstr(mut bus, ptr, limit)
+            }
+            raw_push_text(mut out, text.view_of(), width, left)
+        } else if kind == 99u8 {
+            let value = if longv { raw_u32(mut bus, data) } else { raw_u16(mut bus, data) }
+            data += if longv { 4u32 } else { 2u32 }
+            let one = Vec.new<u8>()
+            one.push((value & 0xFFu32).to_u8())
+            raw_push_text(mut out, one.view_of(), width, left)
+        } else if kind == 100u8 || kind == 117u8 || kind == 120u8 || kind == 88u8 {
+            let raw = if longv { raw_u32(mut bus, data) } else { raw_u16(mut bus, data) }
+            data += if longv { 4u32 } else { 2u32 }
+            let signed = kind == 100u8
+            let value = if signed && !longv && (raw & 0x8000u32) != 0u32 { raw | 0xFFFF0000u32 } else { raw }
+            raw_push_num(mut out, value, signed, kind == 120u8 || kind == 88u8, width, zero, left)
+        } else {
+            out.push(37u8)
+            out.push(kind)
+        }
+        guard += 1u32
+    }
+    (out, data)
+}
+
+@overflow(wrap)
+priv fn raw_emit_next(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    if bus.bk.raw_at < bus.bk.raw_out.len().to_u32() {
+        let ch = bus.bk.raw_out[bus.bk.raw_at.to_u64()]
+        bus.bk.raw_at += 1u32
+        cpu.d[0u64] = ch.to_u32()
+        if bus.bk.raw_at == 1u32 { cpu.a[3u64] = bus.bk.raw_data }
+        cpu.a[7u64] = cpu.a[7u64] - 4u32
+        bus.write32(cpu.a[7u64], trap_stub_addr(TRAP_RAWFMT_CONT))
+        cpu.pc = bus.bk.raw_put
+        return 12u32
+    }
+    // Final NUL callback, then return the next data-stream pointer.
+    if bus.bk.raw_at == bus.bk.raw_out.len().to_u32() {
+        bus.bk.raw_at += 1u32
+        cpu.d[0u64] = 0u32
+        cpu.a[7u64] = cpu.a[7u64] - 4u32
+        bus.write32(cpu.a[7u64], trap_stub_addr(TRAP_RAWFMT_CONT))
+        cpu.pc = bus.bk.raw_put
+        return 12u32
+    }
+    cpu.d[0u64] = bus.bk.raw_data
+    bus.bk.raw_active = false
+    8u32
+}
+
+@overflow(wrap)
+pub fn exec_rawdofmt(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let fmt = cpu.a[0u64]
+    let data = cpu.a[1u64]
+    let put = cpu.a[2u64]
+    let putdata = cpu.a[3u64]
+    let built = raw_format(mut bus, fmt, data)
+    if put == 0u32 {
+        let dest = putdata
+        let i = 0u64
+        while i < built.0.len() {
+            bus.write8(dest + i.to_u32(), built.0[i])
+            i += 1u64
+        }
+        bus.write8(dest + built.0.len().to_u32(), 0u8)
+        cpu.d[0u64] = built.1
+        return 24u32
+    }
+    bus.bk.raw_active = true
+    bus.bk.raw_put = put
+    bus.bk.raw_data = putdata
+    bus.bk.raw_next = built.1
+    bus.bk.raw_out = built.0
+    bus.bk.raw_at = 0u32
+    raw_emit_next(mut cpu, mut bus)
+}
+
+@overflow(wrap)
+pub fn rawfmt_cont(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    if !bus.bk.raw_active {
+        cpu.d[0u64] = 0u32
+        return 8u32
+    }
+    if bus.bk.raw_at <= bus.bk.raw_out.len().to_u32() {
+        return raw_emit_next(mut cpu, mut bus)
+    }
+    bus.bk.raw_active = false
+    cpu.d[0u64] = bus.bk.raw_next
+    8u32
+}

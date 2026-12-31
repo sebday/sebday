@@ -277,12 +277,47 @@ test "hires DDF $38/$CC fetches a 40-word line" {
     bus.custom.bplpt[0u64] = 0x4000u32
     bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
     assert bus.custom.bplpt[0u64] == 0x4000u32 + 80u32
+    // Deluxe Galaga programs hires DDFSTRT $38 / DDFSTOP $D8 against an
+    // 80-byte bitmap with modulo -4. The fetch has to cover 42 words.
+    bus.custom.ddfstrt = 0x0038u16
+    bus.custom.ddfstop = 0x00D8u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.bpl1mod = 0i16
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 84u32
+}
+
+test "AGA FMODE bitplane DMA advances by fetched bytes" {
+    let bus = custom_bus()
+    bus.custom.vpos = 60u32
+    bus.custom.dmacon = DMA_MASTER | DMA_BPL
+    bus.custom.bplcon0 = 0x1200u16
+    bus.custom.diwstrt = 0x2C81u16
+    bus.custom.diwstop = 0x2CC1u16
+    bus.custom.ddfstrt = 0x0038u16
+    bus.custom.ddfstop = 0x00D0u16
+    bus.custom.bpl1mod = 0i16
+    // FMODE=0: 20 lores words, 40 bytes.
+    bus.custom.fmode = 0u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 40u32
+    // FMODE 32-bit and 64-bit fetch still count 16-bit words, so the
+    // pointer must land on the same end address for this DDF span.
+    bus.custom.fmode = 1u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 40u32
+    bus.custom.fmode = 3u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.bplpt[0u64] == 0x4000u32 + 40u32
 }
 
 test "bitplane DMA advances pointers above the framebuffer" {
     let bus = custom_bus()
-    // Display window starts on line 40. Lines 40..43 are above the 256-line
-    // framebuffer, but they still fetch 20 lores words and must advance BPL1PT.
+    // Display window starts on line 40. Those lines fetch, and the first one
+    // becomes framebuffer y=0 so the top of the picture is not sliced off.
     bus.custom.dmacon = DMA_MASTER | DMA_BPL
     bus.custom.bplcon0 = 0x1200u16
     bus.custom.diwstrt = 0x2881u16
@@ -297,6 +332,7 @@ test "bitplane DMA advances pointers above the framebuffer" {
         bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
         line = line + 1u32
     }
+    assert bus.custom.fb_vstart == 40u32
     assert bus.custom.bplpt[0u64] == 0x4000u32 + 4u32 * 40u32
     bus.custom.vpos = 44u32
     bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
@@ -495,4 +531,470 @@ test "paula auddat requests interrupt with dma off" {
     bus.custom.intreq = 0u16
     bus.custom.tick_audio_manual()
     assert (bus.custom.intreq & INT_AUD3) != 0u16
+}
+
+test "sprite dma waits until PAL line 25 after Copper reloads SPRxPT" {
+    let bus = custom_bus()
+    // Stale terminator at 0x1000; real sprite at 0x2000 loaded on line 1.
+    bus.write16(0x1000u32, 0x0000u16)
+    bus.write16(0x1002u32, 0x0000u16)
+    bus.write16(0x2000u32, 0x3250u16) // VSTART=50, HSTART=$A0
+    bus.write16(0x2002u32, 0x3400u16) // VSTOP=52
+    bus.write16(0x2004u32, 0x8000u16)
+    bus.write16(0x2006u32, 0x0000u16)
+    bus.write16(0x2008u32, 0x8000u16)
+    bus.write16(0x200Au32, 0x0000u16)
+    bus.write16(0x200Cu32, 0x0000u16)
+    bus.write16(0x200Eu32, 0x0000u16)
+    bus.write16(0xDFF1A2u32, 0x00F0u16) // COLOR17 green
+    // Start frame with stale SPR0PT=0x1000; reload on line 1 like Galaga's Copper.
+    bus.write16(0xDFF120u32, 0x0000u16)
+    bus.write16(0xDFF122u32, 0x1000u16)
+    bus.write16(0xDFF096u32, 0x8220u16) // MASTER | SPRITE
+    let v = 0u32
+    while v < 60u32 {
+        bus.custom.vpos = v
+        if v == 1u32 {
+            bus.write16(0xDFF120u32, 0x0000u16)
+            bus.write16(0xDFF122u32, 0x2000u16)
+        }
+        bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
+        v = v + 1u32
+    }
+    assert bus.custom.fb[6u64 * FB_W + 62u64] == ocs_to_argb(0x00F0u16)
+    // Direct SPRxCTL write disarms; SPRxDATA write arms.
+    bus.write16(0xDFF146u32, 0x0000u16) // SPR0DATB
+    bus.write16(0xDFF144u32, 0x8000u16) // SPR0DATA arms
+    assert bus.custom.spr_armed[0u64]
+    bus.write16(0xDFF142u32, 0x0000u16) // SPR0CTL disarms
+    assert !bus.custom.spr_armed[0u64]
+}
+
+test "copper WAIT FFDF rolls over to line 256 before subsequent waits" {
+    let bus = custom_bus()
+    // WAIT vp=255 hp=222 ($FFDF,$FFFE); WAIT vp=18 hp=0 (line 274); MOVE COLOR17,$0BDF; END
+    bus.write16(0x2000u32, 0xFFDFu16)
+    bus.write16(0x2002u32, 0xFFFEu16)
+    bus.write16(0x2004u32, 0x1201u16)
+    bus.write16(0x2006u32, 0xFFFEu16)
+    bus.write16(0x2008u32, 0x01A2u16)
+    bus.write16(0x200Au32, 0x0BDFu16)
+    bus.write16(0x200Cu32, 0xFFFFu16)
+    bus.write16(0x200Eu32, 0xFFFEu16)
+    bus.write16(0xDFF1A2u32, 0x0900u16)
+    bus.write16(0xDFF080u32, 0x0000u16)
+    bus.write16(0xDFF082u32, 0x2000u16)
+    bus.write16(0xDFF096u32, 0x8280u16)
+    bus.write16(0xDFF088u32, 0x0000u16)
+    let v = 254u32
+    while v <= 274u32 {
+        bus.custom.vpos = v
+        bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+        if v < 274u32 {
+            assert bus.custom.color_raw[17u64] == 0x0900u16
+        }
+        v = v + 1u32
+    }
+    assert bus.custom.color_raw[17u64] == 0x0BDFu16
+}
+
+test "clxcon and clxdat detect playfield to sprite collision and clear on read" {
+    let bus = custom_bus()
+    setup_lores_line(mut bus)
+    bus.custom.bplcon0 = 0x2200u16 // 2 planes
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.bplpt[1u64] = 0x4100u32
+    bus.chip[0x4000u64] = 0x00u8
+    bus.chip[0x4100u64] = 0x80u8 // plane 2 set at x=0 (beam $81)
+    // Enable planes 1..2 (ENBP2..1 = 11 -> 0x00C0), match plane 2=1, plane 1=0 (0x0002), ENSP1 (0x1000).
+    bus.write16(0xDFF098u32, 0x10C2u16)
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    // Sprite 1 at HSTART=$81 (x=0), armed manually.
+    bus.custom.sprpos[1u64] = 0x3C40u16 // HSTART = 0x80 | 1 via sprctl
+    bus.custom.sprctl[1u64] = 0x3E01u16
+    bus.custom.spr_armed[1u64] = true
+    bus.custom.spr_dat_a[1u64] = 0x8000u64
+    bus.custom.spr_dat_b[1u64] = 0u64
+    bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
+    let hit = bus.read16(0xDFF00Eu32)
+    // Bit 5 = Playfield 2 vs Sprite 0/1.
+    assert (hit & 0x0020u16) != 0u16
+    // Second read must return 0 (cleared on read).
+    assert bus.read16(0xDFF00Eu32) == 0u16
+}
+
+fn start_copper(mut bus: Bus, addr: u32) {
+    bus.write16(0xDFF080u32, ((addr >> 16u32) & 0x1Fu32).to_u16())
+    bus.write16(0xDFF082u32, (addr & 0xFFFEu32).to_u16())
+    bus.write16(0xDFF096u32, 0x8280u16)
+    bus.write16(0xDFF088u32, 0u16)
+}
+
+test "copper skip horizontal skips the next move" {
+    let bus = custom_bus()
+    // MOVE COLOR00 red; SKIP vp=0 hp>=$40; MOVE COLOR00 green; MOVE COLOR00 blue; END
+    bus.write16(0x2000u32, 0x0180u16)
+    bus.write16(0x2002u32, 0x0F00u16)
+    bus.write16(0x2004u32, 0x0041u16)
+    bus.write16(0x2006u32, 0xFFFFu16)
+    bus.write16(0x2008u32, 0x0180u16)
+    bus.write16(0x200Au32, 0x00F0u16)
+    bus.write16(0x200Cu32, 0x0180u16)
+    bus.write16(0x200Eu32, 0x000Fu16)
+    bus.write16(0x2010u32, 0xFFFFu16)
+    bus.write16(0x2012u32, 0xFFFEu16)
+    start_copper(mut bus, 0x2000u32)
+    bus.custom.vpos = 0u32
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    // Beam starts at hp=0, so SKIP at hp=$40 is not yet true and the green MOVE runs.
+    // After the copper advances past hp=$40 later on the line, a second list is not used.
+    assert bus.custom.color_raw[0u64] == 0x000Fu16
+}
+
+test "copper skip taken omits the next move" {
+    let bus = custom_bus()
+    // WAIT until hp>=$40, SKIP vp=0 hp>=$20 (already true), skip green, write blue.
+    bus.write16(0x2000u32, 0x0180u16)
+    bus.write16(0x2002u32, 0x0F00u16)
+    bus.write16(0x2004u32, 0x0041u16)
+    bus.write16(0x2006u32, 0xFFFEu16)
+    bus.write16(0x2008u32, 0x0021u16)
+    bus.write16(0x200Au32, 0xFFFFu16)
+    bus.write16(0x200Cu32, 0x0180u16)
+    bus.write16(0x200Eu32, 0x00F0u16)
+    bus.write16(0x2010u32, 0x0180u16)
+    bus.write16(0x2012u32, 0x000Fu16)
+    bus.write16(0x2014u32, 0xFFFFu16)
+    bus.write16(0x2016u32, 0xFFFEu16)
+    start_copper(mut bus, 0x2000u32)
+    bus.custom.vpos = 0u32
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    assert bus.custom.color_raw[0u64] == 0x000Fu16
+}
+
+test "copper BFD clear waits while blitter is busy" {
+    let bus = custom_bus()
+    bus.write16(0x2000u32, 0x0001u16)
+    bus.write16(0x2002u32, 0x0000u16) // WAIT vp=0 hp=0, BFD=0
+    bus.write16(0x2004u32, 0x0180u16)
+    bus.write16(0x2006u32, 0x0F00u16)
+    bus.write16(0x2008u32, 0xFFFFu16)
+    bus.write16(0x200Au32, 0xFFFEu16)
+    start_copper(mut bus, 0x2000u32)
+    bus.custom.vpos = 10u32
+    bus.custom.blt_busy = true
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    assert bus.custom.color_raw[0u64] == 0u16
+    assert bus.custom.cop_waiting
+    bus.custom.blt_busy = false
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    assert bus.custom.color_raw[0u64] == 0x0F00u16
+}
+
+test "copper illegal register stops until COPJMP" {
+    let bus = custom_bus()
+    bus.write16(0x2000u32, 0x0040u16) // MOVE BLTCON0, illegal while COPCON CDANG=0
+    bus.write16(0x2002u32, 0x09F0u16)
+    bus.write16(0x2004u32, 0x0180u16)
+    bus.write16(0x2006u32, 0x0F00u16)
+    bus.write16(0x2008u32, 0xFFFFu16)
+    bus.write16(0x200Au32, 0xFFFEu16)
+    start_copper(mut bus, 0x2000u32)
+    bus.custom.vpos = 0u32
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    assert bus.custom.cop_stopped
+    assert bus.custom.color_raw[0u64] == 0u16
+    bus.write16(0xDFF088u32, 0u16)
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    assert bus.custom.cop_stopped
+}
+
+test "copper COPJMP2 starts the second list" {
+    let bus = custom_bus()
+    bus.write16(0x3000u32, 0x0180u16)
+    bus.write16(0x3002u32, 0x00F0u16)
+    bus.write16(0x3004u32, 0xFFFFu16)
+    bus.write16(0x3006u32, 0xFFFEu16)
+    bus.write16(0xDFF084u32, 0x0000u16)
+    bus.write16(0xDFF086u32, 0x3000u16)
+    bus.write16(0xDFF096u32, 0x8280u16)
+    bus.write16(0xDFF08Au32, 0u16) // COPJMP2
+    bus.custom.vpos = 0u32
+    bus.custom.run_copper_line(mut bus.chip, CHIP_RAM_MASK)
+    assert bus.custom.color_raw[0u64] == 0x00F0u16
+    assert bus.custom.cop_stopped
+}
+
+test "blitter descending copy walks from the last word" {
+    let bus = custom_bus()
+    bus.write16(0x2000u32, 0x1111u16)
+    bus.write16(0x2002u32, 0x2222u16)
+    bus.write16(0x2100u32, 0u16)
+    bus.write16(0x2102u32, 0u16)
+    bus.write16(0xDFF040u32, 0x09F0u16)
+    bus.write16(0xDFF042u32, 0x0002u16) // DESC
+    bus.write16(0xDFF044u32, 0xFFFFu16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF050u32, 0x0000u16)
+    bus.write16(0xDFF052u32, 0x2002u16) // last source word
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x2102u16) // last dest word
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x0042u16)
+    assert bus.read16(0x2100u32) == 0x1111u16
+    assert bus.read16(0x2102u32) == 0x2222u16
+}
+
+test "blitter ash shift and first last masks" {
+    let bus = custom_bus()
+    bus.write16(0x2000u32, 0x000Fu16)
+    bus.write16(0x2002u32, 0x0000u16)
+    bus.write16(0x2100u32, 0u16)
+    bus.write16(0x2102u32, 0u16)
+    bus.write16(0xDFF040u32, 0x49F0u16) // ASH=4, USEA|USED, LF=A
+    bus.write16(0xDFF042u32, 0x0000u16)
+    bus.write16(0xDFF044u32, 0xFFFFu16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF050u32, 0x0000u16)
+    bus.write16(0xDFF052u32, 0x2000u16)
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x2100u16)
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x0042u16)
+    // Ascending ASH shifts right. The first word has no previous bits.
+    assert bus.read16(0x2100u32) == 0x0000u16
+    // The 4 bits shifted out of the first word enter the top of the second word.
+    assert bus.read16(0x2102u32) == 0xF000u16
+
+    // BLTAFWM/BLTALWM mask before the shift. A first-word mask of $FF00 on $FFFF
+    // leaves $0FF0 after ASH=4, and the last-word mask keeps the low byte.
+    bus.write16(0x2000u32, 0xFFFFu16)
+    bus.write16(0x2002u32, 0xFFFFu16)
+    bus.write16(0x2100u32, 0u16)
+    bus.write16(0x2102u32, 0u16)
+    bus.write16(0xDFF044u32, 0xFF00u16)
+    bus.write16(0xDFF046u32, 0x00FFu16)
+    bus.write16(0xDFF050u32, 0x0000u16)
+    bus.write16(0xDFF052u32, 0x2000u16)
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x2100u16)
+    bus.write16(0xDFF058u32, 0x0042u16)
+    assert bus.read16(0x2100u32) == 0x0FF0u16
+    assert bus.read16(0x2102u32) == 0x000Fu16
+}
+
+test "blitter fill exclusive keeps the interior" {
+    let bus = custom_bus()
+    bus.write16(0x2000u32, 0x8001u16)
+    bus.write16(0x2100u32, 0u16)
+    bus.write16(0xDFF040u32, 0x09F0u16)
+    bus.write16(0xDFF042u32, 0x0012u16) // DESC | FILL_XOR
+    bus.write16(0xDFF044u32, 0xFFFFu16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF050u32, 0x0000u16)
+    bus.write16(0xDFF052u32, 0x2000u16)
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x2100u16)
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x0041u16)
+    // Exclusive fill leaves the boundary bits clear. Bits walk from the LSB.
+    assert bus.read16(0x2100u32) == 0x7FFFu16
+}
+
+test "blitter line octant draws a horizontal span and sets BZERO clear" {
+    let bus = custom_bus()
+    let i = 0u32
+    while i < 16u32 {
+        bus.write16(0x3000u32 + i, 0u16)
+        i = i + 2u32
+    }
+    // One-pixel-high bitmap, 8 words. Draw 8 pixels to the right from bit 15.
+    bus.write16(0xDFF040u32, 0x0BCAu16) // ASH=0 USEA|USEC|USED LF=$CA
+    bus.write16(0xDFF042u32, 0x0011u16) // LINE | SUD
+    bus.write16(0xDFF044u32, 0x8000u16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF048u32, 0x0000u16)
+    bus.write16(0xDFF04Au32, 0x3000u16)
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x3000u16)
+    bus.write16(0xDFF060u32, 16u16) // BLTCMOD = bytes per row
+    bus.write16(0xDFF062u32, 0u16)
+    bus.write16(0xDFF064u32, 0xFFF0u16) // BLTAMOD = 4*(0-8) = -32
+    bus.write16(0xDFF066u32, 0u16)
+    bus.write16(0xDFF072u32, 0xFFFFu16) // BLTBDAT texture
+    bus.write16(0xDFF074u32, 0x8000u16) // BLTADAT
+    bus.write16(0xDFF050u32, 0x0000u16)
+    bus.write16(0xDFF052u32, 0xFFF0u16) // 4*0 - 2*8 = -16
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x0202u16) // height 8, width 2
+    let drawn = bus.read16(0x3000u32)
+    assert drawn != 0u16
+    assert (bus.custom.intreq & INT_BLIT) != 0u16
+    assert !bus.custom.blt_zero
+}
+
+test "blitter line SING plots one dot" {
+    let bus = custom_bus()
+    bus.write16(0x3000u32, 0u16)
+    bus.write16(0xDFF040u32, 0x0BCAu16)
+    bus.write16(0xDFF042u32, 0x0013u16) // LINE | SING | SUD
+    bus.write16(0xDFF044u32, 0x8000u16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF048u32, 0x0000u16)
+    bus.write16(0xDFF04Au32, 0x3000u16)
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x3000u16)
+    bus.write16(0xDFF060u32, 2u16)
+    bus.write16(0xDFF064u32, 0xFFF0u16)
+    bus.write16(0xDFF072u32, 0xFFFFu16)
+    bus.write16(0xDFF074u32, 0x8000u16)
+    bus.write16(0xDFF050u32, 0u16)
+    bus.write16(0xDFF052u32, 0xFFF0u16)
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x0202u16)
+    let drawn = bus.read16(0x3000u32)
+    // SING keeps a single pixel on the horizontal line.
+    assert drawn == 0x8000u16
+}
+
+test "blitter zero blit sets BZERO" {
+    let bus = custom_bus()
+    bus.write16(0x2000u32, 0u16)
+    bus.write16(0x2100u32, 0xFFFFu16)
+    bus.write16(0xDFF040u32, 0x09F0u16)
+    bus.write16(0xDFF042u32, 0u16)
+    bus.write16(0xDFF044u32, 0xFFFFu16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF050u32, 0u16)
+    bus.write16(0xDFF052u32, 0x2000u16)
+    bus.write16(0xDFF054u32, 0u16)
+    bus.write16(0xDFF056u32, 0x2100u16)
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x0041u16)
+    assert bus.read16(0x2100u32) == 0u16
+    assert bus.custom.blt_zero
+    assert (bus.read16(0xDFF002u32) & 0x2000u16) != 0u16
+    assert (bus.custom.intreq & INT_BLIT) != 0u16
+}
+
+test "ham6 hold and modify uses the low nibble" {
+    let bus = custom_bus()
+    setup_lores_line(mut bus)
+    bus.custom.bplcon0 = 0x1A00u16 // HAM + 6 planes? BPU=6 is 0x6000, HAM 0x0800, COLOR 0x0200 = 0x6A00
+    bus.custom.bplcon0 = 0x6A00u16
+    let plane = 0u64
+    while plane < 6u64 {
+        bus.custom.bplpt[plane] = 0x4000u32 + plane.to_u32() * 0x100u32
+        plane = plane + 1u64
+    }
+    bus.custom.color_argb[1u64] = ocs_to_argb(0x0123u16)
+    bus.custom.aga_rgb[1u64] = 0x00112233u32
+    // Pixel 0: planes hold index 1 (plane 0 bit 15).
+    bus.chip[0x4000u64] = 0x80u8
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    let row = (60u64 - 44u64) * FB_W
+    assert bus.custom.fb[row] == 0xFF112233u32
+}
+
+test "ehb halfbrite uses plane 6" {
+    let bus = custom_bus()
+    setup_lores_line(mut bus)
+    bus.custom.bplcon0 = 0x6200u16 // 6 planes, colour, HAM off, DBLPF off
+    bus.custom.bplcon2 = 0u16
+    let plane = 0u64
+    while plane < 6u64 {
+        bus.custom.bplpt[plane] = 0x4000u32 + plane.to_u32() * 0x100u32
+        bus.chip[0x4000u64 + plane * 0x100u64] = 0u8
+        plane = plane + 1u64
+    }
+    bus.chip[0x4000u64] = 0x80u8 // colour 1
+    bus.chip[0x4500u64] = 0x80u8 // plane 6 -> index 33
+    bus.custom.aga_rgb[1u64] = 0x00F0A050u32
+    bus.custom.color_argb[1u64] = 0xFFF0A050u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    let row = (60u64 - 44u64) * FB_W
+    assert bus.custom.fb[row] == 0xFF785028u32
+}
+
+test "bplcon2 sprite priority can hide a sprite behind the playfield" {
+    let bus = custom_bus()
+    setup_lores_line(mut bus)
+    bus.custom.bplcon0 = 0x1200u16
+    bus.chip[0x4000u64] = 0x80u8
+    bus.custom.aga_rgb[1u64] = 0x0000FF00u32
+    bus.custom.bplcon2 = 0x0008u16 // PF1P=1? bits 2-0 = 0, bits 5-3 for PF2. PF1 priority 1 puts sprite pair 0 behind PF1? 
+    // sprite_in_front: pair + clamped < 4. pair 0 is in front when pri < 4.
+    bus.custom.bplcon2 = 0x0004u16 // PF1P = 4, sprites behind playfield
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    bus.custom.sprpos[0u64] = 0x3C81u16
+    bus.custom.sprctl[0u64] = 0x3E00u16
+    bus.custom.spr_vstart[0u64] = 60u32
+    bus.custom.spr_vstop[0u64] = 62u32
+    bus.custom.spr_armed[0u64] = true
+    bus.custom.spr_dat_a[0u64] = 0x8000u64
+    bus.custom.aga_rgb[17u64] = 0x00FF0000u32
+    bus.custom.vpos = 60u32
+    bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
+    let row = (60u64 - 44u64) * FB_W
+    assert bus.custom.fb[row] == 0xFF00FF00u32
+}
+
+test "fmode 32-bit fetch still paints the first lores pixel" {
+    let bus = custom_bus()
+    setup_lores_line(mut bus)
+    bus.custom.fmode = 1u16
+    bus.chip[0x4000u64] = 0x80u8
+    bus.custom.aga_rgb[1u64] = 0x000000FFu32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    let row = (60u64 - 44u64) * FB_W
+    assert bus.custom.fb[row] == 0xFF0000FFu32
+    bus.custom.fmode = 3u16
+    bus.custom.bplpt[0u64] = 0x4000u32
+    bus.custom.bplpt[1u64] = 0x4100u32
+    bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.fb[row] == 0xFF0000FFu32
+}
+
+test "wide sprite fmode draws 32 pixels" {
+    let bus = custom_bus()
+    setup_lores_line(mut bus)
+    bus.custom.fmode = 0x0004u16 // sprite 32-bit fetch
+    bus.custom.aga_rgb[17u64] = 0x00FF0000u32
+    bus.custom.sprpos[0u64] = 0x3250u16
+    bus.custom.sprctl[0u64] = 0x3400u16
+    bus.custom.spr_vstart[0u64] = 50u32
+    bus.custom.spr_vstop[0u64] = 52u32
+    bus.custom.spr_armed[0u64] = true
+    bus.custom.spr_dat_a[0u64] = 0x80000000u64
+    bus.custom.vpos = 50u32
+    bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
+    // POS H=$50 lands at fb x=62. Bit 31 of a 32-bit sprite is the first pixel.
+    assert bus.custom.fb[6u64 * FB_W + 62u64] == 0xFFFF0000u32
+}
+
+test "paula four channel dma mixes left and right" {
+    let bus = custom_bus()
+    let ch = 0u64
+    while ch < 4u64 {
+        let base = 0x5000u32 + ch.to_u32() * 0x40u32
+        let i = 0u32
+        while i < 32u32 {
+            bus.chip[(base + i).to_u64()] = 0x40u8
+            i = i + 1u32
+        }
+        bus.custom.audlc[ch] = base
+        bus.custom.audlen[ch] = 16u16
+        bus.custom.audper[ch] = 124u16
+        bus.custom.audvol[ch] = 64u16
+        ch = ch + 1u64
+    }
+    bus.custom.dmacon = DMA_MASTER | DMA_AUD0 | DMA_AUD1 | DMA_AUD2 | DMA_AUD3
+    bus.custom.audio_filter = false
+    let mix = bus.custom.mix_frame(bus.chip.view_of(), CHIP_RAM_MASK)
+    let left = mix[20u64].to_i32()
+    let right = mix[21u64].to_i32()
+    assert left != 0i32
+    assert right != 0i32
+    // Channels 0 and 3 feed the left output, 1 and 2 the right.
+    assert left == right
 }

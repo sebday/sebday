@@ -10,7 +10,50 @@ priv fn idcmp_delta(now: u8, prev: u8) -> i32 {
 }
 
 @overflow(wrap)
-priv fn idcmp_put(mut bus: Bus, win: u32, class: u32, code: u16, addr: u32) {
+pub fn intui_init_pointer_sprite(mut bus: Bus) {
+    // 16x16 Workbench-style arrow pointer (plane0=outline/highlight, plane1=fill).
+    let p0: [u16; 16] = [
+        0xC000u16, 0xE000u16, 0xF000u16, 0xF800u16,
+        0xFC00u16, 0xFE00u16, 0xFF00u16, 0xFF80u16,
+        0xFFC0u16, 0xFE00u16, 0xEF00u16, 0xCF00u16,
+        0x0780u16, 0x0780u16, 0x03C0u16, 0x0180u16,
+    ]
+    let p1: [u16; 16] = [
+        0x0000u16, 0x4000u16, 0x6000u16, 0x7000u16,
+        0x7800u16, 0x7C00u16, 0x7E00u16, 0x7F00u16,
+        0x7800u16, 0x6C00u16, 0x4600u16, 0x0600u16,
+        0x0300u16, 0x0300u16, 0x0180u16, 0x0000u16,
+    ]
+    intui_update_pointer_pos(mut bus)
+    let i = 0u64
+    while i < 16u64 {
+        let off = BK_PTR_SPRITE + 4u32 + (i.to_u32() * 4u32)
+        bus.write16(off, p0[i])
+        bus.write16(off + 2u32, p1[i])
+        i += 1u64
+    }
+    bus.write32(BK_PTR_SPRITE + 68u32, 0u32)
+    bus.write32(BK_PTR_EMPTY, 0u32)
+}
+
+@overflow(wrap)
+pub fn intui_update_pointer_pos(mut bus: Bus) {
+    let scr = bus.bk.intui_screen
+    let hires = if scr != 0u32 { bus.read16(scr + SC_WIDTH) > 400u16 } else { true }
+    let hx = if hires { 128i32 + (bus.bk.intui_mouse_x >> 1i32) } else { 128i32 + bus.bk.intui_mouse_x }
+    let vs = 44i32 + bus.bk.intui_mouse_y
+    let ve = vs + 16i32
+    let h = hx.to_u32()
+    let v0 = vs.to_u32()
+    let v1 = ve.to_u32()
+    let pos = (((v0 & 0xFFu32) << 8u32) | ((h >> 1u32) & 0xFFu32)).to_u16()
+    let ctl = (((v1 & 0xFFu32) << 8u32) | (((v0 >> 8u32) & 1u32) << 2u32) | (((v1 >> 8u32) & 1u32) << 1u32) | (h & 1u32)).to_u16()
+    bus.write16(BK_PTR_SPRITE, pos)
+    bus.write16(BK_PTR_SPRITE + 2u32, ctl)
+}
+
+@overflow(wrap)
+pub fn idcmp_put(mut bus: Bus, win: u32, class: u32, code: u16, addr: u32) {
     if win == 0u32 { return }
     let flags = bus.read32(win + WD_IDCMPFLAGS)
     if (flags & class) == 0u32 { return }
@@ -22,13 +65,15 @@ priv fn idcmp_put(mut bus: Bus, win: u32, class: u32, code: u16, addr: u32) {
     bus.write16(msg + MN_LENGTH, INTUIMSG_SIZE.to_u16())
     bus.write32(msg + IM_CLASS, class)
     bus.write16(msg + IM_CODE, code)
+    bus.write16(msg + IM_QUALIFIER, bus.bk.intui_qual)
     bus.write32(msg + IM_IADDRESS, addr)
-    gfx_wword(mut bus, msg + IM_MOUSEX, bus.bk.intui_mouse_x)
-    gfx_wword(mut bus, msg + IM_MOUSEY, bus.bk.intui_mouse_y)
+    let wx = bus.bk.intui_mouse_x - gfx_rword(mut bus, win + WD_LEFT)
+    let wy = bus.bk.intui_mouse_y - gfx_rword(mut bus, win + WD_TOP)
+    gfx_wword(mut bus, msg + IM_MOUSEX, wx)
+    gfx_wword(mut bus, msg + IM_MOUSEY, wy)
     bus.write32(msg + IM_SECONDS, bus.bk.vblank_count / 50u32)
     bus.write32(msg + IM_MICROS, (bus.bk.vblank_count % 50u32) * 20000u32)
     bus.write32(msg + IM_IDCMPWINDOW, win)
-    bus.write8(msg + LN_TYPE, NT_MESSAGE)
     let pred = bus.read32(port + MP_MSGLIST + LH_TAILPRED)
     if pred != 0u32 {
         bus.write32(msg + LN_SUCC, port + MP_MSGLIST + 4u32)
@@ -49,21 +94,174 @@ priv fn idcmp_put(mut bus: Bus, win: u32, class: u32, code: u16, addr: u32) {
 }
 
 @overflow(wrap)
+priv fn idcmp_find_window_at(mut bus: Bus, mx: i32, my: i32) -> u32 {
+    let scr = bus.bk.intui_screen
+    if scr == 0u32 { return bus.bk.intui_window }
+    let w = bus.read32(scr + SC_FIRSTWINDOW)
+    let steps = 0u32
+    while w != 0u32 && steps < 32u32 {
+        let lx = gfx_rword(mut bus, w + WD_LEFT)
+        let ty = gfx_rword(mut bus, w + WD_TOP)
+        let ww = bus.read16(w + WD_WIDTH).to_i32()
+        let wh = bus.read16(w + WD_HEIGHT).to_i32()
+        if mx >= lx && my >= ty && mx < lx + ww && my < ty + wh {
+            return w
+        }
+        w = bus.read32(w + WD_NEXT)
+        steps += 1u32
+    }
+    bus.bk.intui_window
+}
+
+@overflow(wrap)
+priv fn idcmp_upper(ch: u8) -> u8 {
+    if ch >= 97u8 && ch <= 122u8 { ch - 32u8 } else { ch }
+}
+
+@overflow(wrap)
+priv fn idcmp_match_menu_key(mut bus: Bus, win: u32, ch: u8) -> (bool, u16) {
+    let target = idcmp_upper(ch)
+    if target == 0u8 { return (false, 0xFFFFu16) }
+    let m = bus.read32(win + WD_MENUSTRIP)
+    let mi_idx = 0u16
+    while m != 0u32 && mi_idx < 31u16 {
+        let item = bus.read32(m + 18u32)
+        let ii_idx = 0u16
+        while item != 0u32 && ii_idx < 63u16 {
+            let cmd = bus.read8(item + 26u32)
+            if cmd != 0u8 && idcmp_upper(cmd) == target {
+                bus.write16(item + 32u32, 0xFFFFu16) // NextSelect = MENUNULL
+                let code = mi_idx | (ii_idx << 5u16) | (0x1Fu16 << 11u16)
+                return (true, code)
+            }
+            let sub = bus.read32(item + 28u32)
+            let si_idx = 0u16
+            while sub != 0u32 && si_idx < 31u16 {
+                let scmd = bus.read8(sub + 26u32)
+                if scmd != 0u8 && idcmp_upper(scmd) == target {
+                    bus.write16(sub + 32u32, 0xFFFFu16) // NextSelect = MENUNULL
+                    let code = mi_idx | (ii_idx << 5u16) | (si_idx << 11u16)
+                    return (true, code)
+                }
+                sub = bus.read32(sub)
+                si_idx += 1u16
+            }
+            item = bus.read32(item)
+            ii_idx += 1u16
+        }
+        m = bus.read32(m)
+        mi_idx += 1u16
+    }
+    (false, 0xFFFFu16)
+}
+
+@overflow(wrap)
 priv fn idcmp_hit_gadget(mut bus: Bus, win: u32, mx: i32, my: i32) -> u32 {
     let g = bus.read32(win + WD_FIRSTGADGET)
     let steps = 0u32
-    while g != 0u32 && steps < 64u32 {
-        let x = gfx_rword(mut bus, g + GG_LEFT)
-        let y = gfx_rword(mut bus, g + GG_TOP)
-        let w = gfx_rword(mut bus, g + GG_WIDTH)
-        let h = gfx_rword(mut bus, g + GG_HEIGHT)
-        if mx >= x && my >= y && mx < x + w && my < y + h {
-            return g
+    while g != 0u32 && steps < 256u32 {
+        let flags = bus.read16(g + GG_FLAGS)
+        if (flags & GFLG_DISABLED) == 0u16 {
+            let rect = intui_gadget_rect(mut bus, win, g)
+            let x = rect.0
+            let y = rect.1
+            let w = rect.2
+            let h = rect.3
+            if w > 0i32 && h > 0i32 {
+                if bus.read32(g + GT_OFF_MAGIC) == GT_MAGIC && bus.read16(g + GT_OFF_KIND) == GT_KIND_MX {
+                    let count = gt_count_str_array(mut bus, bus.read32(g + GT_OFF_VALA))
+                    let row_h = gt_mx_row_h(mut bus, g, h)
+                    let total_h = if count > 0u32 { count.to_i32() * row_h } else { h }
+                    let gt_fl = bus.read16(g + GT_OFF_FLAGS).to_u32()
+                    let x0 = if (gt_fl & PLACETEXT_RIGHT) != 0u32 { x } else { x - 96i32 }
+                    let x1 = if (gt_fl & PLACETEXT_RIGHT) != 0u32 { x + w + 96i32 } else { x + w }
+                    if mx >= x0 && mx < x1 && my >= y && my < y + total_h {
+                        return g
+                    }
+                } else if mx >= x && my >= y && mx < x + w && my < y + h {
+                    return g
+                }
+            }
         }
         g = bus.read32(g + GG_NEXT)
         steps += 1u32
     }
     0u32
+}
+
+@overflow(wrap)
+priv fn idcmp_handle_gadget_click(mut bus: Bus, win: u32, gad: u32, wx: i32, wy: i32) {
+    let rect = intui_gadget_rect(mut bus, win, gad)
+    let gx = rect.0
+    let gy = rect.1
+    let gw = rect.2
+    let gh = rect.3
+    if bus.read32(gad + GT_OFF_MAGIC) == GT_MAGIC {
+        let kind = bus.read16(gad + GT_OFF_KIND)
+        if kind == GT_KIND_CHECKBOX {
+            let fl = bus.read16(gad + GG_FLAGS) ^ GFLG_SELECTED
+            bus.write16(gad + GG_FLAGS, fl)
+            intui_refresh_one_gadget(mut bus, gad, win)
+            let code = if (fl & GFLG_SELECTED) != 0u16 { 1u16 } else { 0u16 }
+            idcmp_put(mut bus, win, IDCMP_GADGETUP, code, gad)
+            return
+        } else if kind == GT_KIND_CYCLE {
+            let count = gt_count_str_array(mut bus, bus.read32(gad + GT_OFF_VALA))
+            let next = if count > 0u32 { (bus.read32(gad + GT_OFF_VALB) + 1u32) % count } else { 0u32 }
+            bus.write32(gad + GT_OFF_VALB, next)
+            intui_refresh_one_gadget(mut bus, gad, win)
+            idcmp_put(mut bus, win, IDCMP_GADGETUP, next.to_u16(), gad)
+            return
+        } else if kind == GT_KIND_MX {
+            let count = gt_count_str_array(mut bus, bus.read32(gad + GT_OFF_VALA))
+            if count > 0u32 {
+                let row_h = gt_mx_row_h(mut bus, gad, gh)
+                let r = (wy - gy) / row_h
+                let idx = if r < 0i32 { 0u32 } else if r.to_u32() >= count { count - 1u32 } else { r.to_u32() }
+                bus.write32(gad + GT_OFF_VALB, idx)
+                intui_refresh_one_gadget(mut bus, gad, win)
+                idcmp_put(mut bus, win, IDCMP_GADGETDOWN, idx.to_u16(), gad)
+                idcmp_put(mut bus, win, IDCMP_GADGETUP, idx.to_u16(), gad)
+            }
+            return
+        } else if kind == GT_KIND_LISTVIEW {
+            let top = bus.read32(gad + GT_OFF_VALB)
+            let row = (wy - gy - 2i32) / 9i32
+            if row >= 0i32 {
+                let idx = top + row.to_u32()
+                bus.write32(gad + GT_OFF_VALC, idx)
+                intui_refresh_one_gadget(mut bus, gad, win)
+                idcmp_put(mut bus, win, IDCMP_GADGETUP, idx.to_u16(), gad)
+            }
+            return
+        } else if kind == GT_KIND_SLIDER {
+            let mm = bus.read32(gad + GT_OFF_VALA)
+            let smin = (mm & 0xFFFFu32).to_u16().to_i16().to_i32()
+            let smax = ((mm >> 16u32) & 0xFFFFu32).to_u16().to_i16().to_i32()
+            let span = if smax > smin { smax - smin } else { 1i32 }
+            let denom = if gw > 4i32 { gw - 4i32 } else { 1i32 }
+            let pos = if wx < gx + 2i32 { 0i32 } else if wx > gx + gw - 2i32 { denom } else { wx - (gx + 2i32) }
+            let lev = smin + (pos * span) / denom
+            bus.write32(gad + GT_OFF_VALB, lev.to_u32())
+            intui_refresh_one_gadget(mut bus, gad, win)
+            idcmp_put(mut bus, win, IDCMP_GADGETUP, lev.to_u16(), gad)
+            return
+        }
+        let gid = bus.read16(gad + GG_ID)
+        idcmp_put(mut bus, win, IDCMP_GADGETUP, gid, gad)
+        return
+    }
+    let act = bus.read16(gad + GG_ACTIVATION)
+    if (act & GACT_TOGGLESELECT) != 0u16 {
+        let fl = bus.read16(gad + GG_FLAGS) ^ GFLG_SELECTED
+        bus.write16(gad + GG_FLAGS, fl)
+        intui_refresh_one_gadget(mut bus, gad, win)
+    }
+    let gid = bus.read16(gad + GG_ID)
+    let want_down = (act & GACT_IMMEDIATE) != 0u16
+    let want_up = (act & GACT_RELVERIFY) != 0u16 || !want_down
+    if want_down { idcmp_put(mut bus, win, IDCMP_GADGETDOWN, gid, gad) }
+    if want_up { idcmp_put(mut bus, win, IDCMP_GADGETUP, gid, gad) }
 }
 
 @overflow(wrap)
@@ -145,29 +343,79 @@ pub fn intui_idcmp_vblank(mut bus: Bus) {
     bus.bk.intui_last_my = my_now
     bus.bk.intui_mouse_x = bus.bk.intui_mouse_x + dx
     bus.bk.intui_mouse_y = bus.bk.intui_mouse_y + dy
+    let max_x = if bus.bk.intui_screen != 0u32 {
+        let sw = bus.read16(bus.bk.intui_screen + SC_WIDTH).to_i32()
+        if sw > 0i32 { sw - 1i32 } else { 639i32 }
+    } else { 639i32 }
+    let max_y = if bus.bk.intui_screen != 0u32 {
+        let sh = bus.read16(bus.bk.intui_screen + SC_HEIGHT).to_i32()
+        if sh > 0i32 { sh - 1i32 } else { 255i32 }
+    } else { 255i32 }
     if bus.bk.intui_mouse_x < 0i32 { bus.bk.intui_mouse_x = 0i32 }
     if bus.bk.intui_mouse_y < 0i32 { bus.bk.intui_mouse_y = 0i32 }
-    if bus.bk.intui_mouse_x > 639i32 { bus.bk.intui_mouse_x = 639i32 }
-    if bus.bk.intui_mouse_y > 255i32 { bus.bk.intui_mouse_y = 255i32 }
+    if bus.bk.intui_mouse_x > max_x { bus.bk.intui_mouse_x = max_x }
+    if bus.bk.intui_mouse_y > max_y { bus.bk.intui_mouse_y = max_y }
+    if bus.bk.intui_screen != 0u32 && !bus.bk.wb_host {
+        intui_update_pointer_pos(mut bus)
+    }
     if win != 0u32 {
+        if bus.bk.auto_open_armed {
+            let hit = idcmp_match_menu_key(mut bus, win, 79u8)
+            let target_w = if hit.0 { win } else { 0u32 }
+            let code_o = hit.1
+            if target_w == 0u32 && bus.bk.intui_screen != 0u32 {
+                let scan = bus.read32(bus.bk.intui_screen + SC_FIRSTWINDOW)
+                let sc = 0u32
+                while scan != 0u32 && sc < 32u32 {
+                    let h2 = idcmp_match_menu_key(mut bus, scan, 79u8)
+                    if h2.0 {
+                        target_w = scan
+                        code_o = h2.1
+                        break
+                    }
+                    scan = bus.read32(scan + WD_NEXT)
+                    sc += 1u32
+                }
+            }
+            if target_w != 0u32 {
+                if bus.bk.auto_open_delay > 0u32 {
+                    bus.bk.auto_open_delay = bus.bk.auto_open_delay - 1u32
+                } else {
+                    bus.bk.auto_open_armed = false
+                    idcmp_put(mut bus, target_w, IDCMP_MENUPICK, code_o, target_w)
+                }
+            }
+        }
+        let lmb = bus.cia_a.fire0
+        let rmb = bus.custom.potgor_rmb
+        if lmb && !bus.bk.intui_lmb {
+            let hit_w = idcmp_find_window_at(mut bus, bus.bk.intui_mouse_x, bus.bk.intui_mouse_y)
+            if hit_w != 0u32 && hit_w != win {
+                bus.write32(win + WD_FLAGS, bus.read32(win + WD_FLAGS) & (WFLG_WINDOWACTIVE ^ 0xFFFFFFFFu32))
+                idcmp_put(mut bus, win, 0x00080000u32, 0u16, win) // IDCMP_INACTIVEWINDOW
+                win = hit_w
+                bus.write32(win + WD_FLAGS, bus.read32(win + WD_FLAGS) | WFLG_WINDOWACTIVE)
+                bus.bk.intui_window = win
+                bus.write32(BK_INTUI_BASE + 60u32, win)
+                idcmp_put(mut bus, win, 0x00040000u32, 0u16, win) // IDCMP_ACTIVEWINDOW
+            }
+        }
         gfx_wword(mut bus, win + WD_MOUSEX, bus.bk.intui_mouse_x - gfx_rword(mut bus, win + WD_LEFT))
         gfx_wword(mut bus, win + WD_MOUSEY, bus.bk.intui_mouse_y - gfx_rword(mut bus, win + WD_TOP))
         if dx != 0i32 || dy != 0i32 {
             idcmp_put(mut bus, win, IDCMP_MOUSEMOVE, 0u16, win)
         }
-        let lmb = bus.cia_a.fire0
-        let rmb = bus.custom.potgor_rmb
         if lmb && !bus.bk.intui_lmb {
-            idcmp_put(mut bus, win, IDCMP_MOUSEBUTTONS, SELECTDOWN, win)
             let wx = bus.bk.intui_mouse_x - gfx_rword(mut bus, win + WD_LEFT)
             let wy = bus.bk.intui_mouse_y - gfx_rword(mut bus, win + WD_TOP)
             let ww = bus.read16(win + WD_WIDTH).to_i32()
-            if (bus.read32(win + WD_FLAGS) & WFLG_WINDOWCLOSE) != 0u32 && wx >= ww - 18i32 && wy <= 10i32 {
-                idcmp_put(mut bus, win, IDCMP_CLOSEWINDOW, 0u16, win)
-            }
             let gad = idcmp_hit_gadget(mut bus, win, wx, wy)
-            if gad != 0u32 {
-                idcmp_put(mut bus, win, IDCMP_GADGETUP, bus.read16(gad + GG_ID), gad)
+            if (bus.read32(win + WD_FLAGS) & WFLG_WINDOWCLOSE) != 0u32 && wx >= ww - 18i32 && wx < ww && wy >= 0i32 && wy <= 10i32 {
+                idcmp_put(mut bus, win, IDCMP_CLOSEWINDOW, 0u16, win)
+            } else if gad != 0u32 {
+                idcmp_handle_gadget_click(mut bus, win, gad, wx, wy)
+            } else {
+                idcmp_put(mut bus, win, IDCMP_MOUSEBUTTONS, SELECTDOWN, win)
             }
         } else if !lmb && bus.bk.intui_lmb {
             idcmp_put(mut bus, win, IDCMP_MOUSEBUTTONS, SELECTUP, win)
@@ -180,26 +428,73 @@ pub fn intui_idcmp_vblank(mut bus: Bus) {
         bus.bk.intui_lmb = lmb
         bus.bk.intui_rmb = rmb
 
-        // Snapshot CIA-A keys without stealing the hardware handshake queue.
-        let flags = bus.read32(win + WD_IDCMPFLAGS)
-        if (flags & (IDCMP_RAWKEY | IDCMP_VANILLAKEY)) != 0u32 {
-            let qlen = bus.cia_a.key_queue.len()
-            while bus.bk.intui_key_seen < qlen {
-                let raw = bus.cia_a.key_queue[bus.bk.intui_key_seen]
-                bus.bk.intui_key_seen = bus.bk.intui_key_seen + 1u64
+        // Drain Intuition's own copy of raw keys so CIA-A compaction cannot drop subsequent keys.
+        let qlen = bus.cia_a.intui_keys.len()
+        let ki = 0u64
+        while ki < qlen {
+            let raw = bus.cia_a.intui_keys[ki]
+            ki += 1u64
+            let up = (raw & 0x80u8) != 0u8
+            let code = raw & 0x7Fu8
+            let qbit = if code == 0x60u8 { 0x0001u16 }
+                else if code == 0x61u8 { 0x0002u16 }
+                else if code == 0x62u8 { 0x0004u16 }
+                else if code == 0x63u8 { 0x0008u16 }
+                else if code == 0x64u8 { 0x0010u16 }
+                else if code == 0x65u8 { 0x0020u16 }
+                else if code == 0x66u8 { 0x0040u16 }
+                else if code == 0x67u8 { 0x0080u16 }
+                else { 0u16 }
+            if qbit != 0u16 {
+                if up { bus.bk.intui_qual = bus.bk.intui_qual & (qbit ^ 0xFFFFu16) }
+                else { bus.bk.intui_qual = bus.bk.intui_qual | qbit }
+            }
+            let r_amiga = (bus.bk.intui_qual & 0x00A0u16) != 0u16
+            let handled_menu = false
+            if r_amiga && !up && qbit == 0u16 {
+                let ch = keymap_raw_to_ascii(code, 0u16)
+                if ch != 0u8 {
+                    let hit = idcmp_match_menu_key(mut bus, win, ch)
+                    if hit.0 {
+                        idcmp_put(mut bus, win, IDCMP_MENUPICK, hit.1, win)
+                        handled_menu = true
+                    } else if bus.bk.intui_screen != 0u32 {
+                        let scan = bus.read32(bus.bk.intui_screen + SC_FIRSTWINDOW)
+                        let sc = 0u32
+                        while scan != 0u32 && sc < 32u32 {
+                            let h2 = idcmp_match_menu_key(mut bus, scan, ch)
+                            if h2.0 {
+                                idcmp_put(mut bus, scan, IDCMP_MENUPICK, h2.1, scan)
+                                handled_menu = true
+                                break
+                            }
+                            scan = bus.read32(scan + WD_NEXT)
+                            sc += 1u32
+                        }
+                    }
+                }
+            }
+            if !handled_menu {
+                let flags = bus.read32(win + WD_IDCMPFLAGS)
                 if (flags & IDCMP_RAWKEY) != 0u32 {
                     idcmp_put(mut bus, win, IDCMP_RAWKEY, raw.to_u16(), win)
                 }
-                if (flags & IDCMP_VANILLAKEY) != 0u32 && (raw & 0x80u8) == 0u8 {
-                    let van = keymap_raw_to_vanilla(raw)
+                if (flags & IDCMP_VANILLAKEY) != 0u32 && !up {
+                    let van = keymap_raw_to_ascii(code, bus.bk.intui_qual)
                     if van != 0u8 {
                         idcmp_put(mut bus, win, IDCMP_VANILLAKEY, van.to_u16(), win)
                     }
                 }
             }
         }
+        if qlen > 0u64 {
+            bus.cia_a.intui_keys.clear()
+        }
     } else {
         bus.bk.intui_lmb = bus.cia_a.fire0
         bus.bk.intui_rmb = bus.custom.potgor_rmb
+        if bus.cia_a.intui_keys.len() > 0u64 {
+            bus.cia_a.intui_keys.clear()
+        }
     }
 }

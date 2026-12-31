@@ -5,6 +5,20 @@ namespace amigabos
 
 pub const OS_W: u64 = 640u64
 pub const OS_H: u64 = 256u64
+// Enhanced Widescreen RTG resolution (960x270 stretched 1:2 -> exact 960x540 16:9).
+// Keeps authentic Amiga HiRes 1:2 pixel proportions (Topaz 8, icons, pointer) with 50% wider desktop.
+pub const OS_WIDE_W: u64 = 960u64
+pub const OS_WIDE_H: u64 = 270u64
+
+@inline
+pub fn fb_width_for(len: u64) -> u64 {
+    if len == OS_WIDE_W * OS_WIDE_H { OS_WIDE_W } else { OS_W }
+}
+
+@inline
+pub fn fb_height_for(len: u64) -> u64 {
+    if len == OS_WIDE_W * OS_WIDE_H { OS_WIDE_H } else { OS_H }
+}
 pub const TOPBAR_H: i32 = 11i32
 pub const WIN_TITLE_H: i32 = 11i32
 pub const WIN_SB_W: i32 = 17i32
@@ -188,20 +202,24 @@ pub fn window_scroll_geom(x: i32, y: i32, w: i32, h: i32, scroll_pos: i32, scrol
 }
 
 pub fn put_px(mut fb: Vec<u32>, x: i32, y: i32, col: u32) {
-    if x >= 0i32 && y >= 0i32 && x < OS_W.to_i32() && y < OS_H.to_i32() {
-        fb[y.to_u64() * OS_W + x.to_u64()] = col
+    let fw = fb_width_for(fb.len())
+    let fh = fb_height_for(fb.len())
+    if x >= 0i32 && y >= 0i32 && x < fw.to_i32() && y < fh.to_i32() {
+        fb[y.to_u64() * fw + x.to_u64()] = col
     }
 }
 
 pub fn fill_rect(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, col: u32) {
     if w <= 0i32 || h <= 0i32 { return }
+    let fw = fb_width_for(fb.len())
+    let fh = fb_height_for(fb.len())
     let x0 = if x < 0i32 { 0i32 } else { x }
     let y0 = if y < 0i32 { 0i32 } else { y }
-    let x1 = if x + w > OS_W.to_i32() { OS_W.to_i32() } else { x + w }
-    let y1 = if y + h > OS_H.to_i32() { OS_H.to_i32() } else { y + h }
+    let x1 = if x + w > fw.to_i32() { fw.to_i32() } else { x + w }
+    let y1 = if y + h > fh.to_i32() { fh.to_i32() } else { y + h }
     let py = y0
     while py < y1 {
-        let base = py.to_u64() * OS_W
+        let base = py.to_u64() * fw
         let px = x0
         while px < x1 {
             fb[base + px.to_u64()] = col
@@ -567,27 +585,31 @@ pub fn draw_pointer(mut fb: Vec<u32>, mx: i32, my: i32, pal: Palette) {
 
 /// Authentic A1200 Kickstart power-on self-test sequence (dark grey -> light grey -> white -> Workbench).
 pub fn draw_boot_sequence(mut fb: Vec<u32>, frame: u64, pal: Palette) {
+    let fw = fb_width_for(fb.len()).to_i32()
+    let fh = fb_height_for(fb.len()).to_i32()
     if frame < 14u64 {
-        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), 0xFF3A3A3Au32)
+        fill_rect(mut fb, 0i32, 0i32, fw, fh, 0xFF3A3A3Au32)
     } else if frame < 28u64 {
-        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), 0xFF888888u32)
+        fill_rect(mut fb, 0i32, 0i32, fw, fh, 0xFF888888u32)
     } else if frame < 40u64 {
-        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), 0xFFDDDDDDu32)
+        fill_rect(mut fb, 0i32, 0i32, fw, fh, 0xFFDDDDDDu32)
     } else {
         // Classic Workbench 3.1 initial white topbar + grey boot screen
-        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), OS_H.to_i32(), pal.bg)
-        fill_rect(mut fb, 0i32, 0i32, OS_W.to_i32(), TOPBAR_H, pal.bar_bg)
-        draw_hline(mut fb, 0i32, TOPBAR_H - 1i32, OS_W.to_i32(), pal.shadow)
-        draw_text(mut fb, 8i32, 1i32, "AmigaDOS  //  BloodKick 40.68  (A1200 68EC020 AGA)", pal.bar_ink)
-        draw_bevel_raised(mut fb, 112i32, 86i32, 416i32, 82i32, pal.bg, pal)
-        fill_rect(mut fb, 113i32, 87i32, 414i32, WIN_TITLE_H - 1i32, pal.blue)
-        draw_hline(mut fb, 113i32, 87i32 + WIN_TITLE_H - 1i32, 414i32, pal.shadow)
-        draw_text(mut fb, 122i32, 88i32, "BloodBench release 3.1.0  (ROM 40.68)", pal.title_ink)
-        draw_text(mut fb, 126i32, 108i32, "CPU: MC68EC020 AGA   2MB Chip + 8MB Fast", pal.ink)
-        draw_text(mut fb, 126i32, 122i32, "Mounting BloodBench:  Games:  Posts:  RAM:", pal.ink)
+        let bx = (fw - 416i32) / 2i32
+        let by = (fh - 82i32) / 2i32
+        fill_rect(mut fb, 0i32, 0i32, fw, fh, pal.bg)
+        fill_rect(mut fb, 0i32, 0i32, fw, TOPBAR_H, pal.bar_bg)
+        draw_hline(mut fb, 0i32, TOPBAR_H - 1i32, fw, pal.shadow)
+        draw_text(mut fb, 8i32, 1i32, "Amiblood 0.1  //  Bloodstart 0.1  (A1200 68EC020 AGA)", pal.bar_ink)
+        draw_bevel_raised(mut fb, bx, by, 416i32, 82i32, pal.bg, pal)
+        fill_rect(mut fb, bx + 1i32, by + 1i32, 414i32, WIN_TITLE_H - 1i32, pal.blue)
+        draw_hline(mut fb, bx + 1i32, by + 1i32 + WIN_TITLE_H - 1i32, 414i32, pal.shadow)
+        draw_text(mut fb, bx + 10i32, by + 2i32, "Bloodbench 0.1  (Bloodstart 0.1)", pal.title_ink)
+        draw_text(mut fb, bx + 14i32, by + 22i32, "CPU: MC68EC020 AGA   2MB Chip + 8MB Fast", pal.ink)
+        draw_text(mut fb, bx + 14i32, by + 36i32, "Mounting Bloodbench:  Games:  Posts:  RAM:", pal.ink)
         let prog = ((frame - 40u64) * 384u64) / 35u64
         let pw = if prog > 384u64 { 384i32 } else { prog.to_i32() }
-        draw_bevel_sunken(mut fb, 126i32, 140i32, 388i32, 11i32, pal.paper, pal)
-        fill_rect(mut fb, 128i32, 142i32, pw, 7i32, pal.blue)
+        draw_bevel_sunken(mut fb, bx + 14i32, by + 54i32, 388i32, 11i32, pal.paper, pal)
+        fill_rect(mut fb, bx + 16i32, by + 56i32, pw, 7i32, pal.blue)
     }
 }
