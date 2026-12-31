@@ -404,6 +404,66 @@ priv fn dos_build_bcpl_stub() -> Vec<u8> {
     exe
 }
 
+priv fn dos_build_packed_bcpl_stub() -> Vec<u8> {
+    let exe = Vec.new<u8>()
+    dos_push32(mut exe, 0x000003F3u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 2u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 5u32) // stub: 20 bytes
+    dos_push32(mut exe, 4u32) // BCPL hunk: 16 bytes
+    // hunk 0: movem save ; jsr hunk1 ; movem restore ; jmp hunk1
+    dos_push32(mut exe, 0x000003E9u32)
+    dos_push32(mut exe, 5u32)
+    exe.push(0x48u8); exe.push(0xE7u8); exe.push(0xFFu8); exe.push(0xFEu8)
+    exe.push(0x4Eu8); exe.push(0xB9u8)
+    dos_push32(mut exe, 0u32)
+    exe.push(0x4Cu8); exe.push(0xDFu8); exe.push(0x7Fu8); exe.push(0xFFu8)
+    exe.push(0x4Eu8); exe.push(0xF9u8)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 0x000003ECu32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 6u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 16u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 0x000003F2u32)
+    // hunk 1: BCPL prologue, then record A5 and return.
+    dos_push32(mut exe, 0x000003E9u32)
+    dos_push32(mut exe, 4u32)
+    exe.push(0x28u8); exe.push(0x6Au8); exe.push(0x01u8); exe.push(0x64u8)
+    exe.push(0x70u8); exe.push(0x0Cu8); exe.push(0x4Eu8); exe.push(0x71u8) // nop, skip jsr (a5)
+    exe.push(0x23u8); exe.push(0xCDu8) // move.l a5, $25000
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x00u8)
+    exe.push(0x4Eu8); exe.push(0x75u8)
+    dos_push32(mut exe, 0x000003F2u32)
+    exe
+}
+
+test "Bloodstart packed BCPL stub still starts with BCPL registers" {
+    let seq = std.bytes.of_str("Packed\n")
+    let files: [OfsFile; 2] = [
+        OfsFile { name: "Startup-Sequence", data: seq },
+        OfsFile { name: "Packed", data: dos_build_packed_bcpl_stub() }
+    ]
+    let adf = ofs_adf("PackBoot", files)
+    let m = Amiga.new_bloodstart()
+    dos_put_boot(mut adf)
+    assert m.insert_adf(0u64, move adf, true)
+    m.reset()
+    m.run_frames(12u64)
+    if m.bus.read32(0x00025000u32) == 0u32 {
+        let _ = dos_boot(mut m.cpu, mut m.bus)
+        m.run_frames(2u64)
+    }
+    assert m.bus.read32(0x00025000u32) == BK_BCPL_A5
+    assert m.cpu.linef_count == 0u64
+    assert m.cpu.pc != 0x00002006u32
+}
+
 test "Bloodstart boot process is a CLI with a non-zero pr_CLI" {
     let m = dos_boot_machine()
     assert m.bus.read8(BK_THIS_TASK + LN_TYPE) == NT_PROCESS
@@ -698,6 +758,74 @@ test "Bloodstart Execute restores A5 after the command returns" {
     dos_call(mut m, TRAP_DOS_EXECUTE2)
     m.run_frames(4u64)
     assert m.cpu.a[5u64] == 0x0002A11Au32
+    // The Execute stub ends in RTS, which pops the planted return address.
+    assert m.cpu.a[7u64] == 0x00007FFCu32
+}
+
+test "Bloodstart Execute starts a nested command at the process stack top" {
+    let exe = Vec.new<u8>()
+    dos_push32(mut exe, 0x000003F3u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 1u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 0u32)
+    dos_push32(mut exe, 4u32)
+    dos_push32(mut exe, 0x000003E9u32)
+    dos_push32(mut exe, 4u32)
+    // move.l a7, $25000 ; move.l 4(a7), $25004 ; rts
+    exe.push(0x23u8); exe.push(0xCFu8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x00u8)
+    exe.push(0x23u8); exe.push(0xEFu8)
+    exe.push(0x00u8); exe.push(0x04u8)
+    exe.push(0x00u8); exe.push(0x02u8); exe.push(0x50u8); exe.push(0x04u8)
+    exe.push(0x4Eu8); exe.push(0x75u8)
+    dos_push32(mut exe, 0x000003F2u32)
+    let files: [OfsFile; 1] = [
+        OfsFile { name: "Stk", data: exe }
+    ]
+    let adf = ofs_adf("ExecStk", files)
+    let m = dos_boot_machine()
+    assert m.insert_adf(0u64, move adf, true)
+    dos_mount_boot(mut m.bus)
+    let stack = 0x00030000u32
+    m.bus.write32(BK_THIS_TASK + 62u32, stack)
+    m.bus.write32(BK_THIS_TASK + 132u32, 4096u32)
+    let name = 0x00024000u32
+    dos_put_str(mut m, name, "Stk")
+    m.cpu.d[1u64] = name
+    m.cpu.a[7u64] = 0x0002F000u32
+    m.bus.write32(0x0002F000u32, 0x00F800D4u32)
+    m.bus.write32(0x00025000u32, 0u32)
+    dos_call(mut m, TRAP_DOS_EXECUTE2)
+    m.run_frames(4u64)
+    let seen_sp = m.bus.read32(0x00025000u32)
+    assert seen_sp != 0u32
+    assert seen_sp != 0x0002F000u32
+    assert m.bus.read32(0x00025004u32) == 4096u32
+    // The Execute stub ends in RTS, which pops the planted return address.
+    assert m.cpu.a[7u64] == 0x0002F004u32
+    assert m.bus.read32(BK_THIS_TASK + 62u32) == stack
+}
+
+test "Bloodstart RootNode publishes a resident CLI segment" {
+    let m = dos_boot_machine()
+    bcpl_ensure(mut m.bus)
+    let root = m.bus.bk.bcpl_root << 2u32
+    assert root != 0u32
+    let info = m.bus.read32(root + 0x18u32) << 2u32
+    assert info != 0u32
+    let seg = m.bus.read32(info + 0x10u32) << 2u32
+    assert seg != 0u32
+    assert m.bus.read32(seg + 4u32) == 0xFFFFFFFFu32
+    assert m.bus.read32(seg + 8u32) == m.bus.bk.bcpl_sysseg
+    assert m.bus.read8(seg + 12u32) == 3u8
+    assert m.bus.read8(seg + 13u32) == 67u8
+    assert m.bus.read8(seg + 14u32) == 76u8
+    assert m.bus.read8(seg + 15u32) == 73u8
+    assert m.bus.read32(root + 4u32) == m.bus.bk.bcpl_sysseg
+    assert m.bus.read32(BK_DOS_BASE + 34u32) == root
+    let tasks = m.bus.read32(root) << 2u32
+    assert m.bus.read32(tasks + 4u32) == BK_THIS_TASK + PR_MSGPORT
 }
 
 test "Bloodstart CreateProc starts a loaded segment and returns its MsgPort" {

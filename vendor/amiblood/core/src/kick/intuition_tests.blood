@@ -467,10 +467,10 @@ test "Bloodstart mathtrans opens and computes FFP sqrt sine and IEEE conversion"
     assert m.bus.read16(BK_MATHTRANS_BASE - 96u32) == 0x4EF9u16
     assert m.bus.read32(BK_MATHTRANS_BASE - 96u32 + 2u32) == trap_stub_addr(TRAP_TRANS_SQRT)
 
-    // Motorola FFP 4.0 is mantissa $800000, exponent excess-64 value 66.
-    m.cpu.d[0u64] = 0x80000042u32
+    // Motorola FFP: mantissa is 0.5..1.0, so 1.0=$80000041, 2.0=$80000042, 4.0=$80000043.
+    m.cpu.d[0u64] = 0x80000043u32
     let _ = libs_extra_trap(TRAP_TRANS_SQRT, mut m.cpu, mut m.bus)
-    assert m.cpu.d[0u64] == 0x80000041u32
+    assert m.cpu.d[0u64] == 0x80000042u32
 
     m.cpu.d[0u64] = 0u32
     let _ = libs_extra_trap(TRAP_TRANS_SIN, mut m.cpu, mut m.bus)
@@ -478,21 +478,22 @@ test "Bloodstart mathtrans opens and computes FFP sqrt sine and IEEE conversion"
 
     m.cpu.d[0u64] = 0u32
     let _ = libs_extra_trap(TRAP_TRANS_COS, mut m.cpu, mut m.bus)
-    assert m.cpu.d[0u64] == 0x80000040u32
+    assert m.cpu.d[0u64] == 0x80000041u32
 
     let cosine = 0x00036100u32
     m.cpu.d[0u64] = 0u32
     m.cpu.d[1u64] = cosine
     let _ = libs_extra_trap(TRAP_TRANS_SINCOS, mut m.cpu, mut m.bus)
     assert m.cpu.d[0u64] == 0u32
-    assert m.bus.read32(cosine) == 0x80000040u32
+    assert m.bus.read32(cosine) == 0x80000041u32
 
-    m.cpu.d[0u64] = 0x80000041u32
+    m.cpu.d[0u64] = 0x80000042u32
     let _ = libs_extra_trap(TRAP_TRANS_TIEEE, mut m.cpu, mut m.bus)
     let ieee_two = m.cpu.d[0u64]
+    assert ieee_two == 0x40000000u32
     m.cpu.d[0u64] = ieee_two
     let _ = libs_extra_trap(TRAP_TRANS_FIEEE, mut m.cpu, mut m.bus)
-    assert m.cpu.d[0u64] == 0x80000041u32
+    assert m.cpu.d[0u64] == 0x80000042u32
 }
 
 test "Bloodstart M5 library bases stay inside B200..D000 and LVOs match" {

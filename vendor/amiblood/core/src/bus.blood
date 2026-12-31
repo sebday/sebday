@@ -568,6 +568,9 @@ pub fn Bus.write8(mut b: Bus, raw_addr: u32, val: u8) {
         if b.custom.blt_pending {
             b.custom.run_blitter(mut b.chip, CHIP_RAM_MASK)
         }
+        if reg == 0x09Cu16 {
+            b.sync_cia_irqs()
+        }
         return
     }
     if addr >= 0xDA0000u32 && addr < 0xDB0000u32 {
@@ -660,6 +663,9 @@ pub fn Bus.write16(mut b: Bus, raw_addr: u32, val: u16) {
         }
         if b.custom.blt_pending {
             b.custom.run_blitter(mut b.chip, CHIP_RAM_MASK)
+        }
+        if reg == 0x09Cu16 {
+            b.sync_cia_irqs()
         }
         return
     }

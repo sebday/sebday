@@ -327,6 +327,15 @@ pub fn Cpu.exception(mut c: Cpu, mut bus: Bus, vector: u32, new_ipl: Option<u8>)
     if new_ipl is .Some(ipl) {
         next_sr = (next_sr & 0xF8FFu16) | ((ipl.to_u16() & 7u16) << 8u16)
     }
+    // A user task keeps one stack. If SSP still points at the top of that
+    // stack, the exception frame would land on data the task has already
+    // pushed. Stack the frame below the live user SP instead.
+    if (old_sr & SR_S) == 0u16 {
+        let frame = if c.cpu020 { 8u32 } else { 6u32 }
+        if c.ssp > c.a[7u64] && c.ssp - c.a[7u64] < frame {
+            c.ssp = c.a[7u64]
+        }
+    }
     c.set_sr(next_sr)
     if c.cpu020 {
         c.push16(mut bus, (vector.to_u16() & 0x0FFFu16) << 2u16)

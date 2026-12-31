@@ -652,6 +652,24 @@ test "cpu trap illegal interrupt" {
     assert cpu.a[7u64] == 0x00002FFAu32
 }
 
+test "cpu user interrupt does not overwrite a live return address" {
+    let bus = cpu_bus()
+    let cpu = cpu_ready(mut bus)
+    cpu.cpu020 = true
+    bus.write32(120u32, 0x00001C00u32) // autovector level 3 = 30
+    cpu.sr = 0x0000u16
+    cpu.usp = 0x00002FFCu32
+    cpu.a[7u64] = 0x00002FFCu32
+    cpu.ssp = 0x00003000u32
+    cpu.pc = 0x00001000u32
+    bus.write32(0x00002FFCu32, 0x00C0FFEEu32)
+    let taken = cpu.check_interrupt(mut bus, 3u8)
+    assert taken
+    assert bus.read32(0x00002FFCu32) == 0x00C0FFEEu32
+    assert cpu.usp == 0x00002FFCu32
+    assert cpu.a[7u64] == 0x00002FF4u32
+}
+
 test "cpu divu.l divs.l quotient remainder" {
     let bus = cpu_bus()
     let cpu = cpu_ready(mut bus)

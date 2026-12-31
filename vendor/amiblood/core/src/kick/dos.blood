@@ -828,6 +828,68 @@ priv fn dos_procexit(mut cpu: Cpu, mut bus: Bus) -> u32 {
     cyc
 }
 
+@overflow(wrap)
+priv fn dos_word_is_bcpl(mut bus: Bus, addr: u32) -> bool {
+    addr != 0u32 && (addr & 1u32) == 0u32 && bus.read16(addr) == 0x286Au16
+}
+
+@overflow(wrap)
+priv fn dos_entry_is_bcpl(mut bus: Bus, seg: u32) -> bool {
+    let entry = dos_seg_entry(seg)
+    if dos_word_is_bcpl(mut bus, entry) { return true }
+    // Packed BCPL programs start with a register-preserving stub:
+    // movem save / jsr unpack / movem restore / jmp real_entry.
+    // The stub restores A5, so BCPL registers must be set before it runs.
+    if entry == 0u32 || bus.read16(entry) != 0x48E7u16 { return false }
+    let off = 2u32
+    while off < 64u32 {
+        if bus.read16(entry + off) == 0x4EF9u16 {
+            let target = bus.read32(entry + off + 2u32)
+            if dos_word_is_bcpl(mut bus, target) { return true }
+        }
+        off += 2u32
+    }
+    false
+}
+
+priv fn dos_cli_enter(mut cpu: Cpu, mut bus: Bus, seg: u32, stack_size: u32, ret: u32) {
+    if dos_entry_is_bcpl(mut bus, seg) {
+        bcpl_cli_enter(mut cpu, mut bus, stack_size, ret)
+        return
+    }
+    // C CLI programs receive the argument pointer in A0 and the length in D0.
+    // A1 stays clear. The return address sits on the stack.
+    cpu.a[7u64] = cpu.a[7u64] - 4u32
+    bus.write32(cpu.a[7u64], ret)
+    cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+    cpu.d[0u64] = dos_arg_len(mut bus)
+    cpu.a[1u64] = 0u32
+}
+
+priv fn dos_attach_cli(mut bus: Bus, proc: u32, seg: u32) {
+    let cli = mem_alloc(mut bus, BK_CLI_SIZE, MEMF_PUBLIC | MEMF_CLEAR)
+    if cli == 0u32 { return }
+    let setname = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+    let prompt = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+    let cmd = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if setname != 0u32 { exec_write_bstr(mut bus, setname, 28u64, "DF0:") }
+    if prompt != 0u32 { exec_write_bstr(mut bus, prompt, 28u64, "%N> ") }
+    bus.write32(cli + CLI_SETNAME, setname >> 2u32)
+    bus.write32(cli + CLI_PROMPT, prompt >> 2u32)
+    bus.write32(cli + CLI_CMDFILE, cmd >> 2u32)
+    bus.write32(cli + 20u32, 10u32)
+    bus.write32(cli + 40u32, 0u32) // background CLI
+    bus.write32(cli + 44u32, 1u32)
+    bus.write32(cli + 52u32, bus.read32(proc + 132u32))
+    bus.write32(cli + CLI_MODULE, seg)
+    bus.write32(cli + 28u32, bus.read32(proc + PR_CIS))
+    bus.write32(cli + 32u32, bus.read32(proc + PR_CIS))
+    bus.write32(cli + 48u32, bus.read32(proc + PR_COS))
+    bus.write32(cli + 56u32, bus.read32(proc + PR_COS))
+    bus.write32(proc + PR_CLI, cli >> 2u32)
+    if bus.read32(proc + 140u32) == 0u32 { bus.write32(proc + 140u32, 2u32) }
+}
+
 priv fn dos_start_seg(mut cpu: Cpu, mut bus: Bus, seg: u32) -> u32 {
     dos_ensure(mut bus)
     // Packed CLI programs read pr_CLI then cli_Module to find the LoadSeg list.
@@ -854,13 +916,8 @@ priv fn dos_start_seg(mut cpu: Cpu, mut bus: Bus, seg: u32) -> u32 {
         cpu.usp = cpu.a[7u64]
         cpu.set_sr(cpu.sr & (0xFFFFu16 ^ SR_S))
     }
-    // CLI entry: A0 = argument string, D0 = length including linefeed, A1 = 0.
-    cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
-    cpu.d[0u64] = dos_arg_len(mut bus)
-    cpu.a[1u64] = 0u32
-    cpu.a[6u64] = BK_DOS_BASE
-    cpu.a[7u64] -= 4u32
-    bus.write32(cpu.a[7u64], BK_DOS_NEXT)
+    // CLI entry: A0/D0 are the command line. BCPL programs also get A1/A2/A5/A6.
+    dos_cli_enter(mut cpu, mut bus, seg, stack_size, BK_DOS_NEXT)
     cpu.pc = dos_seg_entry(seg)
     20u32
 }
@@ -1127,11 +1184,6 @@ pub fn dos_boot(mut cpu: Cpu, mut bus: Bus) -> u32 {
         exec_set_cli_cmdname(mut bus, target)
         let seg = dos_launch_name(mut bus, target)
         if seg != 0u32 {
-            if dos_seg_is_bcpl(mut bus, seg) {
-                let _ = dos_unloadseg(mut bus, seg)
-                dos_ws_w32(mut bus, DOS_W_LAUNCHED, 0u32)
-                continue
-            }
             if is_wbrun {
                 dos_setup_wbstartup(mut bus, seg, target, wb_proj)
             }
@@ -1646,6 +1698,19 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             else { dos_set_ioerr(mut bus, 0u32) }
             16u32
         },
+        TRAP_DOS_PARENTDIR2 => {
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            cpu.d[0u64] = 0u32
+            if info.0 {
+                let root = if info.1 == DOS_VOL_RAM { 0u32 } else { dos_vol_root(mut bus, info.1) }
+                let parent = if info.1 == DOS_VOL_RAM { dos_ram_parent(mut bus, info.2) } else { dos_entry_parent(mut bus, info.1, info.2) }
+                // ParentDir of a volume root returns a zero lock.
+                if parent != 0u32 && parent != info.2 && info.2 != root {
+                    cpu.d[0u64] = dos_lock_new(mut bus, info.1, parent, ACCESS_READ.to_u32())
+                }
+            }
+            12u32
+        },
         TRAP_DOS_UNLOCK | TRAP_DOS_UNLOCK2 => {
             let bptr = cpu.d[1u64]
             if bptr != 0u32 {
@@ -1787,7 +1852,31 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_DOS_EXECUTE2 => {
             let name = dos_cstr(mut bus, cpu.d[1u64])
             let cmd = dos_token(name, 0u64)
-            let args = dos_command_args(name)
+            // Execute applies <> redirection itself; the command sees the remaining words.
+            let raw_args = dos_command_args(name)
+            let args_b = std.bytes.Bytes.new()
+            let ti = 0u64
+            loop {
+                let tok = dos_token(raw_args, ti)
+                if tok.len() == 0u64 { break }
+                if tok.byte(0u64) == 62u8 {
+                    let path = if tok.len() > 1u64 { tok[1u64..].clone() } else { dos_token(raw_args, ti + 1u64) }
+                    let fh = dos_open_path(mut bus, path, MODE_NEWFILE)
+                    if fh != 0u32 { dos_ws_w32(mut bus, DOS_W_OUTPUT, fh) }
+                    if tok.len() == 1u64 { ti += 1u64 }
+                } else if tok.byte(0u64) == 60u8 {
+                    let path = if tok.len() > 1u64 { tok[1u64..].clone() } else { dos_token(raw_args, ti + 1u64) }
+                    let fh = dos_open_path(mut bus, path, MODE_OLDFILE)
+                    if fh != 0u32 { dos_ws_w32(mut bus, DOS_W_INPUT, fh) }
+                    if tok.len() == 1u64 { ti += 1u64 }
+                } else {
+                    if args_b.len() > 0u64 { args_b.push_byte(32u8) }
+                    let k = 0u64
+                    while k < tok.len() { args_b.push_byte(tok.byte(k)); k += 1u64 }
+                }
+                ti += 1u64
+            }
+            let args = try { args_b.to_str()? } catch { std.Malformed => raw_args.clone() }
             let seg = dos_launch_name(mut bus, cmd)
             if seg == 0u32 {
                 cpu.d[0u64] = 0u32
@@ -1795,6 +1884,8 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             }
             // Public ABI: Execute preserves D2-D7/A2-A6. The command returns by
             // RTS, so park those registers and resume through a restore stub.
+            // A0/A1/A7 are saved too: BCPL startup rebuilds A1 from the entry
+            // stack pointer, so a nested command must start at the stack top.
             bus.bk.exec_saved.push(cpu.d[2u64])
             bus.bk.exec_saved.push(cpu.d[3u64])
             bus.bk.exec_saved.push(cpu.d[4u64])
@@ -1806,23 +1897,43 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             bus.bk.exec_saved.push(cpu.a[4u64])
             bus.bk.exec_saved.push(cpu.a[5u64])
             bus.bk.exec_saved.push(cpu.a[6u64])
+            bus.bk.exec_saved.push(cpu.a[0u64])
+            bus.bk.exec_saved.push(cpu.a[1u64])
+            bus.bk.exec_saved.push(cpu.a[7u64])
+            // A nested command gets its own stack. Reusing the caller stack and
+            // resetting SP to the top lets the callee overwrite the return address.
+            // BCPL startup also rebuilds A1 from SP minus the stack size, so the
+            // callee stack base must sit above the caller's frames.
+            let stack_size = bus.read32(BK_THIS_TASK + 132u32)
+            let size_use = if stack_size < 1024u32 { 65536u32 } else { stack_size }
+            let temp = mem_alloc(mut bus, size_use, MEMF_PUBLIC | MEMF_CLEAR)
+            bus.bk.exec_saved.push(bus.read32(BK_THIS_TASK + TC_SPLOWER))
+            bus.bk.exec_saved.push(bus.read32(BK_THIS_TASK + TC_SPUPPER))
+            bus.bk.exec_saved.push(stack_size)
+            bus.bk.exec_saved.push(temp)
+            bus.bk.exec_saved.push(if temp != 0u32 { size_use } else { 0u32 })
             dos_set_args(mut bus, args)
             exec_set_cli_cmdname(mut bus, cmd)
             bus.write32(BK_THIS_TASK + PR_SEGLIST, seg)
             bus.write32(BK_BOOT_CLI + CLI_MODULE, seg)
-            cpu.a[7u64] = cpu.a[7u64] - 4u32
-            bus.write32(cpu.a[7u64], trap_stub_addr(TRAP_DOS_EXECUTE_DONE))
-            cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
-            cpu.d[0u64] = dos_arg_len(mut bus)
-            cpu.a[1u64] = 0u32
-            cpu.a[6u64] = BK_DOS_BASE
+            if temp != 0u32 {
+                let top = temp + size_use
+                bus.write32(BK_THIS_TASK + TC_SPLOWER, temp)
+                bus.write32(BK_THIS_TASK + TC_SPUPPER, top)
+                bus.write32(BK_THIS_TASK + 132u32, size_use)
+                cpu.a[7u64] = top
+                cpu.usp = top
+            }
+            bcpl_cli_enter(mut cpu, mut bus, size_use, trap_stub_addr(TRAP_DOS_EXECUTE_DONE))
             cpu.pc = dos_seg_entry(seg)
             20u32
         },
         TRAP_DOS_EXECUTE_DONE => {
+            // CLI entry pushed the stack size under the return stub.
+            cpu.a[7u64] = cpu.a[7u64] + 4u32
             let n = bus.bk.exec_saved.len()
-            if n >= 11u64 {
-                let base = n - 11u64
+            if n >= 19u64 {
+                let base = n - 19u64
                 cpu.d[2u64] = bus.bk.exec_saved[base]
                 cpu.d[3u64] = bus.bk.exec_saved[base + 1u64]
                 cpu.d[4u64] = bus.bk.exec_saved[base + 2u64]
@@ -1834,6 +1945,16 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
                 cpu.a[4u64] = bus.bk.exec_saved[base + 8u64]
                 cpu.a[5u64] = bus.bk.exec_saved[base + 9u64]
                 cpu.a[6u64] = bus.bk.exec_saved[base + 10u64]
+                cpu.a[0u64] = bus.bk.exec_saved[base + 11u64]
+                cpu.a[1u64] = bus.bk.exec_saved[base + 12u64]
+                cpu.a[7u64] = bus.bk.exec_saved[base + 13u64]
+                cpu.usp = cpu.a[7u64]
+                bus.write32(BK_THIS_TASK + TC_SPLOWER, bus.bk.exec_saved[base + 14u64])
+                bus.write32(BK_THIS_TASK + TC_SPUPPER, bus.bk.exec_saved[base + 15u64])
+                bus.write32(BK_THIS_TASK + 132u32, bus.bk.exec_saved[base + 16u64])
+                let temp = bus.bk.exec_saved[base + 17u64]
+                let temp_size = bus.bk.exec_saved[base + 18u64]
+                if temp != 0u32 && temp_size != 0u32 { mem_free_pub(mut bus, temp, temp_size) }
                 let keep = Vec.new<u32>()
                 let i = 0u64
                 while i < base {

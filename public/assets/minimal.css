@@ -744,6 +744,10 @@ html.in-stage .top-bar { display: none; }
   touch-action: none;
   user-select: none;
 }
+.amiga-stage.is-wide {
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: min(100dvh, calc(100vw * 9 / 16));
+}
 .amiga-canvas {
   display: block;
   width: 100%;

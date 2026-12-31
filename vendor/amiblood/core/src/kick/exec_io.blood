@@ -133,6 +133,10 @@ pub fn exec_waitio(mut cpu: Cpu, mut bus: Bus) -> u32 {
         cpu.a[1u64]
     }
     if io_pending(mut bus, req) {
+        let mask = io_port_mask(mut bus, req)
+        if mask != 0u32 && tasks_wait_switch(mut cpu, mut bus, mask, trap_stub_addr(TRAP_EXEC_WAITIO)) {
+            return 16u32
+        }
         if !bus.bk.io_waiting {
             io_begin_wait(mut cpu, mut bus, req)
         } else {

@@ -122,17 +122,18 @@ pub fn devices_open(mut cpu: Cpu, mut bus: Bus) -> u32 {
         if bus.read16(ioreq + 32u32) == 0u16 { bus.write16(ioreq + 32u32, 1u16) }
         bus.write8(ioreq + IO_ERROR, 0u8)
         cpu.d[0u64] = 0u32
+    } else if name.len() > 0u64 && name != "trackdisk.device" {
+        // A missing device is a normal OpenDevice failure; never leave io_Device pointing at trackdisk.
+        bus.write32(ioreq + IO_DEVICE, 0u32)
+        bus.write32(ioreq + IO_UNIT, 0u32)
+        bus.write8(ioreq + IO_ERROR, 0xFFu8)
+        cpu.d[0u64] = 0xFFu32
     } else {
         // Default to trackdisk.device for bootblock OpenDevice callers that leave A0 unset.
         bus.write32(ioreq + IO_DEVICE, BK_TD_DEV)
         bus.write32(ioreq + IO_UNIT, unit)
         bus.write8(ioreq + IO_ERROR, 0u8)
         cpu.d[0u64] = 0u32
-        if name.len() > 0u64 && name != "trackdisk.device" {
-            bk_log_unimpl(mut bus, cpu, TRAP_EXEC_OPENDEV)
-            cpu.d[0u64] = 0xFFu32
-            bus.write8(ioreq + IO_ERROR, 0xFFu8)
-        }
     }
     24u32
 }
@@ -345,6 +346,11 @@ priv fn console_rawkeyconvert(mut cpu: Cpu, mut bus: Bus) -> u32 {
 pub fn devices_doio(mut cpu: Cpu, mut bus: Bus) -> u32 {
     let req = cpu.a[1u64]
     let device = bus.read32(req + IO_DEVICE)
+    if device == 0u32 {
+        td_fail(mut cpu, mut bus, req, 0xFFu8)
+        td_finish(mut bus, req)
+        return 16u32
+    }
     if device == BK_TIMER_DEV {
         return timer_beginio(mut cpu, mut bus)
     }
@@ -356,7 +362,7 @@ pub fn devices_doio(mut cpu: Cpu, mut bus: Bus) -> u32 {
         input_execute(mut cpu, mut bus, req)
         return 24u32
     }
-    if device == BK_CONSOLE_DEV || device == BK_SERIAL_DEV {
+    if device == BK_AUDIO_DEV || device == BK_CONSOLE_DEV || device == BK_SERIAL_DEV {
         stub_device_execute(mut cpu, mut bus, req)
         return 24u32
     }

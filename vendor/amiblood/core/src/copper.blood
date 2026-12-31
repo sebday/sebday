@@ -172,7 +172,8 @@ pub fn Custom.run_copper_line(mut c: Custom, mut chip: Vec<u8>, chip_mask: u32) 
         return
     }
 
-    c.copper_snapshot()
+    // Lazily snapshot palette/display state only if a MOVE actually runs on this scanline.
+    let snapped = false
     // Limit Copper instructions per scanline to prevent infinite loops on corrupt lists
     let v_low = c.vpos & 0xFFu32
     let beam_h = 0u32
@@ -239,6 +240,10 @@ pub fn Custom.run_copper_line(mut c: Custom, mut chip: Vec<u8>, chip_mask: u32) 
                 c.cop_stopped = true
                 c.copper_finish_line()
                 return
+            }
+            if !snapped {
+                c.copper_snapshot()
+                snapped = true
             }
             c.write16(reg, ir2)
             c.copper_record(beam_h, reg, ir2)

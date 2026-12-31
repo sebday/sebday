@@ -228,3 +228,21 @@ test "cia tod alarm raises irq" {
     assert cia.irq_active()
     assert (cia.icr_data & 0x04u8) != 0u8
 }
+
+test "cia keyboard handshake sdr write in spmode output does not re-trigger sp irq" {
+    let cia = Cia.new(true)
+    cia.write(13u8, 0x88u8) // enable SP irq
+    cia.key_queue.push(0x63u8)
+    cia.tick(1u32)
+    assert cia.irq_active()
+    // ISR reads ICR (clears SP) and SDR, then pulses SPMODE=1 + writes 0 to SDR to handshake.
+    let icr = cia.read(13u8)
+    assert (icr & 0x08u8) != 0u8
+    let _ = cia.read(12u8)
+    cia.write(14u8, 0x40u8) // SPMODE = output
+    cia.write(12u8, 0x00u8) // clear SDR during handshake
+    cia.write(14u8, 0x00u8) // SPMODE = input
+    // Must NOT raise a spurious SP interrupt (which causes an infinite level-2 IRQ storm).
+    assert !cia.irq_active()
+    assert (cia.icr_data & 0x08u8) == 0u8
+}

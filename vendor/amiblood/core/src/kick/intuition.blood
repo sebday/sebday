@@ -1074,6 +1074,17 @@ pub fn intuition_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_INTUI_OPENSCREEN => { intui_open_screen(mut cpu, mut bus) },
         TRAP_INTUI_OPENSCREENTAGS => { intui_open_screen_tags(mut cpu, mut bus) },
         TRAP_INTUI_CLOSESCREEN => { intui_close_screen(mut cpu, mut bus) },
+        TRAP_INTUI_VIEWADDR => {
+            // ViewAddress() returns the active Intuition View. If the game has
+            // already pointed COP1LC at its own copper list, leave that display
+            // alone and report that Intuition is not driving the view.
+            // Custom-chip games call ViewAddress and then replace the display.
+            // Returning the Intuition View makes those games LoadView over their
+            // own copper list, so report no Intuition view while they own the screen.
+            let _ = bus.read32(BK_GFX_BASE + 34u32)
+            cpu.d[0u64] = 0u32
+            8u32
+        },
         TRAP_INTUI_SCREENTOFRONT => {
             intui_show_screen(mut bus, cpu.a[0u64])
             12u32

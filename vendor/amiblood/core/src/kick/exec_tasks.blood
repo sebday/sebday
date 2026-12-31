@@ -51,6 +51,11 @@ priv fn ctx_base(idx: u32) -> u32 {
 
 @overflow(wrap)
 pub fn tasks_save_cpu(mut cpu: Cpu, mut bus: Bus, task: u32) {
+    tasks_save_cpu_mode(mut cpu, mut bus, task, false)
+}
+
+@overflow(wrap)
+priv fn tasks_save_cpu_mode(mut cpu: Cpu, mut bus: Bus, task: u32, from_irq: bool) {
     if task == 0u32 { return }
     let idx = task_ensure(mut bus, task)
     let b = ctx_base(idx)
@@ -60,11 +65,37 @@ pub fn tasks_save_cpu(mut cpu: Cpu, mut bus: Bus, task: u32) {
         bus.bk.task_ctx[(b + 8u32 + i.to_u32()).to_u64()] = cpu.a[i]
         i += 1u64
     }
-    bus.bk.task_ctx[(b + 16u32).to_u64()] = cpu.pc
-    bus.bk.task_ctx[(b + 17u32).to_u64()] = cpu.sr.to_u32()
-    bus.bk.task_ctx[(b + 18u32).to_u64()] = cpu.usp
-    bus.bk.task_ctx[(b + 19u32).to_u64()] = 1u32
-    bus.write32(task + TC_SPREG, cpu.a[7u64])
+    // A vblank switch happens while the interrupt frame is still on SSP.
+    // Another task can reuse that supervisor stack before this task runs
+    // RTE, so save the interrupted user PC/SR/USP and drop the frame now.
+    // Never do this on synchronous Wait/AddTask/Signal switches, where A7
+    // is the task's own call stack rather than a VBlank exception frame.
+    let save_pc = cpu.pc
+    let save_sr = cpu.sr
+    let save_a7 = cpu.a[7u64]
+    let save_usp = cpu.usp
+    let flag = 1u32
+    if from_irq && (cpu.sr & SR_S) != 0u16 {
+        let stacked_sr = bus.read16(cpu.a[7u64])
+        if (stacked_sr & SR_S) == 0u16 {
+            save_sr = stacked_sr
+            save_pc = bus.read32(cpu.a[7u64] + 2u32)
+            save_a7 = cpu.usp
+            save_usp = cpu.usp
+            flag = 2u32
+            let drop = if cpu.cpu020 { 8u32 } else { 6u32 }
+            cpu.a[7u64] = cpu.a[7u64] + drop
+            cpu.ssp = cpu.a[7u64]
+        }
+    } else if (cpu.sr & SR_S) == 0u16 {
+        save_usp = cpu.a[7u64]
+    }
+    bus.bk.task_ctx[(b + 15u32).to_u64()] = save_a7
+    bus.bk.task_ctx[(b + 16u32).to_u64()] = save_pc
+    bus.bk.task_ctx[(b + 17u32).to_u64()] = save_sr.to_u32()
+    bus.bk.task_ctx[(b + 18u32).to_u64()] = save_usp
+    bus.bk.task_ctx[(b + 19u32).to_u64()] = flag
+    bus.write32(task + TC_SPREG, save_a7)
 }
 
 @overflow(wrap)
@@ -79,9 +110,17 @@ pub fn tasks_restore_cpu(mut cpu: Cpu, mut bus: Bus, task: u32) {
         cpu.a[i] = bus.bk.task_ctx[(b + 8u32 + i.to_u32()).to_u64()]
         i += 1u64
     }
-    cpu.pc = bus.bk.task_ctx[(b + 16u32).to_u64()]
-    cpu.sr = bus.bk.task_ctx[(b + 17u32).to_u64()].to_u16()
+    let save_a7 = bus.bk.task_ctx[(b + 15u32).to_u64()]
+    let save_sr = bus.bk.task_ctx[(b + 17u32).to_u64()].to_u16()
     cpu.usp = bus.bk.task_ctx[(b + 18u32).to_u64()]
+    cpu.pc = bus.bk.task_ctx[(b + 16u32).to_u64()]
+    cpu.set_sr(save_sr)
+    cpu.a[7u64] = save_a7
+    if (save_sr & SR_S) == 0u16 {
+        cpu.usp = save_a7
+    } else {
+        cpu.ssp = save_a7
+    }
     bus.bk.this_task = task
     bus.write32(BK_EXEC_BASE + EXB_THISTASK, task)
     bus.write8(task + TC_STATE, TS_RUN)
@@ -200,10 +239,15 @@ priv fn tasks_pick_ready(mut bus: Bus) -> u32 {
 
 @overflow(wrap)
 pub fn tasks_switch_to(mut cpu: Cpu, mut bus: Bus, next: u32, save_pc: u32) {
+    tasks_switch_to_mode(mut cpu, mut bus, next, save_pc, false)
+}
+
+@overflow(wrap)
+priv fn tasks_switch_to_mode(mut cpu: Cpu, mut bus: Bus, next: u32, save_pc: u32, from_irq: bool) {
     let cur = if bus.bk.this_task != 0u32 { bus.bk.this_task } else { BK_THIS_TASK }
     if next == 0u32 || next == cur { return }
     cpu.pc = save_pc
-    tasks_save_cpu(mut cpu, mut bus, cur)
+    tasks_save_cpu_mode(mut cpu, mut bus, cur, from_irq)
     if bus.read8(cur + TC_STATE) != TS_WAIT {
         bus.write8(cur + TC_STATE, TS_READY)
         task_list_enqueue(mut bus, BK_EXEC_BASE + EXB_TASKREADY, cur)
@@ -354,12 +398,17 @@ pub fn tasks_on_vblank(mut cpu: Cpu, mut bus: Bus) {
     if bus.bk.forbid_cnt > 0i32 { return }
     if bus.bk.irq_depth > 0u32 { return }
     if bus.bk.input_active { return }
-    // Quantum: rotate to the next ready task when one exists.
+    // Quantum: honour task priority. Preempt if a higher-priority task is ready,
+    // or round-robin among equal-priority ready tasks. Never preempt for a lower priority.
     let next = tasks_pick_ready(mut bus)
     if next == 0u32 { return }
     let cur = if bus.bk.this_task != 0u32 { bus.bk.this_task } else { BK_THIS_TASK }
     if next == cur { return }
-    tasks_switch_to(mut cpu, mut bus, next, cpu.pc)
+    if bus.read8(cur + TC_STATE) != TS_WAIT && task_pri(mut bus, next) < task_pri(mut bus, cur) {
+        task_list_enqueue(mut bus, BK_EXEC_BASE + EXB_TASKREADY, next)
+        return
+    }
+    tasks_switch_to_mode(mut cpu, mut bus, next, cpu.pc, true)
 }
 
 @overflow(wrap)

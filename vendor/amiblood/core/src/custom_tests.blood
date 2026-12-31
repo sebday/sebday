@@ -302,13 +302,14 @@ test "AGA FMODE bitplane DMA advances by fetched bytes" {
     bus.custom.bplpt[0u64] = 0x4000u32
     bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
     assert bus.custom.bplpt[0u64] == 0x4000u32 + 40u32
-    // FMODE 32-bit and 64-bit fetch still count 16-bit words, so the
-    // pointer must land on the same end address for this DDF span.
+    // FMODE 32-bit (DDFSTOP=$C8) and 64-bit (DDFSTOP=$A0/$B8) fetch 20 words (40 bytes).
     bus.custom.fmode = 1u16
+    bus.custom.ddfstop = 0x00C8u16
     bus.custom.bplpt[0u64] = 0x4000u32
     bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
     assert bus.custom.bplpt[0u64] == 0x4000u32 + 40u32
     bus.custom.fmode = 3u16
+    bus.custom.ddfstop = 0x00A0u16
     bus.custom.bplpt[0u64] = 0x4000u32
     bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
     assert bus.custom.bplpt[0u64] == 0x4000u32 + 40u32
@@ -857,6 +858,97 @@ test "blitter line SING plots one dot" {
     assert drawn == 0x8000u16
 }
 
+test "blitter line mode with USED=0 (0x0A4A) still plots pixels via BLTCPT" {
+    let bus = custom_bus()
+    bus.write16(0x3000u32, 0u16)
+    bus.write16(0x302Cu32, 0u16)
+    bus.write16(0x3058u32, 0u16)
+    // Standard filled-vector XOR line setup: USEA|USEC (USED=0), LF=0x4A
+    bus.write16(0xDFF040u32, 0x0A4Au16)
+    bus.write16(0xDFF042u32, 0x0043u16) // SIGN | LINE | SING (vertical major, down)
+    bus.write16(0xDFF044u32, 0xFFFFu16)
+    bus.write16(0xDFF046u32, 0xFFFFu16)
+    bus.write16(0xDFF048u32, 0x0000u16)
+    bus.write16(0xDFF04Au32, 0x3000u16)
+    bus.write16(0xDFF054u32, 0x0000u16)
+    bus.write16(0xDFF056u32, 0x3000u16)
+    bus.write16(0xDFF060u32, 44u16)
+    bus.write16(0xDFF062u32, 0u16)
+    bus.write16(0xDFF064u32, 0xFFF8u16)
+    bus.write16(0xDFF072u32, 0xFFFFu16)
+    bus.write16(0xDFF074u32, 0x8000u16)
+    bus.write16(0xDFF050u32, 0x0000u16)
+    bus.write16(0xDFF052u32, 0xFFFAu16)
+    bus.write16(0xDFF096u32, 0x8240u16)
+    bus.write16(0xDFF058u32, 0x00C2u16) // height 3, width 2
+    assert bus.read16(0x3000u32) == 0x8000u16
+    assert bus.read16(0x302Cu32) == 0x8000u16
+    assert bus.read16(0x3058u32) == 0x8000u16
+}
+
+test "AGA FMODE=3 LoRes DDF $38/$A0 and $38/$D0 both fetch 20 words (320px)" {
+    let bus = custom_bus()
+    bus.write16(0xDFF1FCu32, 0x0003u16) // FMODE = 64-bit bitplane fetch
+    bus.write16(0xDFF100u32, 0x4200u16) // LoRes 4 planes
+    bus.write16(0xDFF092u32, 0x0038u16) // DDFSTRT
+    bus.write16(0xDFF094u32, 0x00A0u16) // Nexus 7 Part 2 DDFSTOP
+    assert bus.custom.bpl_fetch_words() == 20u32
+    bus.write16(0xDFF094u32, 0x00D0u16) // Deluxe Galaga AGA DDFSTOP (hard-stopped before $D8)
+    assert bus.custom.bpl_fetch_words() == 20u32
+    // Nexus 7 Archmage: FMODE=3 LoRes overscan scroll $18/$C0 -> 28 words (56 bytes).
+    bus.write16(0xDFF100u32, 0x0211u16) // 8 planes LoRes
+    bus.write16(0xDFF092u32, 0x0018u16)
+    bus.write16(0xDFF094u32, 0x00C0u16)
+    assert bus.custom.bpl_fetch_words() == 28u32
+    // Nexus 7 Part 1: FMODE=1 HiRes $30/$D8 -> 44 words (88 bytes).
+    bus.write16(0xDFF1FCu32, 0x0001u16)
+    bus.write16(0xDFF100u32, 0xE201u16)
+    bus.write16(0xDFF092u32, 0x0030u16)
+    bus.write16(0xDFF094u32, 0x00D8u16)
+    assert bus.custom.bpl_fetch_words() == 44u32
+}
+
+test "Agnus DDFSTOP hard-stop at $D8 clamps LoRes $28/$E0 to 23 words (46 bytes)" {
+    let bus = custom_bus()
+    bus.write16(0xDFF1FCu32, 0x0000u16)
+    bus.write16(0xDFF100u32, 0x2200u16) // LoRes 2 planes
+    bus.write16(0xDFF092u32, 0x0028u16) // DDFSTRT
+    bus.write16(0xDFF094u32, 0x00E0u16) // DDFSTOP past $D8 hard-stop
+    assert bus.custom.bpl_fetch_words() == 23u32
+}
+
+test "CIA-B INT_EXTER re-asserts when INTREQ cleared before CIA ICR" {
+    let bus = custom_bus()
+    bus.cia_b.icr_mask = 0x01u8
+    bus.cia_b.set_irq(0x01u8)
+    bus.sync_cia_irqs()
+    assert (bus.custom.intreq & INT_EXTER) != 0u16
+    // Clearing INTREQ while CIA-B ICR is still asserted must re-latch INT_EXTER immediately.
+    bus.write16(0xDFF09Cu32, INT_EXTER)
+    assert (bus.custom.intreq & INT_EXTER) != 0u16
+    // Once CIA-B ICR is read (acknowledged), clearing INTREQ clears INT_EXTER.
+    let _ = bus.read8(0x00BFDD00u32)
+    bus.write16(0xDFF09Cu32, INT_EXTER)
+    assert (bus.custom.intreq & INT_EXTER) == 0u16
+}
+
+test "Bloodstart idle loop keeps CIA E-clock locked to 709379 Hz without overshoot" {
+    let m = Amiga.new_bloodstart()
+    m.reset()
+    // Run a few frames to reach the Bloodstart idle loop (400-cycle TRAP_IDLE).
+    m.run_frames(5u64)
+    // Start CIA-B Timer A at 65535 and run exactly 10 PAL frames (0.2s -> ~141,648 E-clocks).
+    m.bus.write8(0x00BFD400u32, 0xFFu8)
+    m.bus.write8(0x00BFD500u32, 0xFFu8)
+    m.bus.write8(0x00BFDE00u32, 0x11u8) // force load + start continuous
+    let e_start = m.bus.read8(0x00BFD400u32).to_u32() | (m.bus.read8(0x00BFD500u32).to_u32() << 8u32)
+    m.run_frames(1u64)
+    let e_end = m.bus.read8(0x00BFD400u32).to_u32() | (m.bus.read8(0x00BFD500u32).to_u32() << 8u32)
+    let elapsed = e_start - e_end
+    // 1 PAL frame = 312 * 454 / 10 = 14,164 E-clocks (allow +/- 80 for frame boundary).
+    assert elapsed >= 14080u32 && elapsed <= 14250u32
+}
+
 test "blitter zero blit sets BZERO" {
     let bus = custom_bus()
     bus.write16(0x2000u32, 0u16)
@@ -916,18 +1008,16 @@ test "ehb halfbrite uses plane 6" {
     assert bus.custom.fb[row] == 0xFF785028u32
 }
 
-test "bplcon2 sprite priority can hide a sprite behind the playfield" {
+test "bplcon2 sprite priority can hide or reveal a sprite over the playfield" {
     let bus = custom_bus()
     setup_lores_line(mut bus)
     bus.custom.bplcon0 = 0x1200u16
     bus.chip[0x4000u64] = 0x80u8
     bus.custom.aga_rgb[1u64] = 0x0000FF00u32
-    bus.custom.bplcon2 = 0x0008u16 // PF1P=1? bits 2-0 = 0, bits 5-3 for PF2. PF1 priority 1 puts sprite pair 0 behind PF1? 
-    // sprite_in_front: pair + clamped < 4. pair 0 is in front when pri < 4.
-    bus.custom.bplcon2 = 0x0004u16 // PF1P = 4, sprites behind playfield
+    bus.custom.bplcon2 = 0x0000u16 // PF2P = 0: playfield in front of all sprites
     bus.custom.render_scanline(bus.chip.view_of(), CHIP_RAM_MASK)
-    bus.custom.sprpos[0u64] = 0x3C81u16
-    bus.custom.sprctl[0u64] = 0x3E00u16
+    bus.custom.sprpos[0u64] = 0x3C40u16 // HSTART $81 -> x=0
+    bus.custom.sprctl[0u64] = 0x3E01u16
     bus.custom.spr_vstart[0u64] = 60u32
     bus.custom.spr_vstop[0u64] = 62u32
     bus.custom.spr_armed[0u64] = true
@@ -937,6 +1027,33 @@ test "bplcon2 sprite priority can hide a sprite behind the playfield" {
     bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
     let row = (60u64 - 44u64) * FB_W
     assert bus.custom.fb[row] == 0xFF00FF00u32
+    // Standard single-playfield BPLCON2=$0024 (PF2P=4) puts all sprite pairs in front.
+    bus.custom.bplcon2 = 0x0024u16
+    bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
+    assert bus.custom.fb[row] == 0xFFFF0000u32
+}
+
+test "copper SPRxCTL write after line 25 is not overwritten when SPREN turns on" {
+    let bus = custom_bus()
+    // Pixel data directly at $2000 (no POS/CTL header, like Skidmarks).
+    bus.write16(0x2000u32, 0x8000u16)
+    bus.write16(0x2002u32, 0x0000u16)
+    bus.write16(0xDFF1A2u32, 0x0F00u16) // COLOR17 red
+    let v = 0u32
+    while v < 60u32 {
+        bus.custom.vpos = v
+        if v == 32u32 {
+            bus.write16(0xDFF140u32, 0x3250u16) // SPR0POS: VSTART=50, H=$A0 (fb x=62)
+            bus.write16(0xDFF142u32, 0x3400u16) // SPR0CTL: VSTOP=52
+            bus.write16(0xDFF120u32, 0x0000u16)
+            bus.write16(0xDFF122u32, 0x2000u16)
+        } else if v == 34u32 {
+            bus.write16(0xDFF096u32, 0x8220u16) // enable SPREN after line 25
+        }
+        bus.custom.draw_sprites(bus.chip.view_of(), CHIP_RAM_MASK)
+        v = v + 1u32
+    }
+    assert bus.custom.fb[6u64 * FB_W + 62u64] == ocs_to_argb(0x0F00u16)
 }
 
 test "fmode 32-bit fetch still paints the first lores pixel" {

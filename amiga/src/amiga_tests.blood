@@ -56,15 +56,34 @@ test "web desktop injects posts and personal icons into Bloodbench" {
         if os.icons[i].label == "Demoscene" {
             found_demos = true
             assert os.icons[i].volume == "Demos:"
-            assert os.icons[i].x == 278i32
+            assert os.icons[i].x == 26i32 && os.icons[i].y == 196i32
+        }
+        if os.icons[i].label == "About Seb" {
+            found_about = true
+            assert os.icons[i].x == 530i32
         }
         if os.icons[i].label == "OctaMED" { found_octamed = true }
         if os.icons[i].label == "DeluxePaint" { found_dpaint = true }
-        if os.icons[i].label == "Deluxe Galaga" { found_galaga = true }
-        if os.icons[i].label == "Skidmarks" { found_skidmarks = true }
-        if os.icons[i].label == "Worms" { found_worms = true }
-        if os.icons[i].label == "The Settlers" { found_settlers = true }
-        if os.icons[i].label == "Zeewolf 2" { found_zeewolf = true }
+        if os.icons[i].label == "Deluxe Galaga" {
+            found_galaga = true
+            assert os.icons[i].x == 152i32 && os.icons[i].y == 28i32
+        }
+        if os.icons[i].label == "Zeewolf 2" {
+            found_zeewolf = true
+            assert os.icons[i].x == 152i32 && os.icons[i].y == 70i32
+        }
+        if os.icons[i].label == "Skidmarks" {
+            found_skidmarks = true
+            assert os.icons[i].x == 152i32 && os.icons[i].y == 112i32
+        }
+        if os.icons[i].label == "Worms" {
+            found_worms = true
+            assert os.icons[i].x == 152i32 && os.icons[i].y == 154i32
+        }
+        if os.icons[i].label == "The Settlers" {
+            found_settlers = true
+            assert os.icons[i].x == 152i32 && os.icons[i].y == 196i32
+        }
     }
     assert found_about
     assert found_shed
@@ -80,6 +99,10 @@ test "web desktop injects posts and personal icons into Bloodbench" {
     let found_sota = false
     let found_jesus = false
     let found_nexus = false
+    let found_friday = false
+    let found_moon = false
+    let found_roots = false
+    let found_origin = false
     for i in 0u64..os.vfs.entries.len() {
         if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "State of the Art" {
             found_sota = true
@@ -91,15 +114,50 @@ test "web desktop injects posts and personal icons into Bloodbench" {
         if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Nexus 7" {
             found_nexus = true
         }
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Friday at Eight" {
+            found_friday = true
+            assert os.vfs.entries[i].app_id == amigabos.APP_ADF_BASE + 10u8
+        }
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Full Moon" {
+            found_moon = true
+        }
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Roots" {
+            found_roots = true
+        }
+        if os.vfs.entries[i].volume == "Demos:" && os.vfs.entries[i].name == "Origin" {
+            found_origin = true
+            assert os.vfs.entries[i].app_id == amigabos.APP_ADF_BASE + 13u8
+        }
     }
     assert found_sota
     assert found_jesus
     assert found_nexus
+    assert found_friday
+    assert found_moon
+    assert found_roots
+    assert found_origin
     assert disk_file(0u8) == "octamed.adf"
+    assert disk_file2(0u8) == "octamed-jungle.adf"
+    assert disk_file3(0u8) == "octamed-jungle-2.adf"
+    assert disk_count_for(0u8) == 3u8
     assert disk_file(4u8) == "worms-demo.adf"
     assert disk_file2(4u8) == "worms-demo-2.adf"
     assert disk_file2(8u8) == "jesus-on-es-2.adf"
+    assert disk_file(13u8) == "origin.adf"
+    assert disk_file2(13u8) == "origin-2.adf"
     assert disk_url("deluxe-galaga.adf") == "/disks/deluxe-galaga.adf"
+    assert amiga_raw_from_key("F1") == 0x50u8
+    assert amiga_raw_from_key("F2") == 0x51u8
+    assert amiga_raw_from_key("F3") == 0x52u8
+    assert amiga_raw_from_key("F4") == 0x53u8
+    assert amiga_raw_from_key("Alt") == 0x67u8
+    let fire_on = State { joy_fire: true, autofire: true, autofire_phase: 0u32 }
+    let fire_off = State { joy_fire: true, autofire: true, autofire_phase: 3u32 }
+    assert joy_fire_now(fire_on)
+    assert !joy_fire_now(fire_off)
+    assert mouse_chunk(200i32) == 127i32
+    assert mouse_chunk(-200i32) == -127i32
+    assert mouse_chunk(40i32) == 40i32
     assert joy1_dat(false, false, false, false) == 0u16
     assert joy1_dat(true, false, false, false) == 0x0100u16
     assert joy1_dat(false, false, true, false) == 0x0300u16
@@ -117,6 +175,16 @@ test "web desktop injects posts and personal icons into Bloodbench" {
     let (x1, y1) = map_ptr(st, 1.0f32, 1.0f32)
     assert x0 == 0i32 && y0 == 0i32
     assert x1 == 639i32 && y1 == 255i32
+    let wide = State { shader_id: amigabos.SHADER_SHARP, fb_w: 960u32, fb_h: 270u32 }
+    let (wx, wy) = map_ptr(wide, 1.0f32, 1.0f32)
+    assert wx == 959i32 && wy == 269i32
+    os.set_widescreen_pref(true)
+    place_web_icons(mut os)
+    let about_x = 0i32
+    for i in 0u64..os.icons.len() {
+        if os.icons[i].label == "About Seb" { about_x = os.icons[i].x }
+    }
+    assert about_x == 850i32
 }
 
 test "Bloodstart ADF insert is writable and mounts DF0 into Bloodbench" {

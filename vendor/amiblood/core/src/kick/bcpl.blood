@@ -1,0 +1,588 @@
+namespace amiga_core
+
+// Clean-room BCPL CLI runtime for Bloodstart 40.68.
+// Register, global-vector, and startup conventions come from public
+// AmigaDOS / BCPL documentation only.
+
+pub const BK_BCPL_A5: u32 = 0x00F82000u32
+pub const BK_BCPL_CALL: u32 = 0x00F82020u32
+pub const BK_BCPL_RETN: u32 = 0x00F82060u32
+pub const BK_BCPL_PARK: u32 = 0x00F82080u32
+pub const BK_BCPL_STUBS: u32 = 0x00F82100u32
+
+pub const TRAP_BCPL_MUL: u16 = 0x2B0u16
+pub const TRAP_BCPL_DIV: u16 = 0x2B1u16
+pub const TRAP_BCPL_PARK: u16 = 0x2B2u16
+pub const TRAP_BCPL_FN0: u16 = 0x2C0u16
+
+pub const BCPL_GV_NEGSZ: u32 = 0x90u32
+pub const BCPL_GV_SLOTS: u32 = 160u32
+pub const BCPL_TRUE: u32 = 0xFFFFFFFFu32
+
+// Implemented global-vector functions. Index in this table selects the ROM stub.
+priv const BCPL_FN_OFF: [i32; 32] = [
+    0x08i32, 0x28i32, 0x38i32, 0x70i32, 0x74i32, 0x78i32, 0x84i32, 0x9Ci32,
+    0xA8i32, 0xC0i32, 0xCCi32, 0xF0i32, 0x104i32, 0x108i32, 0x124i32, 0x128i32,
+    0x134i32, 0x138i32, 0x160i32, 0x164i32, 0x174i32, 0x1B8i32, 0x1BCi32, 0x1C4i32,
+    0x218i32, -0x68i32, -0x04i32, -0x0Ci32, -0x18i32, -0x2Ci32, -0x4Ci32, -0x6Ci32
+]
+
+pub fn bcpl_stub_addr(index: u32) -> u32 {
+    BK_BCPL_STUBS + index * 4u32
+}
+
+pub fn bcpl_emit_rom(mut rom: Vec<u8>) {
+    // A5+0 jumps to the real caller so A5+$10 / A5+$12 stay the mul/div traps.
+    rom_w16(mut rom, BK_BCPL_A5, 0x4EF9u16)
+    rom_w32(mut rom, BK_BCPL_A5 + 2u32, BK_BCPL_CALL)
+    rom_w16(mut rom, BK_BCPL_A5 + 0x10u32, 0xA000u16 | TRAP_BCPL_MUL)
+    rom_w16(mut rom, BK_BCPL_A5 + 0x12u32, 0xA000u16 | TRAP_BCPL_DIV)
+
+    // Public BCPL caller: pop the JSR return, save A1/A3/A4 under the new
+    // frame, store D1-D4 at the frame base, and jump to A4. A7 is untouched
+    // apart from that pop, which CLI startup and finish paths rely on.
+    let c = BK_BCPL_CALL
+    rom_w16(mut rom, c, 0x265Fu16)             // move.l (a7)+, a3
+    rom_w16(mut rom, c + 2u32, 0x48F1u16)      // movem.l a1/a3-a4, -12(a1,d0.l)
+    rom_w16(mut rom, c + 4u32, 0x1A00u16)
+    rom_w16(mut rom, c + 6u32, 0x08F4u16)
+    rom_w16(mut rom, c + 8u32, 0xD3C0u16)      // adda.l d0, a1
+    rom_w16(mut rom, c + 10u32, 0x48D1u16)     // movem.l d1-d4, (a1)
+    rom_w16(mut rom, c + 12u32, 0x001Eu16)
+    rom_w16(mut rom, c + 14u32, 0x4ED4u16)     // jmp (a4)
+
+    // Returner: drop this frame, then restore the caller's A4 from the parent
+    // frame. The current frame saved the callee entry, but the caller still
+    // needs A4 as its own function base for A4-relative addresses.
+    let r = BK_BCPL_RETN
+    rom_w16(mut rom, r, 0x2669u16)             // movea.l -8(a1), a3
+    rom_w16(mut rom, r + 2u32, 0xFFF8u16)
+    rom_w16(mut rom, r + 4u32, 0x2269u16)      // movea.l -12(a1), a1
+    rom_w16(mut rom, r + 6u32, 0xFFF4u16)
+    rom_w16(mut rom, r + 8u32, 0x2869u16)      // movea.l -4(a1), a4
+    rom_w16(mut rom, r + 10u32, 0xFFFCu16)
+    rom_w16(mut rom, r + 12u32, 0x4ED3u16)     // jmp (a3)
+
+    rom_w16(mut rom, BK_BCPL_PARK, 0xA000u16 | TRAP_BCPL_PARK)
+    rom_w16(mut rom, BK_BCPL_PARK + 2u32, 0x60FAu16) // bra.s park
+
+    let i = 0u32
+    while i < 32u32 {
+        let a = bcpl_stub_addr(i)
+        rom_w16(mut rom, a, 0xA000u16 | (TRAP_BCPL_FN0 + i.to_u16()))
+        rom_w16(mut rom, a + 2u32, 0x4ED6u16) // jmp (a6)
+        i += 1u32
+    }
+}
+
+@overflow(wrap)
+priv fn bcpl_gv_addr(bus: Bus, off: i32) -> u32 {
+    let gv = bus.bk.bcpl_gv
+    if off >= 0i32 { gv + off.to_u32() } else { gv - ((-off).to_u32()) }
+}
+
+@overflow(wrap)
+pub fn bcpl_ensure(mut bus: Bus) {
+    if bus.bk.bcpl_gv != 0u32 { return }
+    let bytes = BCPL_GV_NEGSZ + BCPL_GV_SLOTS * 4u32
+    let raw = mem_alloc(mut bus, bytes, MEMF_PUBLIC | MEMF_CLEAR)
+    if raw == 0u32 { return }
+    let gv = raw + BCPL_GV_NEGSZ
+    bus.bk.bcpl_gv = gv
+    bus.write32(gv, BCPL_GV_SLOTS)
+    let i = 0u32
+    while i < 32u32 {
+        bus.write32(bcpl_gv_addr(bus, BCPL_FN_OFF[i.to_u64()]), bcpl_stub_addr(i))
+        i += 1u32
+    }
+    bus.write32(gv + 0x170u32, BK_INTUI_BASE)
+
+    // Fake system segList so BCPL startup installSeg fills a private GV.
+    let stub_bytes = 32u32 * 6u32
+    let table_off = 8u32 + stub_bytes
+    let mod_bytes = table_off + 4u32 + 32u32 * 8u32 + 4u32
+    let seg = mem_alloc(mut bus, 4u32 + mod_bytes, MEMF_PUBLIC | MEMF_CLEAR)
+    if seg != 0u32 {
+        let module = seg + 4u32
+        bus.write32(module, mod_bytes / 4u32)
+        let si = 0u32
+        while si < 32u32 {
+            let stub = module + 8u32 + si * 6u32
+            bus.write16(stub, 0x4EF9u16)
+            bus.write32(stub + 2u32, bcpl_stub_addr(si))
+            si += 1u32
+        }
+        // 0 terminator, (gv index, byte offset) pairs, then the max GV size.
+        let table = module + table_off
+        bus.write32(table, 0u32)
+        si = 0u32
+        while si < 32u32 {
+            let slot = table + 4u32 + si * 8u32
+            bus.write32(slot, (BCPL_FN_OFF[si.to_u64()] / 4i32).to_u32())
+            bus.write32(slot + 4u32, 8u32 + si * 6u32)
+            si += 1u32
+        }
+        bus.write32(table + 4u32 + 32u32 * 8u32, 0x86u32)
+        bus.bk.bcpl_sysseg = seg >> 2u32
+    }
+
+    let arr = mem_alloc(mut bus, 8u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if arr != 0u32 {
+        bus.write32(arr, 1u32)
+        bus.write32(arr + 4u32, bus.bk.bcpl_sysseg)
+        bus.bk.bcpl_segarray = arr >> 2u32
+    }
+
+    let root = mem_alloc(mut bus, 64u32, MEMF_PUBLIC | MEMF_CLEAR)
+    // DosInfo includes the V36 semaphores after di_NetHand.
+    let info = mem_alloc(mut bus, 192u32, MEMF_PUBLIC | MEMF_CLEAR)
+    // rn_TaskArray is a BPTR to [maxCLI, process id...]. Process id is the MsgPort.
+    let tasks = mem_alloc(mut bus, 84u32, MEMF_PUBLIC | MEMF_CLEAR)
+    // Resident Segment: seg_Next, seg_UC, seg_Seg, then the BSTR name at byte 12.
+    let cli_seg = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if root != 0u32 && info != 0u32 && tasks != 0u32 && cli_seg != 0u32 {
+        bus.write32(tasks, 20u32)
+        bus.write32(tasks + 4u32, BK_THIS_TASK + PR_MSGPORT)
+        bus.write32(cli_seg + 4u32, 0xFFFFFFFFu32) // CMD_SYSTEM: use count stays negative
+        bus.write32(cli_seg + 8u32, bus.bk.bcpl_sysseg)
+        bcpl_put_bstr(mut bus, cli_seg + 12u32, "CLI")
+        bus.write32(info + 0x10u32, cli_seg >> 2u32) // di_NetHand resident list
+        bus.write32(root, tasks >> 2u32)
+        bus.write32(root + 4u32, bus.bk.bcpl_sysseg) // rn_ConsoleSegment
+        bus.write32(root + 0x18u32, info >> 2u32)
+        bus.bk.bcpl_root = root >> 2u32
+        bus.write32(BK_DOS_BASE + 34u32, root)
+        bus.write32(BK_DOS_BASE + 38u32, gv)
+    }
+}
+
+@overflow(wrap)
+pub fn bcpl_cli_enter(mut cpu: Cpu, mut bus: Bus, stack_size: u32, ret: u32) {
+    bcpl_ensure(mut bus)
+    cpu.a[7u64] = cpu.a[7u64] - 4u32
+    bus.write32(cpu.a[7u64], stack_size)
+    cpu.a[7u64] = cpu.a[7u64] - 4u32
+    bus.write32(cpu.a[7u64], ret)
+    cpu.a[0u64] = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+    cpu.d[0u64] = dos_arg_len(mut bus)
+    // BCPL frames grow upward from A1. Start above the saved-frame area.
+    let lower = bus.read32(BK_THIS_TASK + TC_SPLOWER)
+    cpu.a[1u64] = if lower != 0u32 { lower + 16u32 } else { cpu.a[7u64] - stack_size + 16u32 }
+    cpu.a[2u64] = bus.bk.bcpl_gv
+    cpu.a[5u64] = BK_BCPL_A5
+    cpu.a[6u64] = BK_BCPL_RETN
+}
+
+@overflow(wrap)
+priv fn bcpl_bstr(mut bus: Bus, bptr: u32) -> str {
+    if bptr == 0u32 { return "" }
+    let addr = bptr << 2u32
+    let n = bus.read8(addr).to_u32()
+    let out = std.bytes.Bytes.new()
+    let i = 0u32
+    while i < n {
+        out.push_byte(bus.read8(addr + 1u32 + i))
+        i += 1u32
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+@overflow(wrap)
+priv fn bcpl_put_bstr(mut bus: Bus, addr: u32, s: str) {
+    let n = if s.len() > 255u64 { 255u64 } else { s.len() }
+    bus.write8(addr, n.to_u8())
+    let i = 0u64
+    while i < n {
+        bus.write8(addr + 1u32 + i.to_u32(), s.byte(i))
+        i += 1u64
+    }
+}
+
+@overflow(wrap)
+priv fn bcpl_write_out(mut bus: Bus, text: str) {
+    let out = dos_ws_r32(mut bus, DOS_W_OUTPUT)
+    if out == 0u32 || text.len() == 0u64 { return }
+    let buf = mem_alloc(mut bus, text.len().to_u32() + 1u32, MEMF_PUBLIC)
+    if buf == 0u32 { return }
+    let i = 0u64
+    while i < text.len() {
+        bus.write8(buf + i.to_u32(), text.byte(i))
+        i += 1u64
+    }
+    let _ = dos_write_fh(mut bus, out, buf, text.len().to_u32())
+    mem_free_pub(mut bus, buf, text.len().to_u32() + 1u32)
+}
+
+@overflow(wrap)
+priv fn bcpl_getvec(mut bus: Bus, lw: u32) -> u32 {
+    let n = if lw == 0u32 { 1u32 } else { lw }
+    let bytes = n * 4u32
+    let addr = mem_alloc(mut bus, bytes, MEMF_PUBLIC | MEMF_CLEAR)
+    if addr == 0u32 { return 0u32 }
+    bus.bk.bcpl_vecs.push(addr >> 2u32)
+    bus.bk.bcpl_vecs.push(bytes)
+    addr >> 2u32
+}
+
+@overflow(wrap)
+priv fn bcpl_freevec(mut bus: Bus, bptr: u32) {
+    let i = 0u64
+    while i + 1u64 < bus.bk.bcpl_vecs.len() {
+        if bus.bk.bcpl_vecs[i] == bptr {
+            mem_free_pub(mut bus, bptr << 2u32, bus.bk.bcpl_vecs[i + 1u64])
+            bus.bk.bcpl_vecs[i] = 0u32
+            return
+        }
+        i += 2u64
+    }
+}
+
+@overflow(wrap)
+priv fn bcpl_install_seg(mut cpu: Cpu, mut bus: Bus, segb: u32) -> u32 {
+    if segb == 0u32 || cpu.a[2u64] == 0u32 { return 0u32 }
+    let seg = segb << 2u32
+    let module = seg + 4u32
+    let lw = bus.read32(module)
+    if lw < 4u32 || lw > 0x00100000u32 { return 0u32 }
+    let end = module + lw * 4u32
+    let maxgv = bus.read32(end - 4u32)
+    if maxgv == 0u32 || maxgv > 512u32 { return 0u32 }
+    let gv = cpu.a[2u64]
+    let at = end - 8u32
+    let guard = 0u32
+    while guard < 256u32 {
+        let off = bus.read32(at)
+        if off == 0u32 { break }
+        if at < module + 8u32 { return 0u32 }
+        let idx = bus.read32(at - 4u32).to_i32()
+        let dest = if idx >= 0i32 { gv + idx.to_u32() * 4u32 } else { gv - ((-idx).to_u32() * 4u32) }
+        bus.write32(dest, module + off)
+        at = at - 8u32
+        guard += 1u32
+    }
+    BCPL_TRUE
+}
+
+@overflow(wrap)
+priv fn bcpl_format(mut bus: Bus, fmt_b: u32, a1: u32) -> str {
+    let fmt = bcpl_bstr(mut bus, fmt_b)
+    let out = std.bytes.Bytes.new()
+    let i = 0u64
+    let arg = 1u32
+    while i < fmt.len() {
+        let ch = fmt.byte(i)
+        if ch == 37u8 && i + 1u64 < fmt.len() {
+            let spec = fmt.byte(i + 1u64)
+            let v = bus.read32(a1 + arg * 4u32)
+            if spec == 78u8 || spec == 83u8 || spec == 83u8 {
+                let s = if spec == 78u8 { bcpl_u32_dec(v) } else { bcpl_bstr(mut bus, v) }
+                let k = 0u64
+                while k < s.len() { out.push_byte(s.byte(k)); k += 1u64 }
+                arg += 1u32
+            } else if spec == 67u8 {
+                out.push_byte(v.to_u8())
+                arg += 1u32
+            } else {
+                out.push_byte(ch)
+            }
+            i += 2u64
+        } else {
+            out.push_byte(ch)
+            i += 1u64
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed => "" }
+}
+
+priv fn bcpl_u32_dec(v: u32) -> str {
+    if v == 0u32 { return "0" }
+    let digits = std.bytes.Bytes.new()
+    let n = v
+    while n > 0u32 {
+        digits.push_byte((48u32 + (n % 10u32)).to_u8())
+        n = n / 10u32
+    }
+    let out = std.bytes.Bytes.new()
+    let i = digits.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push_byte(digits.byte(i))
+    }
+    try { out.to_str()? } catch { std.Malformed => "0" }
+}
+
+@overflow(wrap)
+priv fn bcpl_rdargs(mut cpu: Cpu, mut bus: Bus) -> u32 {
+    let src = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+    let text = dos_cstr(mut bus, src)
+    let arr = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if arr == 0u32 { return 0u32 }
+    let ti = 0u64
+    while ti < 8u64 {
+        let tok = dos_token(text, ti)
+        if tok.len() == 0u64 { break }
+        let slot = mem_alloc(mut bus, 64u32, MEMF_PUBLIC | MEMF_CLEAR)
+        if slot != 0u32 {
+            bcpl_put_bstr(mut bus, slot, tok)
+            bus.write32(arr + ti.to_u32() * 4u32, slot >> 2u32)
+        }
+        ti += 1u64
+    }
+    // Keep A1 as the BCPL frame pointer. The returner restores it from the
+    // frame, and the array address is returned in D1.
+    arr
+}
+
+@overflow(wrap)
+priv fn bcpl_strcmp(mut bus: Bus, a: u32, b: u32) -> u32 {
+    let sa = bcpl_bstr(mut bus, a)
+    let sb = bcpl_bstr(mut bus, b)
+    let n = if sa.len() < sb.len() { sa.len() } else { sb.len() }
+    let i = 0u64
+    while i < n {
+        let ca = sa.byte(i)
+        let cb = sb.byte(i)
+        if ca != cb { return (ca.to_u32() - cb.to_u32()) }
+        i += 1u64
+    }
+    if sa.len() == sb.len() { 0u32 } else if sa.len() < sb.len() { 0xFFFFFFFFu32 } else { 1u32 }
+}
+
+@overflow(wrap)
+priv fn bcpl_spawn_parked(mut cpu: Cpu, mut bus: Bus, name_b: u32, pri: u32, stack_lw: u32) -> u32 {
+    let name_ptr = mem_alloc(mut bus, 32u32, MEMF_PUBLIC | MEMF_CLEAR)
+    if name_ptr != 0u32 {
+        let nm = bcpl_bstr(mut bus, name_b)
+        let i = 0u64
+        while i < nm.len() && i < 30u64 {
+            bus.write8(name_ptr + i.to_u32(), nm.byte(i))
+            i += 1u64
+        }
+    }
+    let stack_bytes = if stack_lw < 256u32 { 4096u32 } else { stack_lw * 4u32 }
+    // Keep the caller running: the child parks on its first slice.
+    bus.bk.forbid_cnt += 1i32
+    let _ = dos_spawn_proc(mut cpu, mut bus, name_ptr, pri, 0u32, BK_BCPL_PARK, stack_bytes, 0u32, false)
+    if bus.bk.forbid_cnt > 0i32 { bus.bk.forbid_cnt -= 1i32 }
+    let port = cpu.d[0u64]
+    cpu.d[1u64] = port
+    port
+}
+
+@overflow(wrap)
+priv fn bcpl_start_child(mut cpu: Cpu, mut bus: Bus, port: u32, cmd: str) {
+    if port < PR_MSGPORT || cmd.len() == 0u64 {
+        bus.write32(0x00000400u32, 1u32)
+        return
+    }
+    let proc = port - PR_MSGPORT
+    let name = dos_token(cmd, 0u64)
+    let args = dos_command_args(cmd)
+    let seg = dos_launch_name(mut bus, name)
+    if seg == 0u32 {
+        bus.write32(0x00000400u32, 2u32)
+        return
+    }
+    bus.write32(0x00000400u32, 3u32)
+    bus.write32(0x00000404u32, seg)
+    dos_set_args(mut bus, args)
+    let stack = bus.read32(proc + TC_SPUPPER)
+    let size = bus.read32(proc + 132u32)
+    let sp = stack
+    bus.write32(sp - 4u32, size)
+    bus.write32(sp - 8u32, trap_stub_addr(TRAP_DOS_PROCEXIT))
+    let idx = task_ensure(mut bus, proc)
+    let b = ctx_base(idx)
+    let ri = 0u32
+    while ri < 16u32 {
+        bus.bk.task_ctx[(b + ri).to_u64()] = 0u32
+        ri += 1u32
+    }
+    bus.bk.task_ctx[(b + 8u32).to_u64()] = dos_ws_r32(mut bus, DOS_W_ARGPTR) // A0
+    let lower = bus.read32(proc + TC_SPLOWER)
+    bus.bk.task_ctx[(b + 9u32).to_u64()] = if lower != 0u32 { lower + 16u32 } else { sp - 8u32 } // A1
+    bus.bk.task_ctx[(b + 10u32).to_u64()] = bus.bk.bcpl_gv                 // A2
+    bus.bk.task_ctx[(b + 13u32).to_u64()] = BK_BCPL_A5                      // A5
+    bus.bk.task_ctx[(b + 14u32).to_u64()] = BK_BCPL_RETN                    // A6
+    bus.bk.task_ctx[(b + 15u32).to_u64()] = sp - 8u32
+    bus.bk.task_ctx[(b + 16u32).to_u64()] = dos_seg_entry(seg)
+    bus.bk.task_ctx[(b + 17u32).to_u64()] = 0x0000u32
+    bus.bk.task_ctx[(b + 19u32).to_u64()] = 1u32
+    bus.write32(proc + PR_SEGLIST, seg)
+    // Run starts a background CLI. A zero pr_CLI makes the child take the
+    // Workbench path and WaitPort for a startup message that never arrives.
+    dos_attach_cli(mut bus, proc, seg)
+    if !dos_entry_is_bcpl(mut bus, seg) {
+        bus.bk.task_ctx[(b + 9u32).to_u64()] = 0u32
+        bus.bk.task_ctx[(b + 13u32).to_u64()] = 0u32
+        bus.bk.task_ctx[(b + 14u32).to_u64()] = BK_DOS_BASE
+    }
+    bus.write8(proc + 15u32, TS_READY)
+    task_list_enqueue(mut bus, BK_EXEC_BASE + EXB_TASKREADY, proc)
+    bus.bk.sched_on = true
+}
+
+@overflow(wrap)
+priv fn bcpl_packet_command(mut bus: Bus, pkt_b: u32) -> str {
+    if pkt_b == 0u32 { return "" }
+    let pkt = pkt_b << 2u32
+    let cmd_b = bus.read32(pkt + 12u32)
+    if cmd_b == 0u32 { return "" }
+    let addr = cmd_b << 2u32
+    // Run stores a BPTR to raw command bytes, not always a BSTR.
+    let first = bus.read8(addr)
+    if first > 0u8 && first < 80u8 && bus.read8(addr + 1u32) >= 32u8 {
+        let as_bstr = bcpl_bstr(mut bus, cmd_b)
+        if as_bstr.len() > 0u64 && as_bstr.byte(0u64) >= 32u8 { return as_bstr }
+    }
+    dos_cstr(mut bus, addr)
+}
+
+@overflow(wrap)
+pub fn bcpl_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
+    if trap_id == TRAP_BCPL_MUL {
+        cpu.d[1u64] = cpu.d[1u64] * cpu.d[2u64]
+        cpu.pc = bus.read32(cpu.a[7u64])
+        cpu.a[7u64] = cpu.a[7u64] + 4u32
+        return 8u32
+    }
+    if trap_id == TRAP_BCPL_DIV {
+        let den = cpu.d[2u64]
+        if den == 0u32 {
+            cpu.d[1u64] = 0u32
+        } else {
+            let quo = cpu.d[1u64] / den
+            let rem = cpu.d[1u64] % den
+            cpu.d[1u64] = quo
+            cpu.d[2u64] = rem
+        }
+        cpu.pc = bus.read32(cpu.a[7u64])
+        cpu.a[7u64] = cpu.a[7u64] + 4u32
+        return 8u32
+    }
+    if trap_id == TRAP_BCPL_PARK {
+        let _ = tasks_wait_switch(mut cpu, mut bus, 0x00001000u32, BK_BCPL_PARK)
+        return 8u32
+    }
+    if trap_id < TRAP_BCPL_FN0 || trap_id >= TRAP_BCPL_FN0 + 32u16 { return 0u32 }
+    bcpl_ensure(mut bus)
+    dos_ensure(mut bus)
+    let fnid = (trap_id - TRAP_BCPL_FN0).to_u32()
+    match fnid {
+        0u32 => { // Exit
+            cpu.d[0u64] = cpu.d[1u64]
+            8u32
+        },
+        1u32 => { // Res2(flag): RUN asks for the CLI command BSTR.
+            if cpu.d[1u64] == 0u32 {
+                let src = dos_ws_r32(mut bus, DOS_W_ARGPTR)
+                let text = dos_cstr(mut bus, src)
+                let slot = mem_alloc(mut bus, 128u32, MEMF_PUBLIC | MEMF_CLEAR)
+                if slot != 0u32 {
+                    bcpl_put_bstr(mut bus, slot, text)
+                    cpu.d[1u64] = slot >> 2u32
+                } else {
+                    cpu.d[1u64] = 0u32
+                }
+            } else {
+                cpu.d[1u64] = 0u32
+            }
+            8u32
+        },
+        2u32 => { // findtask
+            cpu.d[1u64] = if bus.bk.this_task != 0u32 { bus.bk.this_task } else { BK_THIS_TASK }
+            8u32
+        },
+        3u32 => { cpu.d[1u64] = bcpl_install_seg(mut cpu, mut bus, cpu.d[1u64]); 16u32 },
+        4u32 => { cpu.d[1u64] = bcpl_getvec(mut bus, cpu.d[1u64]); 12u32 },
+        5u32 => { bcpl_freevec(mut bus, cpu.d[1u64]); cpu.d[1u64] = 0u32; 8u32 },
+        6u32 => { // createproc(segarray, stack, pri, name)
+            let port = bcpl_spawn_parked(mut cpu, mut bus, cpu.d[4u64], cpu.d[3u64], cpu.d[2u64])
+            cpu.d[1u64] = port
+            20u32
+        },
+        7u32 => { cpu.d[1u64] = bus.bk.bcpl_root; 8u32 },
+        8u32 => { cpu.d[1u64] = BCPL_TRUE; 8u32 }, // putPkt
+        9u32 => { // sendPacket
+            let pkt = bus.read32(cpu.a[1u64] + 32u32)
+            let cmd = bcpl_packet_command(mut bus, pkt)
+            bcpl_start_child(mut cpu, mut bus, cpu.d[2u64], cmd)
+            cpu.d[1u64] = BCPL_TRUE
+            20u32
+        },
+        10u32 => { cpu.d[1u64] = dos_ws_r32(mut bus, DOS_W_CURLOCK); 8u32 },
+        11u32 => { // findoutput
+            let name = bcpl_bstr(mut bus, cpu.d[1u64])
+            let fh = dos_open_path(mut bus, name, MODE_NEWFILE)
+            cpu.d[1u64] = fh
+            12u32
+        },
+        12u32 => { cpu.d[1u64] = dos_ws_r32(mut bus, DOS_W_INPUT); 8u32 },
+        13u32 => { cpu.d[1u64] = dos_ws_r32(mut bus, DOS_W_OUTPUT); 8u32 },
+        14u32 => { // writes
+            bcpl_write_out(mut bus, bcpl_bstr(mut bus, cpu.d[1u64]))
+            cpu.d[1u64] = 0u32
+            8u32
+        },
+        15u32 => { // writef
+            let text = bcpl_format(mut bus, cpu.d[1u64], cpu.a[1u64])
+            bcpl_write_out(mut bus, text)
+            cpu.d[1u64] = 0u32
+            12u32
+        },
+        16u32 => { cpu.d[1u64] = bcpl_strcmp(mut bus, cpu.d[1u64], cpu.d[2u64]); 8u32 },
+        17u32 => { cpu.d[1u64] = bcpl_rdargs(mut cpu, mut bus); 12u32 },
+        18u32 => { // execLib(lvo, ...)
+            let lvo = cpu.d[1u64]
+            if lvo == 0xFFFFFF7Cu32 { bus.bk.forbid_cnt += 1i32 }
+            else if lvo == 0xFFFFFF76u32 {
+                if bus.bk.forbid_cnt > 0i32 { bus.bk.forbid_cnt -= 1i32 }
+            }
+            cpu.d[1u64] = 0u32
+            8u32
+        },
+        19u32 => { cpu.d[1u64] = bus.bk.bcpl_segarray; 8u32 },
+        20u32 => { // Close
+            dos_close_fh(mut bus, cpu.d[1u64])
+            cpu.d[1u64] = BCPL_TRUE
+            8u32
+        },
+        21u32 => { // getlong(offset, struct)
+            let base = cpu.d[2u64]
+            cpu.d[1u64] = if base == 0u32 { 0u32 } else { bus.read32(base + cpu.d[1u64]) }
+            8u32
+        },
+        22u32 => { // putlong(offset, struct, value)
+            let base = cpu.d[2u64]
+            if base != 0u32 { bus.write32(base + cpu.d[1u64], cpu.d[3u64]) }
+            cpu.d[1u64] = cpu.d[3u64]
+            8u32
+        },
+        23u32 => { // DupLock
+            let info = dos_lock_info(mut bus, cpu.d[1u64])
+            cpu.d[1u64] = if info.0 { dos_lock_new(mut bus, info.1, info.2, ACCESS_READ.to_u32()) } else { 0u32 }
+            8u32
+        },
+        24u32 => { cpu.d[1u64] = BK_BOOT_CLI >> 2u32; 8u32 },
+        25u32 => { cpu.d[1u64] = 0u32; 8u32 }, // IsInteractive
+        26u32 => { // Open C string
+            cpu.d[1u64] = dos_open_path(mut bus, dos_cstr(mut bus, cpu.d[1u64]), cpu.d[2u64])
+            12u32
+        },
+        27u32 => { cpu.d[1u64] = 0u32; 8u32 },
+        28u32 => {
+            cpu.d[1u64] = dos_write_fh(mut bus, cpu.d[1u64], cpu.d[2u64], cpu.d[3u64])
+            8u32
+        },
+        29u32 => {
+            cpu.d[1u64] = dos_lock_str(mut bus, dos_cstr(mut bus, cpu.d[1u64]))
+            12u32
+        },
+        30u32 => {
+            cpu.d[1u64] = dos_loadseg_path(mut bus, dos_cstr(mut bus, cpu.d[1u64]))
+            12u32
+        },
+        31u32 => { cpu.d[1u64] = BCPL_TRUE; 8u32 },
+        _ => { cpu.d[1u64] = 0u32; 8u32 },
+    }
+}

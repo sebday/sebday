@@ -356,6 +356,9 @@ pub fn exec_waitport(mut cpu: Cpu, mut bus: Bus) -> u32 {
             return 20u32
         }
     }
+    if mask != 0u32 && tasks_wait_switch(mut cpu, mut bus, mask, trap_stub_addr(TRAP_EXEC_WAITPORT)) {
+        return 20u32
+    }
     sig_begin_wait(mut cpu, mut bus, mask, trap_stub_addr(TRAP_EXEC_WAITPORT), false)
     20u32
 }

@@ -917,13 +917,14 @@ priv fn ieee_cmp_bits(a: u32, b: u32) -> i32 {
     if neg { 0i32 - mag } else { mag }
 }
 
-// Motorola FFP: 24-bit mantissa in bits 31..8, sign in bit 7, excess-64 exponent in bits 6..0.
+// Motorola FFP: 24-bit mantissa in bits 31..8 (binary point LEFT of bit 31: 0.5..1.0),
+// sign in bit 7, excess-64 exponent in bits 6..0. Thus 1.0 = 0.5 * 2^1 = $80000041.
 
 @overflow(wrap)
 priv fn ffp_from_ieee(bits: u32) -> u32 {
     if (bits & 0x7FFFFFFFu32) == 0u32 { return 0u32 }
     let ua = ieee_unpack(bits)
-    let exp = ua.1 + 64i32
+    let exp = ua.1 + 65i32
     if exp <= 0i32 { return 0u32 }
     if exp > 127i32 { return 0xFFFFFF7Fu32 | (if ua.0 != 0u32 { 0x80u32 } else { 0u32 }) }
     let mant = ua.2 << 8u32
@@ -934,7 +935,7 @@ priv fn ffp_from_ieee(bits: u32) -> u32 {
 priv fn ieee_from_ffp(ffp: u32) -> u32 {
     if (ffp & 0xFFFFFF00u32) == 0u32 { return 0u32 }
     let sign = if (ffp & 0x80u32) != 0u32 { 0x80000000u32 } else { 0u32 }
-    let exp = (ffp & 0x7Fu32).to_i32() - 64i32
+    let exp = (ffp & 0x7Fu32).to_i32() - 65i32
     let mant = ffp >> 8u32
     ieee_pack(sign, exp, mant)
 }
@@ -943,6 +944,16 @@ priv fn ieee_from_ffp(ffp: u32) -> u32 {
 priv fn math_return(mut cpu: Cpu, bits: u32) -> u32 {
     cpu.d[0u64] = bits
     12u32
+}
+
+priv fn math_cmp_return(mut cpu: Cpu, c: i32) -> u32 {
+    let res = if c < 0i32 { 0xFFFFFFFFu32 } else if c > 0i32 { 1u32 } else { 0u32 }
+    cpu.d[0u64] = res
+    // Amiga NDK mathffp / mathieeesingbas: SPCmp & SPTst set 68k CCR (N, Z; V=0, C=0).
+    let sr = cpu.sr & (0xFFFFu16 ^ (SR_N | SR_Z | SR_V | SR_C))
+    let flags = if c < 0i32 { SR_N } else if c == 0i32 { SR_Z } else { 0u16 }
+    cpu.sr = sr | flags
+    8u32
 }
 
 @overflow(wrap)
@@ -1136,13 +1147,12 @@ pub fn libs_extra_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
         TRAP_IEEE_NEG => { math_return(mut cpu, cpu.d[0u64] ^ 0x80000000u32) },
         TRAP_IEEE_TST => {
             let bits = cpu.d[0u64]
-            cpu.d[0u64] = if (bits & 0x7FFFFFFFu32) == 0u32 { 0u32 } else if (bits & 0x80000000u32) != 0u32 { 0xFFFFFFFFu32 } else { 1u32 }
-            8u32
+            let c = if (bits & 0x7FFFFFFFu32) == 0u32 { 0i32 } else if (bits & 0x80000000u32) != 0u32 { -1i32 } else { 1i32 }
+            math_cmp_return(mut cpu, c)
         },
         TRAP_IEEE_CMP => {
             let c = ieee_cmp_bits(cpu.d[0u64], cpu.d[1u64])
-            cpu.d[0u64] = if c < 0i32 { 0xFFFFFFFFu32 } else if c > 0i32 { 1u32 } else { 0u32 }
-            8u32
+            math_cmp_return(mut cpu, c)
         },
         TRAP_IEEE_ADD => { math_return(mut cpu, ieee_add_bits(cpu.d[0u64], cpu.d[1u64])) },
         TRAP_IEEE_SUB => { math_return(mut cpu, ieee_add_bits(cpu.d[0u64], cpu.d[1u64] ^ 0x80000000u32)) },
@@ -1166,14 +1176,15 @@ pub fn libs_extra_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             else { math_return(mut cpu, cpu.d[0u64] ^ 0x80u32) }
         },
         TRAP_FFP_TST => {
-            let bits = cpu.d[0u64]
-            cpu.d[0u64] = if (bits & 0xFFFFFF00u32) == 0u32 { 0u32 } else if (bits & 0x80u32) != 0u32 { 0xFFFFFFFFu32 } else { 1u32 }
-            8u32
+            // Amiga NDK mathffp_lib.fd: SPTst(parm)(d1) tests D1 against 0.0 and sets CCR.
+            let bits = cpu.d[1u64]
+            let c = if (bits & 0xFFFFFF00u32) == 0u32 { 0i32 } else if (bits & 0x80u32) != 0u32 { -1i32 } else { 1i32 }
+            math_cmp_return(mut cpu, c)
         },
         TRAP_FFP_CMP => {
-            let c = ieee_cmp_bits(ieee_from_ffp(cpu.d[1u64]), ieee_from_ffp(cpu.d[0u64]))
-            cpu.d[0u64] = if c < 0i32 { 0xFFFFFFFFu32 } else if c > 0i32 { 1u32 } else { 0u32 }
-            8u32
+            // Motorola FFP FFPCMP compares D0 against D1 (same order as SPSub D0 - D1).
+            let c = ieee_cmp_bits(ieee_from_ffp(cpu.d[0u64]), ieee_from_ffp(cpu.d[1u64]))
+            math_cmp_return(mut cpu, c)
         },
         TRAP_FFP_ADD => { math_return(mut cpu, ffp_from_ieee(ieee_add_bits(ieee_from_ffp(cpu.d[0u64]), ieee_from_ffp(cpu.d[1u64])))) },
         TRAP_FFP_SUB => { math_return(mut cpu, ffp_from_ieee(ieee_add_bits(ieee_from_ffp(cpu.d[0u64]), ieee_from_ffp(cpu.d[1u64]) ^ 0x80000000u32))) },

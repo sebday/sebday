@@ -92,6 +92,7 @@ pub fn Custom.run_blitter(mut c: Custom, mut chip: Vec<u8>, chip_mask: u32) {
         let amod = c.bltamod.to_i32()
         let bmod = c.bltbmod.to_i32()
         let plotted_on_line = false
+        let first_pixel = true
 
         for _ in 0u32..c.blt_h_lines {
             let c_word = if use_c { chip_r16(chip.view_of(), chip_mask, mut_cpt) } else { c.bltcdat }
@@ -100,10 +101,14 @@ pub fn Custom.run_blitter(mut c: Custom, mut chip: Vec<u8>, chip_mask: u32) {
             let a_word: u16 = (c.bltadat & c.bltafwm) >> mut_ash.to_u16()
             let res = blt_minterm(lf, a_word, b_word, c_word)
             if res != 0u16 { c.blt_zero = false }
-            if use_d && (!one_dot || !plotted_on_line) {
-                chip_w16(mut chip, chip_mask, mut_cpt, res)
+            // Agnus line mode: channel C read-modify-write plots all pixels via BLTCPT
+            // even when BLTCON0 USED=0 ($xA4A, standard Amiga filled-vector line setup).
+            let dst = if first_pixel && use_d { c.bltdpt } else { mut_cpt }
+            if (use_c || use_d) && (!one_dot || !plotted_on_line) {
+                chip_w16(mut chip, chip_mask, dst, res)
                 plotted_on_line = true
             }
+            first_pixel = false
 
             if sud {
                 // Major axis horizontal: AUL selects left, otherwise right.

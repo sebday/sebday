@@ -49,27 +49,47 @@ fn Custom.diw_vstop(c: Custom) -> u32 {
     }
 }
 
-// FMODE=0 bitplane DMA runs in 8-colour-clock units. A DDFSTOP inside a unit
-// still completes that unit, so the span rounds up. Hires moves two words per
-// unit: $3C/$D4 and $38/$CC fetch 40 words, and Galaga's $38/$D8 fetches 42.
+// Bitplane DMA runs in discrete fetch blocks of `unit` colour clocks starting
+// at DDFSTRT. A block whose start h >= DDFSTOP is the final fetch cycle, up to
+// the $D8 hardware hard-stop. When DDFSTOP exceeds (0xE0 - unit) (e.g. OCS
+// $28/$E0 or OCS-style $38/$D0 with FMODE=3), Agnus/Alice stops before any
+// block that would overrun the $E0 end-of-line boundary (h > 0xE0 - unit):
+//   - FMODE=0 (unit=8):  $38/$D0 -> 20w, $38/$CC hires -> 40w, $38/$D8 hires -> 42w,
+//                        $28/$E0 lores -> 23w (hard-stopped at $D8)
+//   - FMODE=1/2 (16/8):  $30/$D8 hires -> 44w, $38/$C8 lores -> 20w
+//   - FMODE=3 (32/16):   $38/$A0 & $38/$D0 lores -> 20w, $18/$C0 lores -> 28w
 fn Custom.bpl_fetch_words(c: Custom) -> u32 {
     let hires = (c.bplcon0 & 0x8000u16) != 0u16
-    let ddf_s = c.ddfstrt.to_u32()
+    let ddf_s_raw = c.ddfstrt.to_u32()
     let ddf_e = c.ddfstop.to_u32()
+    let ddf_s = if ddf_s_raw < 0x18u32 { 0x18u32 } else { ddf_s_raw }
     let fmode_bpl = c.fmode & 3u16
+    let unit: u32 = if fmode_bpl == 3u16 {
+        if hires { 16u32 } else { 32u32 }
+    } else if fmode_bpl == 1u16 || fmode_bpl == 2u16 {
+        if hires { 8u32 } else { 16u32 }
+    } else {
+        8u32
+    }
+    let words_per_block: u32 = if fmode_bpl == 3u16 {
+        4u32
+    } else if fmode_bpl == 1u16 || fmode_bpl == 2u16 {
+        2u32
+    } else if hires {
+        2u32
+    } else {
+        1u32
+    }
     let words: u32 = if ddf_e >= ddf_s {
-        let diff = ddf_e - ddf_s
-        if fmode_bpl == 3u16 {
-            let blocks = if hires { (diff / 16u32) + 1u32 } else { (diff / 32u32) + 1u32 }
-            blocks * 4u32
-        } else if fmode_bpl == 1u16 || fmode_bpl == 2u16 {
-            let blocks = if hires { (diff / 8u32) + 1u32 } else { (diff / 16u32) + 1u32 }
-            blocks * 2u32
-        } else if hires {
-            (((diff + 7u32) / 8u32) + 1u32) * 2u32
-        } else {
-            ((diff + 7u32) / 8u32) + 1u32
+        let hard_stop = if ddf_e <= 0xE0u32 - unit { 0xD8u32 } else { 0xE0u32 - unit }
+        let h = ddf_s
+        let blocks = 0u32
+        while h <= hard_stop {
+            blocks = blocks + 1u32
+            if h >= ddf_e { break }
+            h = h + unit
         }
+        blocks * words_per_block
     } else if hires {
         40u32
     } else {
@@ -78,9 +98,9 @@ fn Custom.bpl_fetch_words(c: Custom) -> u32 {
     let max_words: u32 = if fmode_bpl != 0u16 {
         if hires { 64u32 } else { 48u32 }
     } else if hires {
-        46u32
+        50u32
     } else {
-        24u32
+        25u32
     }
     if words > max_words { max_words } else { words }
 }
@@ -331,6 +351,92 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
         let w6 = p6.reverse_bits()
         let w7 = p7.reverse_bits()
 
+        if !c.cop_midline && !ham && !dblpf && !ehb {
+            let bplam = ((c.bplcon4 >> 8u16) & 0xFFu16).to_u64()
+            let four_or_less = bpl_count <= 4u64
+            if hires {
+                let word_base = base_x + (w * 16u32).to_i32()
+                let in_bounds = word_base >= 0i32 && word_base + 16i32 <= 640i32 && word_base >= win_x0 && word_base + 16i32 <= win_x1
+                if in_bounds {
+                    let ux = word_base.to_u64()
+                    let fbi = row_base + ux
+                    for bit in 0u64..16u64 {
+                        let idx = if four_or_less {
+                            ((w0 & 1u16) | ((w1 & 1u16) << 1u16) | ((w2 & 1u16) << 2u16) | ((w3 & 1u16) << 3u16)).to_u64()
+                        } else {
+                            ((w0 & 1u16) | ((w1 & 1u16) << 1u16) | ((w2 & 1u16) << 2u16) | ((w3 & 1u16) << 3u16)
+                                | ((w4 & 1u16) << 4u16) | ((w5 & 1u16) << 5u16) | ((w6 & 1u16) << 6u16) | ((w7 & 1u16) << 7u16)).to_u64()
+                        }
+                        w0 = w0 >> 1u16; w1 = w1 >> 1u16; w2 = w2 >> 1u16; w3 = w3 >> 1u16
+                        if !four_or_less { w4 = w4 >> 1u16; w5 = w5 >> 1u16; w6 = w6 >> 1u16; w7 = w7 >> 1u16 }
+                        c.fb[fbi + bit] = 0xFF000000u32 | (c.aga_rgb[(idx ^ bplam) & 255u64] & 0x00FFFFFFu32)
+                        c.pf_cover[ux + bit] = if idx != 0u64 { 2u8 } else { 0u8 }
+                        c.pf_planes[ux + bit] = idx.to_u8()
+                    }
+                } else {
+                    for bit in 0u16..16u16 {
+                        let idx = ((w0 & 1u16) | ((w1 & 1u16) << 1u16) | ((w2 & 1u16) << 2u16) | ((w3 & 1u16) << 3u16)
+                            | ((w4 & 1u16) << 4u16) | ((w5 & 1u16) << 5u16) | ((w6 & 1u16) << 6u16) | ((w7 & 1u16) << 7u16)).to_u64()
+                        w0 = w0 >> 1u16; w1 = w1 >> 1u16; w2 = w2 >> 1u16; w3 = w3 >> 1u16
+                        w4 = w4 >> 1u16; w5 = w5 >> 1u16; w6 = w6 >> 1u16; w7 = w7 >> 1u16
+                        let sx = word_base + bit.to_i32()
+                        if sx >= 0i32 && sx < 640i32 && sx >= win_x0 && sx < win_x1 {
+                            let ux = sx.to_u64()
+                            c.fb[row_base + ux] = 0xFF000000u32 | (c.aga_rgb[(idx ^ bplam) & 255u64] & 0x00FFFFFFu32)
+                            c.pf_cover[ux] = if idx != 0u64 { 2u8 } else { 0u8 }
+                            c.pf_planes[ux] = idx.to_u8()
+                        }
+                    }
+                }
+            } else {
+                let word_base = base_x + (w * 32u32).to_i32()
+                let in_bounds = word_base >= 0i32 && word_base + 32i32 <= 640i32 && word_base >= win_x0 && word_base + 32i32 <= win_x1
+                if in_bounds {
+                    let ux = word_base.to_u64()
+                    let fbi = row_base + ux
+                    for bit in 0u64..16u64 {
+                        let idx = if four_or_less {
+                            ((w0 & 1u16) | ((w1 & 1u16) << 1u16) | ((w2 & 1u16) << 2u16) | ((w3 & 1u16) << 3u16)).to_u64()
+                        } else {
+                            ((w0 & 1u16) | ((w1 & 1u16) << 1u16) | ((w2 & 1u16) << 2u16) | ((w3 & 1u16) << 3u16)
+                                | ((w4 & 1u16) << 4u16) | ((w5 & 1u16) << 5u16) | ((w6 & 1u16) << 6u16) | ((w7 & 1u16) << 7u16)).to_u64()
+                        }
+                        w0 = w0 >> 1u16; w1 = w1 >> 1u16; w2 = w2 >> 1u16; w3 = w3 >> 1u16
+                        if !four_or_less { w4 = w4 >> 1u16; w5 = w5 >> 1u16; w6 = w6 >> 1u16; w7 = w7 >> 1u16 }
+                        let px_argb = 0xFF000000u32 | (c.aga_rgb[(idx ^ bplam) & 255u64] & 0x00FFFFFFu32)
+                        let cover = if idx != 0u64 { 2u8 } else { 0u8 }
+                        let p = bit * 2u64
+                        c.fb[fbi + p] = px_argb
+                        c.fb[fbi + p + 1u64] = px_argb
+                        c.pf_cover[ux + p] = cover
+                        c.pf_cover[ux + p + 1u64] = cover
+                        c.pf_planes[ux + p] = idx.to_u8()
+                        c.pf_planes[ux + p + 1u64] = idx.to_u8()
+                    }
+                } else {
+                    for bit in 0u16..16u16 {
+                        let idx = ((w0 & 1u16) | ((w1 & 1u16) << 1u16) | ((w2 & 1u16) << 2u16) | ((w3 & 1u16) << 3u16)
+                            | ((w4 & 1u16) << 4u16) | ((w5 & 1u16) << 5u16) | ((w6 & 1u16) << 6u16) | ((w7 & 1u16) << 7u16)).to_u64()
+                        w0 = w0 >> 1u16; w1 = w1 >> 1u16; w2 = w2 >> 1u16; w3 = w3 >> 1u16
+                        w4 = w4 >> 1u16; w5 = w5 >> 1u16; w6 = w6 >> 1u16; w7 = w7 >> 1u16
+                        let sx = word_base + (bit.to_i32() * 2i32)
+                        if sx >= 0i32 && sx < 639i32 && sx >= win_x0 && sx < win_x1 {
+                            let ux = sx.to_u64()
+                            let px_argb = 0xFF000000u32 | (c.aga_rgb[(idx ^ bplam) & 255u64] & 0x00FFFFFFu32)
+                            let cover = if idx != 0u64 { 2u8 } else { 0u8 }
+                            c.fb[row_base + ux] = px_argb
+                            c.fb[row_base + ux + 1u64] = px_argb
+                            c.pf_cover[ux] = cover
+                            c.pf_cover[ux + 1u64] = cover
+                            c.pf_planes[ux] = idx.to_u8()
+                            c.pf_planes[ux + 1u64] = idx.to_u8()
+                        }
+                    }
+                }
+            }
+            continue
+        }
+
         for bit in 0u16..16u16 {
             let idx = ((w0 & 1u16)
                 | ((w1 & 1u16) << 1u16)
@@ -436,7 +542,7 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
                 0xFF000000u32 | (c.aga_rgb[looked] & 0x00FFFFFFu32)
             }
             let cover = if ham {
-                1u8
+                2u8
             } else if dblpf {
                 let pf1c = (idx & 1u64) | ((idx >> 1u64) & 2u64) | ((idx >> 2u64) & 4u64) | ((idx >> 3u64) & 8u64)
                 let pf2c = ((idx >> 1u64) & 1u64) | ((idx >> 2u64) & 2u64) | ((idx >> 3u64) & 4u64) | ((idx >> 4u64) & 8u64)
@@ -450,7 +556,9 @@ pub fn Custom.render_scanline(mut c: Custom, chip: [u8], chip_mask: u32) {
                     0u8
                 }
             } else if idx != 0u64 {
-                1u8
+                // HRM: in single-playfield mode, PF2P (bits 5..3 of BPLCON2) sets
+                // the playfield's priority relative to sprites.
+                2u8
             } else {
                 0u8
             }
@@ -555,9 +663,10 @@ fn sprite_in_front(c: Custom, x: u64, pair: u64) -> bool {
     if cover == 0u8 {
         return true
     }
+    // HRM BPLCON2: PFxP=0 puts the playfield in front of all sprites (0..3);
+    // PFxP=1..3 puts pairs < PFxP in front; PFxP=4 (e.g. $0024) puts all sprites in front.
     let pri = if cover == 2u8 { (c.bplcon2 >> 3u16) & 7u16 } else { c.bplcon2 & 7u16 }
-    let clamped = if pri > 4u16 { 4u16 } else { pri }
-    pair + clamped.to_u64() < 4u64
+    pair < pri.to_u64()
 }
 
 fn sprite_colour(c: Custom, n: u64, pix: u16) -> u32 {
@@ -575,13 +684,6 @@ pub fn Custom.draw_sprites(mut c: Custom, chip: [u8], chip_mask: u32) {
     let fb_y = if visible { (v - c.fb_vstart).to_u64() } else { 0u64 }
     let row_base = fb_y * FB_W
     let any_spr_px = false
-    if visible {
-        let mi = 0u64
-        while mi < 640u64 {
-            c.spr_mask[mi] = 0u8
-            mi = mi + 1u64
-        }
-    }
     let dma = (c.dmacon & (DMA_MASTER | DMA_SPRITE)) == (DMA_MASTER | DMA_SPRITE)
     // Hardware draws sprite 7 first so sprite 0, the pointer, stays on top.
     let n = 8u64
@@ -589,8 +691,10 @@ pub fn Custom.draw_sprites(mut c: Custom, chip: [u8], chip_mask: u32) {
         n = n - 1u64
         let vstop_fetch = false
         // PAL Agnus sprite DMA starts on line 25 (after the Copper reloads SPRxPT during lines 0..24).
+        // If SPREN is disabled on line 25 and the Copper writes SPRxPOS/SPRxCTL directly before
+        // enabling SPREN later (e.g. Skidmarks), do not clobber those control words with a fresh fetch.
         if dma && v >= 25u32 && !c.spr_dma_done[n] {
-            if !c.spr_ctl_loaded[n] {
+            if v == 25u32 || !c.spr_ctl_loaded[n] {
                 c.load_sprite_ctl(chip, chip_mask, n)
                 vstop_fetch = true
             } else if v == c.spr_vstop[n] {
@@ -625,13 +729,20 @@ pub fn Custom.draw_sprites(mut c: Custom, chip: [u8], chip_mask: u32) {
                 if visible && pix != 0u16 {
                     let sx = base_x + (bit * 2u32).to_i32()
                     if sx >= 0i32 && sx < 639i32 {
+                        if !any_spr_px {
+                            let mi = 0u64
+                            while mi < 640u64 {
+                                c.spr_mask[mi] = 0u8
+                                mi = mi + 1u64
+                            }
+                            any_spr_px = true
+                        }
                         let ux = sx.to_u64()
                         let sm: u8 = 0u8
                         if p0 != 0u16 { sm = sm | (1u8 << n.to_u8()) }
                         if attached && p1 != 0u16 { sm = sm | (1u8 << (n + 1u64).to_u8()) }
                         c.spr_mask[ux] = c.spr_mask[ux] | sm
                         c.spr_mask[ux + 1u64] = c.spr_mask[ux + 1u64] | sm
-                        any_spr_px = true
                         if sprite_in_front(c, ux, pair) {
                             let col = if attached {
                                 let bank = (c.bplcon4 & 0x0Fu16).to_u64()

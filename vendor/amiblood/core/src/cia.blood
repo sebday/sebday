@@ -279,11 +279,10 @@ pub fn Cia.write(mut c: Cia, reg: u8, val: u8) {
             }
         },
         12u8 => {
+            // Hardware 8520: writing SDR in SPMODE=1 only shifts bits out on Timer A
+            // underflows; Amiga keyboard handshakes pulse SPMODE=1 and write 0 to SDR
+            // without expecting a spurious SP interrupt.
             c.sdr = val
-            // If output mode (SPMODE=1), signal serial transfer done
-            if (c.cra & 0x40u8) != 0u8 {
-                c.set_irq(0x08u8)
-            }
         },
         13u8 => {
             if (val & 0x80u8) != 0u8 {

@@ -152,7 +152,7 @@ pub struct Custom {
     // Output framebuffer (640 x 256, 0xFFRRGGBB)
     pub fb: Vec<u32>
     // Reused Paula mix buffer. mix_frame still returns an owned Vec<i16>.
-    priv mix_buf: Vec<i16>
+    pub mix_buf: Vec<i16>
     priv lp_l: i32
     priv lp_r: i32
 
@@ -237,6 +237,10 @@ pub struct Custom {
     // First scanline mapped to framebuffer y=0. Normally 44, but a display
     // window that opens earlier pulls this up so the top of the picture stays on screen.
     pub fb_vstart: u32
+    // Per-scanline Paula mixing state across PAL_LINES (312 lines -> 882 stereo samples).
+    pub mix_sample: u64
+    pub mix_acc: u32
+    pub mix_live: bool
 }
 
 pub fn ocs_to_argb(raw: u16) -> u32 {
@@ -409,6 +413,9 @@ pub fn Custom.new() -> Custom {
         line_bpu: 0u32,
         dma_border_lines: 0u32,
         fb_vstart: 44u32,
+        mix_sample: 0u64,
+        mix_acc: 0u32,
+        mix_live: false,
     }
 }
 
@@ -539,6 +546,8 @@ pub fn Custom.write16(mut c: Custom, reg: u16, val: u16) {
                 c.spr_vstart[idx] = (((c.sprpos[idx] >> 8u16) & 0xFFu16).to_u32()) | (((val >> 2u16) & 1u16).to_u32() << 8u32)
                 c.spr_vstop[idx] = (((val >> 8u16) & 0xFFu16).to_u32()) | (((val >> 1u16) & 1u16).to_u32() << 8u32)
                 c.spr_armed[idx] = false
+                c.spr_ctl_loaded[idx] = true
+                c.spr_dma_done[idx] = false
             },
             2u16 => {
                 c.sprdata[idx] = val
@@ -655,6 +664,7 @@ pub fn Custom.write16(mut c: Custom, reg: u16, val: u16) {
                     c.audptr[ch] = c.audlc[ch]
                     let len = if c.audlen[ch] == 0u16 { 65536u32 } else { c.audlen[ch].to_u32() }
                     c.audleft[ch] = len * 2u32
+                    c.audcnt[ch] = 0u32
                     c.intreq = c.intreq | (INT_AUD0 << ch.to_u16())
                 }
                 ch = ch + 1u64

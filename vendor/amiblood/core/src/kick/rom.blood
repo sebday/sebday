@@ -17,6 +17,10 @@ pub const BK_ROM_BASE: u32 = 0x00F80000u32
 
 // Fixed Chip RAM layout initialized by Bloodstart cold boot
 pub const BK_SSP_INIT: u32       = 0x00007FFCu32
+// Bootblock supervisor stack sits in the reserved Fast RAM band above BK_FAST_HEAP_END
+// ($9F0000..$9FFFFF), matching Kickstart 3.1 with Fast RAM so bare-metal Chip RAM
+// trackmos (e.g. Origin) cannot smash SSP while decrunching into low Chip RAM.
+pub const BK_BOOT_SSP: u32       = 0x009FF800u32
 // Library bases sit above the idle bitplanes ($3000..$7FFF) and below the
 // bootblock ($10000). Each [base - neg_size, base + pos_size] range is disjoint.
 pub const BK_EXEC_BASE: u32      = 0x00008400u32 // $80EE..$8622
@@ -441,6 +445,8 @@ pub const TRAP_DOS_CREATENEWPROC: u16  = 0x2AAu16
 pub const TRAP_GFX_MODENOTAVAIL: u16   = 0x2ABu16
 pub const TRAP_GFX_FREEVPCOPLISTS: u16 = 0x2ACu16
 pub const TRAP_DOS_EXECUTE_DONE: u16   = 0x2ADu16
+pub const TRAP_INTUI_VIEWADDR: u16     = 0x2AEu16
+pub const TRAP_BCPL_MUL_ID: u16        = 0x2B0u16
 pub const TRAP_GFX_GETAPEN: u16        = 0x2A4u16
 pub const TRAP_GFX_GETDRMD: u16        = 0x2A5u16
 pub const TRAP_GFX_ASKSOFT: u16        = 0x2A6u16
@@ -546,6 +552,7 @@ pub const TRAP_DOS_FILEPART2: u16      = 0x12Eu16
 pub const TRAP_DOS_PATHPART2: u16      = 0x12Fu16
 pub const TRAP_DOS_ALLOCDOSOBJ2: u16   = 0x130u16
 pub const TRAP_DOS_FREEDOSOBJ2: u16    = 0x131u16
+pub const TRAP_DOS_PARENTDIR2: u16     = 0x132u16
 pub const TRAP_INTUI_BEEP: u16       = 0x050u16
 
 // timer.device
@@ -676,6 +683,8 @@ pub struct BloodstartState {
     pub io_waiting: bool
     pub io_wait_req: u32
     pub io_wait_return: u32
+    pub wait_tof_active: bool
+    pub wait_tof_lof: bool
     pub irq_depth: u32
     pub irq_index: u32
     pub irq_intnum: u32
@@ -739,6 +748,11 @@ pub struct BloodstartState {
     pub lib_saved_a2: Vec<u32>
     pub lib_saved_a6: Vec<u32>
     pub exec_saved: Vec<u32>
+    pub bcpl_gv: u32
+    pub bcpl_sysseg: u32
+    pub bcpl_segarray: u32
+    pub bcpl_root: u32
+    pub bcpl_vecs: Vec<u32>
     pub raw_active: bool
     pub raw_put: u32
     pub raw_data: u32
@@ -784,6 +798,8 @@ pub fn BloodstartState.new() -> BloodstartState {
         io_waiting: false,
         io_wait_req: 0u32,
         io_wait_return: 0u32,
+        wait_tof_active: false,
+        wait_tof_lof: false,
         irq_depth: 0u32,
         irq_index: 0u32,
         irq_intnum: 0u32,
@@ -847,6 +863,11 @@ pub fn BloodstartState.new() -> BloodstartState {
         lib_saved_a2: [],
         lib_saved_a6: [],
         exec_saved: [],
+        bcpl_gv: 0u32,
+        bcpl_sysseg: 0u32,
+        bcpl_segarray: 0u32,
+        bcpl_root: 0u32,
+        bcpl_vecs: [],
         raw_active: false,
         raw_put: 0u32,
         raw_data: 0u32,
@@ -986,6 +1007,7 @@ pub fn build_bloodstart_rom() -> Vec<u8> {
         rom_w16(mut rom, a + 2u32, 0x4E75u16) // RTS
     }
 
+    bcpl_emit_rom(mut rom)
     rom
 }
 
@@ -1661,6 +1683,9 @@ fn setup_libraries(mut bus: Bus) {
     bus.write32(BK_EXEC_BASE + 78u32, 0x00A00000u32) // MaxExtMem = top of Fast
     bus.write32(BK_EXEC_BASE + 276u32, BK_THIS_TASK)
     bus.write32(BK_EXEC_BASE + 300u32, BK_RESMODULES) // ResModules
+    // ExecBase->IntVects[INTB_BLIT].iv_Data ($9C) holds GfxBase on Kickstart 3.1;
+    // bootblocks (e.g. Origin) follow it to reach GfxBase->copinit.
+    bus.write32(BK_EXEC_BASE + 0x9Cu32, BK_GFX_BASE)
     bus.write32(0x00000004u32, BK_EXEC_BASE)
 
     install_lvo(mut bus, BK_GFX_BASE, 30u32, TRAP_GFX_BLTBITMAP)
@@ -1806,6 +1831,7 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_DOS_BASE, 858u32, TRAP_DOS_FREEARGS2)
     install_lvo(mut bus, BK_DOS_BASE, 948u32, TRAP_DOS_PUTSTR2)
     install_lvo(mut bus, BK_DOS_BASE, 954u32, TRAP_DOS_VPRINTF2)
+    install_lvo(mut bus, BK_DOS_BASE, 210u32, TRAP_DOS_PARENTDIR2)
     install_lvo(mut bus, BK_DOS_BASE, 402u32, TRAP_DOS_NAMEFROMLOCK2)
     install_lvo(mut bus, BK_DOS_BASE, 408u32, TRAP_DOS_NAMEFROMFH2)
     install_lvo(mut bus, BK_DOS_BASE, 414u32, TRAP_DOS_SPLITNAME2)
@@ -1846,6 +1872,7 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_INTUI_BASE, 276u32, TRAP_INTUI_SETWINDOWTITLES)
     install_lvo(mut bus, BK_INTUI_BASE, 282u32, TRAP_INTUI_SHOWTITLE)
     install_lvo(mut bus, BK_INTUI_BASE, 288u32, TRAP_INTUI_SIZEWINDOW)
+    install_lvo(mut bus, BK_INTUI_BASE, 294u32, TRAP_INTUI_VIEWADDR)
     install_lvo(mut bus, BK_INTUI_BASE, 306u32, TRAP_INTUI_WINDOWTOBACK)
     install_lvo(mut bus, BK_INTUI_BASE, 312u32, TRAP_INTUI_WINDOWTOFRONT)
     install_lvo(mut bus, BK_INTUI_BASE, 318u32, TRAP_INTUI_WINLIMITS)
@@ -2134,7 +2161,7 @@ fn try_boot_df0(mut cpu: Cpu, mut bus: Bus) -> bool {
     bus.custom.dmacon = bus.custom.dmacon | DMA_MASTER | DMA_DISK
     cpu.a[1u64] = BK_TD_IOREQ
     cpu.a[6u64] = BK_EXEC_BASE
-    cpu.a[7u64] = BK_SSP_INIT - 4u32
+    cpu.a[7u64] = BK_BOOT_SSP - 4u32
     bus.write32(cpu.a[7u64], BK_BOOT_CONT)
     cpu.pc = BK_BOOTBLOCK_ADDR + 12u32
     true
@@ -2147,7 +2174,7 @@ priv fn boot_continue(mut cpu: Cpu, mut bus: Bus) -> u32 {
         return dos_boot(mut cpu, mut bus)
     }
     if cpu.d[0u64] == 0u32 && cpu.a[0u64] != 0u32 {
-        cpu.a[7u64] = BK_SSP_INIT - 4u32
+        cpu.a[7u64] = BK_BOOT_SSP - 4u32
         bus.write32(cpu.a[7u64], 0x00F800D4u32)
         cpu.pc = cpu.a[0u64]
         return 12u32
@@ -2285,9 +2312,13 @@ pub fn bloodstart_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
                                                 let fcyc = iffparse_trap(trap_id, mut cpu, mut bus)
                                                 if fcyc != 0u32 { fcyc }
                                                 else {
-                                                    bk_log_unimpl(mut bus, cpu, trap_id)
-                                                    cpu.d[0u64] = 0u32
-                                                    8u32
+                                                    let bcyc = bcpl_trap(trap_id, mut cpu, mut bus)
+                                                    if bcyc != 0u32 { bcyc }
+                                                    else {
+                                                        bk_log_unimpl(mut bus, cpu, trap_id)
+                                                        cpu.d[0u64] = 0u32
+                                                        8u32
+                                                    }
                                                 }
                                             }
                                         }

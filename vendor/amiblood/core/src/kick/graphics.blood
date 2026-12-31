@@ -39,8 +39,10 @@ pub const CPR_START: u32 = 4u32
 pub const CPR_MAXCOUNT: u32 = 8u32
 pub const CPRLIST_SIZE: u32 = 10u32
 
-pub const BK_VIEW_COPPER: u32 = 0x0000D000u32
-pub const BK_VIEW_COPPER_WORDS: u32 = 128u32
+// Dedicated 2 KB Chip RAM buffer ($17000..$177FF, below BK_CHIP_HEAP_START=$18000)
+// holds full 8-plane 256-colour AGA MakeVPort/LoadRGB4 copper lists without overflow.
+pub const BK_VIEW_COPPER: u32 = 0x00017000u32
+pub const BK_VIEW_COPPER_WORDS: u32 = 512u32
 pub const BK_PTR_SPRITE: u32 = 0x0000D640u32 // 16-row sprite + 4-byte null terminator ($D640..$D688)
 pub const BK_PTR_EMPTY: u32 = 0x0000D690u32  // 4 zero bytes for idle sprites 1..7
 
@@ -284,7 +286,9 @@ pub fn gfx_make_vport(mut bus: Bus, view: u32, vp: u32) -> u32 {
     let bplcon0 = ((d.to_u16() & 7u16) << 12u16) | 0x0200u16 | (if hires { 0x8000u16 } else { 0u16 }) | (if d > 7u32 { 0x0010u16 } else { 0u16 })
     pc = cop_move(mut bus, pc, 0x0100u16, bplcon0)
     pc = cop_move(mut bus, pc, 0x0102u16, 0u16)
-    pc = cop_move(mut bus, pc, 0x0104u16, if d >= 6u32 { 0x0200u16 } else { 0x0000u16 }) // KILLEHB + sprites in front of playfield
+    // HRM BPLCON2: PF2P=4, PF1P=4 ($0024) puts hardware sprites (mouse pointer) in front of playfield;
+    // bit 9 ($0200) KILLEHB disables halfbrite on 6+ plane AGA screens.
+    pc = cop_move(mut bus, pc, 0x0104u16, if d >= 6u32 { 0x0224u16 } else { 0x0024u16 })
     let ptr_hi_bank = d > 4u32 && d <= 7u32
     pc = cop_move(mut bus, pc, 0x010Cu16, if ptr_hi_bank { 0x00FFu16 } else { 0x0011u16 }) // BPLCON4: bank 15 (240..255) for AGA 32/64-colour pointer
     pc = cop_move(mut bus, pc, 0x0108u16, 0u16)
@@ -774,9 +778,25 @@ pub fn graphics_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             16u32
         },
         TRAP_GFX_WAITTOF | TRAP_GFX_WAITTOF_OLD => {
-            if tasks_have_peers(bus) {
-                tasks_on_vblank(mut cpu, mut bus)
+            // Normal library call: never use the VBlank IRQ unwind path.
+            if tasks_have_peers(bus) && bus.bk.forbid_cnt == 0i32 {
+                if tasks_reschedule(mut cpu, mut bus, cpu.pc) {
+                    return 24u32
+                }
             }
+            // Wait until the hardware beam wraps to Top-Of-Frame (LOF toggles at vpos 312->0
+            // even when a game replaces the level-3 VBlank vector at $6C).
+            if !bus.bk.wait_tof_active {
+                bus.bk.wait_tof_active = true
+                bus.bk.wait_tof_lof = bus.custom.lof
+                cpu.pc = trap_stub_addr(TRAP_GFX_WAITTOF)
+                return 200u32
+            }
+            if bus.custom.lof == bus.bk.wait_tof_lof {
+                cpu.pc = trap_stub_addr(TRAP_GFX_WAITTOF)
+                return 200u32
+            }
+            bus.bk.wait_tof_active = false
             120u32
         },
         TRAP_GFX_WAITBLIT | TRAP_GFX_WAITBLIT_OLD => { 8u32 },
