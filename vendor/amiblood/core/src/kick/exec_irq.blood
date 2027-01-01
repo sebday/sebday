@@ -344,6 +344,19 @@ pub fn irq_resume_servers(mut cpu: Cpu, mut bus: Bus) -> u32 {
 }
 
 @overflow(wrap)
+pub fn irq_on_level3_int(mut cpu: Cpu, mut bus: Bus, intnum: u32) {
+    irq_hold_nest(mut bus)
+    irq_fill_int_servers(mut bus, intnum, true)
+    if bus.bk.irq_servers.len() == 0u64 {
+        irq_drop_nest(mut bus)
+        return
+    }
+    if !irq_begin_filled(mut cpu, mut bus, intnum) {
+        irq_drop_nest(mut bus)
+    }
+}
+
+@overflow(wrap)
 pub fn irq_on_vblank(mut cpu: Cpu, mut bus: Bus) {
     irq_hold_nest(mut bus)
     irq_fill_int_servers(mut bus, INTB_VERTB, true)

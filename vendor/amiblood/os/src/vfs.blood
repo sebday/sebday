@@ -40,7 +40,7 @@ pub fn default_about_text() -> str {
     b.push_str("====================================================================\n\n")
     b.push_str("Given an Amiga A600 at 8 by my Uncle Tim and never really stopped.\n")
     b.push_str("Tinkering with Linux, hardware, sheds, and retro Amiga software\n")
-    b.push_str("rewritten from scratch in Blood (0.0.26).\n\n")
+    b.push_str("rewritten from scratch in Blood (0.0.29).\n\n")
     b.push_str("I'm also good at selling things online - running numerous Shopify\n")
     b.push_str("stores and developing apps at day.marketing and day.technology.\n\n")
     b.push_str("SYSTEM SPECS (Amiblood 0.1)\n")

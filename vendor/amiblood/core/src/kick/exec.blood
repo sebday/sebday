@@ -148,18 +148,33 @@ pub fn exec_cold_init(mut bus: Bus) {
     tasks_cold_init(mut bus)
 }
 
+@overflow(wrap)
 pub fn exec_vblank(mut cpu: Cpu, mut bus: Bus) -> u32 {
-    bus.bk.vblank_count += 1u32
-    bus.bk.eclock = bus.bk.eclock + 14188u32 // ~709379 Hz PAL E-clock / 50 Hz
-    bus.custom.intreq = bus.custom.intreq & (INT_VERTB ^ 0xFFFFu16)
-    devices_timer_vblank(mut bus)
-    intuition_vblank(mut bus)
-    input_prepare_vblank(mut bus)
-    irq_on_vblank(mut cpu, mut bus)
-    if bus.bk.irq_depth == 0u32 {
-        let _ = input_begin_handlers(mut cpu, mut bus)
+    let active = bus.custom.intreq & bus.custom.intena
+    let is_coper = (active & INT_COPER) != 0u16
+    let is_vertb = (active & INT_VERTB) != 0u16
+    let is_blit = (active & INT_BLIT) != 0u16
+    if is_vertb {
+        bus.bk.vblank_count += 1u32
+        bus.bk.eclock = bus.bk.eclock + 14188u32 // ~709379 Hz PAL E-clock / 50 Hz
+        bus.custom.intreq = bus.custom.intreq & (INT_VERTB ^ 0xFFFFu16)
+        devices_timer_vblank(mut bus)
+        intuition_vblank(mut bus)
+        input_prepare_vblank(mut bus)
+        irq_on_vblank(mut cpu, mut bus)
+        if bus.bk.irq_depth == 0u32 {
+            let _ = input_begin_handlers(mut cpu, mut bus)
+        }
+        tasks_on_vblank(mut cpu, mut bus)
+    } else if is_coper {
+        bus.custom.intreq = bus.custom.intreq & (INT_COPER ^ 0xFFFFu16)
+        irq_on_level3_int(mut cpu, mut bus, INTB_COPER)
+    } else if is_blit {
+        bus.custom.intreq = bus.custom.intreq & (INT_BLIT ^ 0xFFFFu16)
+        irq_on_level3_int(mut cpu, mut bus, INTB_BLIT)
+    } else {
+        bus.custom.intreq = bus.custom.intreq & ((INT_COPER | INT_VERTB | INT_BLIT) ^ 0xFFFFu16)
     }
-    tasks_on_vblank(mut cpu, mut bus)
     20u32
 }
 
@@ -375,8 +390,16 @@ pub fn exec_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
                 else if name == "asl.library" { BK_ASL_BASE }
                 else { 0u32 }
             if cpu.d[0u64] == 0u32 {
-                return disk_open_library(mut cpu, mut bus, name.clone(), version)
+                let cyc = disk_open_library(mut cpu, mut bus, name.clone(), version)
+                let sr = cpu.sr & 0xFFF0u16
+                if cpu.d[0u64] == 0u32 { sr = sr | 0x0004u16 }
+                if (cpu.d[0u64] & 0x80000000u32) != 0u32 { sr = sr | 0x0008u16 }
+                cpu.sr = sr
+                return cyc
             }
+            let sr = cpu.sr & 0xFFF0u16
+            if (cpu.d[0u64] & 0x80000000u32) != 0u32 { sr = sr | 0x0008u16 }
+            cpu.sr = sr
             24u32
         },
         TRAP_EXEC_INITSTRUCT => { exec_initstruct(mut cpu, mut bus) },

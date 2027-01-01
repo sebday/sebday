@@ -15,10 +15,12 @@ pub const ADF_BYTES: u64 = 901120u64
 
 const TEX_W: u32 = 640u32
 const TEX_H: u32 = 256u32
-const TEX_WIDE_W: u32 = 960u32
-const TEX_WIDE_H: u32 = 270u32
-const TEX_MAX_W: u32 = 960u32
-const TEX_MAX_H: u32 = 270u32
+const TEX_ENH_W: u32 = 800u32
+const TEX_ENH_H: u32 = 300u32
+const TEX_WIDE_W: u32 = 1088u32
+const TEX_WIDE_H: u32 = 306u32
+const TEX_MAX_W: u32 = 1088u32
+const TEX_MAX_H: u32 = 306u32
 const PROG_SHARP: u32 = 1u32
 const PROG_CRT: u32 = 2u32
 const TEX_ID: u32 = 1u32
@@ -96,6 +98,9 @@ pub struct State {
     pub wide: bool = false
     pub emu_live: bool = false
     pub active_title: str = ""
+    pub dark_theme: bool = false
+    pub faq_open: u8 = 1u8
+    pub fullscreen: bool = false
 }
 
 pub enum Msg {
@@ -108,6 +113,13 @@ pub enum Msg {
     ClearJoy
     FlipBack
     UnlockAudio
+    BootDemo(u8)
+    SetTheme(bool)
+    SetShader(u8)
+    ToggleMute
+    ToggleFaq(u8)
+    ToggleFullscreen
+    ResetDesk
     FetchAdf(Result<web.Reply, web.FetchErr>)
     FetchAdf2(Result<web.Reply, web.FetchErr>)
     FetchAdf3(Result<web.Reply, web.FetchErr>)
@@ -167,7 +179,7 @@ fn refresh_web_icons(mut os: amigabos.AmigaBos) {
 }
 
 fn populate_web_os(mut os: amigabos.AmigaBos, posts: Vec<PostDoc>, about: str) {
-    os.shader_id = amigabos.SHADER_SHARP
+    os.shader_id = amigabos.SHADER_CRT
     for i in 0u64..posts.len() {
         os.vfs.add_post(posts[i].title.clone(), posts[i].url.clone(), posts[i].body.clone())
     }
@@ -858,6 +870,9 @@ fn fb_dims_for(fb: [u32], kick: bool) -> (u32, u32) {
     if fb.len() == TEX_WIDE_W.to_u64() * TEX_WIDE_H.to_u64() {
         return (TEX_WIDE_W, TEX_WIDE_H)
     }
+    if fb.len() == TEX_ENH_W.to_u64() * TEX_ENH_H.to_u64() {
+        return (TEX_ENH_W, TEX_ENH_H)
+    }
     (TEX_W, TEX_H)
 }
 
@@ -1346,6 +1361,7 @@ fn step_bench(mut s: State, mut cmds: web.Cmds<Msg>) {
     os.render()
     s.shader_id = os.shader_id
     s.muted = os.muted
+    s.dark_theme = os.palette_id == amigabos.PAL_DARK
     s.boot_done = os.booted
     s.fb_w = os.fb_w.to_u32()
     s.fb_h = os.fb_h.to_u32()
@@ -1378,7 +1394,7 @@ pub fn init(move p: Props) -> State {
         tex_linear: false,
         aud_inited: false,
         muted: false,
-        shader_id: amigabos.SHADER_SHARP,
+        shader_id: amigabos.SHADER_CRT,
         mode: MODE_BENCH,
         tick: 0u64,
         cv_w: 1280.0f32,
@@ -1425,6 +1441,9 @@ pub fn init(move p: Props) -> State {
         wide: false,
         emu_live: false,
         active_title: "Bloodstart 0.1",
+        dark_theme: false,
+        faq_open: 1u8,
+        fullscreen: false,
     }
 }
 
@@ -1435,12 +1454,24 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             let prev_mode = s.mode
             let prev_wide = s.wide
             let prev_load = s.loading
+            let prev_dark = s.dark_theme
+            let prev_shader = s.shader_id
+            let prev_muted = s.muted
+            let prev_live = s.emu_live
+            let prev_disk = s.disk_idx
             if s.mode == MODE_BENCH {
                 step_bench(mut s, mut cmds)
             } else if s.mode == MODE_KICK {
                 step_kick(mut s, mut cmds)
             }
-            if s.mode == prev_mode && s.wide == prev_wide && s.loading == prev_load {
+            if s.mode == prev_mode
+                && s.wide == prev_wide
+                && s.loading == prev_load
+                && s.dark_theme == prev_dark
+                && s.shader_id == prev_shader
+                && s.muted == prev_muted
+                && s.emu_live == prev_live
+                && s.disk_idx == prev_disk {
                 cmds.skip_draw()
             }
         },
@@ -1653,6 +1684,58 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             cmds.audio(aud.to_vec())
             cmds.skip_draw()
         },
+        .BootDemo(idx) => {
+            let aud = web.AudioBuf.new()
+            aud.unlock()
+            cmds.audio(aud.to_vec())
+            begin_disk_load(mut s, idx, mut cmds)
+        },
+        .SetTheme(dark) => {
+            s.dark_theme = dark
+            ensure_os(mut s)
+            if s.os_handle != 0u64 {
+                let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                os.palette_id = if dark { amigabos.PAL_DARK } else { amigabos.PAL_LIGHT }
+                let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+            }
+        },
+        .SetShader(sh) => {
+            s.shader_id = sh
+            ensure_os(mut s)
+            if s.os_handle != 0u64 {
+                let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                os.shader_id = sh
+                let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+            }
+        },
+        .ToggleMute => {
+            s.muted = !s.muted
+            ensure_os(mut s)
+            if s.os_handle != 0u64 {
+                let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
+                os.muted = s.muted
+                let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
+            }
+            let aud = web.AudioBuf.new()
+            aud.set_master_gain(if s.muted { 0.0f32 } else { 1.0f32 })
+            cmds.audio(aud.to_vec())
+        },
+        .ToggleFaq(idx) => {
+            s.faq_open = if s.faq_open == idx { 0u8 } else { idx }
+        },
+        .ToggleFullscreen => {
+            s.fullscreen = !s.fullscreen
+        },
+        .ResetDesk => {
+            cmds.abort("adf-boot")
+            cmds.abort("adf-boot-2")
+            cmds.abort("adf-boot-3")
+            s.loading = false
+            s.load_err = ""
+            s.pending_disk = DISK_NONE
+            s.disk_idx = DISK_NONE
+            stop_a1200(mut s)
+        },
         .FetchAdf(res) => {
             finish_adf_fetch(mut s, move res, 0u8, mut cmds)
         },
@@ -1672,19 +1755,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
             s.load_err = ""
             finish_adf_fetch(mut s, move res, 0u8, mut cmds)
         },
-        .SysTheme(res) => {
-            match move res {
-                .Ok(rep) => {
-                    let is_dark = rep.body.len() >= 1u64 && rep.body[0u64] == 100u8
-                    ensure_os(mut s)
-                    if s.os_handle != 0u64 {
-                        let .Some(os) = std.hot.try_box_take<amigabos.AmigaBos>(s.os_handle) else { return }
-                        os.palette_id = if is_dark { amigabos.PAL_DARK } else { amigabos.PAL_LIGHT }
-                        let _ = std.hot.try_box_put<amigabos.AmigaBos>(s.os_handle, move os)
-                    }
-                },
-                .Err(_) => {},
-            }
+        .SysTheme(_) => {
             cmds.skip_draw()
         },
         .Wheel(res) => {
@@ -1749,6 +1820,15 @@ fn bind_amiga_keys(mut v: web.View<Msg>) {
     bind_key_up("k-f3-u", "F3", mut v)
     bind_key_up("k-f4-u", "F4", mut v)
     bind_key("k-f9", "F9", mut v)
+    v.on_shortcut("k-f10", "F10", web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move _ =>
+        .ToggleFullscreen
+    }
+    v.on_shortcut("k-f11", "F11", web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move _ =>
+        .ToggleFullscreen
+    }
+    v.on_shortcut("k-alt-enter", "Enter", web.ShortcutOptions { alt: true, prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move _ =>
+        .ToggleFullscreen
+    }
     bind_game_key("k-alt", "Alt", false, mut v)
     bind_game_key("k-alt-u", "Alt", true, mut v)
     v.on_shortcut("k-f5", "F5", web.ShortcutOptions { prevent: true, ignore_inputs: true, repeat: false, keyup: false }) { move ev =>
@@ -1862,6 +1942,38 @@ fn bind_amiga_keys(mut v: web.View<Msg>) {
     bind_key_up("k-9-u", "9", mut v)
 }
 
+priv fn draw_swatch(s: State, key: str, idx: u8, name: str, img: str, mut v: web.View<Msg>) {
+    let active = (s.emu_live || s.loading) && s.disk_idx == idx
+    let cls = if active { "try-swatch is-active" } else { "try-swatch" }
+    let tip = "Boot ${name}"
+    v.el("button", key: key, class: cls, title: tip, label: tip) { v =>
+        v.attr("type", "button")
+        v.on_click(.BootDemo(idx))
+        v.el("img", class: "try-swatch__img") { v =>
+            v.attr("src", img)
+            v.attr("alt", name)
+            v.attr("loading", "eager")
+            v.attr("draggable", "false")
+        }
+    }
+}
+
+priv fn monitor_status_label(s: State) -> str {
+    if s.loading {
+        return "LOADING ${s.load_title}..."
+    }
+    if s.mode == MODE_KICK {
+        return "${s.active_title} · DF0"
+    }
+    if s.mode == MODE_SHED {
+        return "3D SHED STUDIO"
+    }
+    if s.emu_live {
+        return "BLOODBENCH 0.1 · ${s.active_title} LIVE"
+    }
+    "BLOODBENCH 0.1 · A1200 PAL"
+}
+
 pub fn draw(s: State, mut v: web.View<Msg>) {
     let overlay = s.mode != MODE_BENCH && s.mode != MODE_KICK
     let live = s.mode == MODE_BENCH || s.mode == MODE_KICK
@@ -1877,48 +1989,217 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     v.on_fetch("sys-theme") { move res => .SysTheme(move res) }
     v.on_fetch("wheel") { move res => .Wheel(move res) }
 
-    v.div(class: "amiga-shell") { v =>
-        v.attr("data-bw-no-ctx", "1")
-            v.div(class: if s.wide && s.mode == MODE_BENCH { "amiga-stage is-wide" } else { "amiga-stage" }) { v =>
-            v.attr("data-bw-no-ctx", "1")
-            v.attr("data-bw-norm-ptr", "1")
-            v.attr("data-bw-drop", "1")
-            v.on(web.POINTER_MOVE, web.Listen { prevent: true }) { ev => .Some(.PtrMove(ev.x, ev.y)) }
-            v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.PtrDown(ev.x, ev.y, ev.button)) }
-            v.on(web.POINTER_UP, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
-            v.on(web.POINTER_CANCEL, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
-            v.on(web.FOCUS_OUT, web.Listen {}) { _ => .Some(.ClearJoy) }
-            v.on_click(.UnlockAudio)
+    let shell_cls = if s.fullscreen {
+        if s.dark_theme { "amiga-shell is-dark is-fullscreen" } else { "amiga-shell is-fullscreen" }
+    } else if s.dark_theme {
+        "amiga-shell is-dark"
+    } else {
+        "amiga-shell"
+    }
+    let is_wide = s.wide && s.mode == MODE_BENCH
+    let chassis_cls = if is_wide { "crt-chassis is-wide" } else { "crt-chassis" }
+    let stage_cls = if is_wide { "amiga-stage is-wide" } else { "amiga-stage" }
+    let led_cls = if s.loading { "crt-led is-loading" } else { "crt-led is-on" }
+    let is_crt = s.shader_id == amigabos.SHADER_CRT
 
-            if overlay {
-                let url = overlay_url(s.mode)
-                v.el("iframe", key: "amiga-frame", class: "amiga-frame") { v =>
-                    v.attr("src", url)
-                    v.attr("title", overlay_title(s.mode))
-                    v.attr("allow", "autoplay")
+    v.div(class: shell_cls) { v =>
+        v.header(class: "amiga-masthead") { v =>
+            v.h1(class: "amiga-wordmark") { v =>
+                v.text("SEBDAY.DEV")
+            }
+        }
+
+        v.div(class: "amiga-layout") { v =>
+            v.aside(class: "amiga-sidebar") { v =>
+                v.div(class: "side-top") { v =>
+                    v.p(class: "side-lead") { v =>
+                        v.text("An Amiga A1200 in your browser, written from scratch in Blood.")
+                    }
+
+                    v.div(class: "side-actions") { v =>
+                        v.link("https://github.com/sebday/amiblood", class: "side-cta") { v =>
+                            v.attr("target", "_blank")
+                            v.attr("rel", "noreferrer")
+                            v.text("View Amiblood")
+                        }
+                        v.div(class: "side-meta") { v =>
+                            v.span(class: "side-meta__spec") { v => v.text("Pure Blood · WASM") }
+                            v.link("/posts/", class: "side-meta__link") { v => v.text("Posts") }
+                            v.link("/about/", class: "side-meta__link") { v => v.text("About") }
+                            v.link("/3d/shed/", class: "side-meta__link") { v => v.text("3D Shed") }
+                            v.link("https://x.com/sebday_", class: "side-meta__link") { v =>
+                                v.attr("target", "_blank")
+                                v.attr("rel", "noreferrer")
+                                v.text("X")
+                            }
+                        }
+                    }
+
+                    v.div(class: "side-faqs") { v =>
+                        let f1_open = s.faq_open == 1u8
+                        v.div(class: if f1_open { "faq-item is-open" } else { "faq-item" }) { v =>
+                            v.el("button", key: "faq-1", class: "faq-trigger") { v =>
+                                v.attr("type", "button")
+                                v.aria(.Expanded(f1_open))
+                                v.on_click(.ToggleFaq(1u8))
+                                v.span(class: "faq-q") { v => v.text("What is actually running here?") }
+                                v.span(class: "faq-chev", decorative: true) { v =>
+                                    v.text(if f1_open { "⌃" } else { "⌄" })
+                                }
+                            }
+                            if f1_open {
+                                v.p(class: "faq-a") { v =>
+                                    v.text("A real Motorola 68020 & AGA chipset emulator (Amiblood), clean-room Kickstart ROM (Bloodstart 0.1), and Bloodbench 0.1 desktop — written from scratch in ")
+                                    v.link("https://blood-lang.org", class: "faq-link") { v =>
+                                        v.attr("target", "_blank")
+                                        v.attr("rel", "noreferrer")
+                                        v.text("Blood")
+                                    }
+                                    v.text(" and compiled straight to WebAssembly with zero user JavaScript.")
+                                }
+                            }
+                        }
+
+                        let f2_open = s.faq_open == 2u8
+                        v.div(class: if f2_open { "faq-item is-open" } else { "faq-item" }) { v =>
+                            v.el("button", key: "faq-2", class: "faq-trigger") { v =>
+                                v.attr("type", "button")
+                                v.aria(.Expanded(f2_open))
+                                v.on_click(.ToggleFaq(2u8))
+                                v.span(class: "faq-q") { v => v.text("Controls & drag-and-drop ADFs") }
+                                v.span(class: "faq-chev", decorative: true) { v =>
+                                    v.text(if f2_open { "⌃" } else { "⌄" })
+                                }
+                            }
+                            if f2_open {
+                                v.p(class: "faq-a") { v =>
+                                    v.text("Pick a disk below or double-click icons inside the CRT. Arrows move, Ctrl fires, F5/F6 swaps disks, F10 or Alt+Enter toggles fullscreen, Esc flips back to Bloodbench, and you can drop any .adf floppy right onto the monitor.")
+                                }
+                            }
+                        }
+                    }
                 }
-            } else {
-                v.el("canvas", key: "amiga-cv", id: "amiga-cv", class: "amiga-canvas") { v =>
-                    v.attr("width", "640")
-                    v.attr("height", "512")
-                    v.attr("data-bw-no-ctx", "1")
+
+                v.section(class: "try-card") { v =>
+                    v.div(class: "try-card__hd") { v =>
+                        v.span(class: "try-card__title") { v => v.text("Try it out here →") }
+                    }
+                    v.div(class: "try-swatches") { v =>
+                        draw_swatch(s, "sw-galaga", 2u8, "Deluxe Galaga", "/images/demos/galaga.png", mut v)
+                        draw_swatch(s, "sw-zeewolf", 6u8, "Zeewolf 2", "/images/demos/zeewolf.png", mut v)
+                        draw_swatch(s, "sw-skidmarks", 3u8, "Skidmarks", "/images/demos/skidmarks.png", mut v)
+                        draw_swatch(s, "sw-dpaint", 1u8, "DeluxePaint V", "/images/demos/dpaint.png", mut v)
+                        draw_swatch(s, "sw-octamed", 0u8, "OctaMED", "/images/demos/octamed.png", mut v)
+                    }
+                    v.div(class: "try-controls") { v =>
+                        v.div(class: "try-seg-group") { v =>
+                            v.div(class: "try-seg") { v =>
+                                v.button("th-light", "Light", .SetTheme(false), class: if !s.dark_theme { "try-seg__btn is-active" } else { "try-seg__btn" })
+                                v.button("th-dark", "Dark", .SetTheme(true), class: if s.dark_theme { "try-seg__btn is-active" } else { "try-seg__btn" })
+                            }
+                            v.div(class: "try-seg") { v =>
+                                v.button("sh-crt", "1084S", .SetShader(amigabos.SHADER_CRT), class: if is_crt { "try-seg__btn is-active" } else { "try-seg__btn" })
+                                v.button("sh-sharp", "Sharp", .SetShader(amigabos.SHADER_SHARP), class: if !is_crt { "try-seg__btn is-active" } else { "try-seg__btn" })
+                            }
+                        }
+                        v.button("try-reset", "Reset", .ResetDesk, class: "try-reset")
+                    }
                 }
             }
 
-            if s.loading {
-                v.div(class: "amiga-load") { v =>
-                    v.text("Loading ${s.load_title}...")
-                }
-            } else if s.load_err.len() > 0u64 {
-                v.div(class: "amiga-load is-error") { v =>
-                    v.text(s.load_err.clone())
-                }
-            }
+            v.main_el(class: "monitor-col") { v =>
+                v.div(class: chassis_cls) { v =>
+                    v.div(class: "crt-bezel") { v =>
+                        v.div(class: "crt-recess") { v =>
+                            v.div(class: stage_cls) { v =>
+                                v.attr("data-bw-no-ctx", "1")
+                                v.attr("data-bw-norm-ptr", "1")
+                                v.attr("data-bw-drop", "1")
+                                v.on(web.POINTER_MOVE, web.Listen { prevent: true }) { ev => .Some(.PtrMove(ev.x, ev.y)) }
+                                v.on(web.POINTER_DOWN, web.Listen { prevent: true }) { ev => .Some(.PtrDown(ev.x, ev.y, ev.button)) }
+                                v.on(web.POINTER_UP, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
+                                v.on(web.POINTER_CANCEL, web.Listen { prevent: true }) { ev => .Some(.PtrUp(ev.button)) }
+                                v.on(web.FOCUS_OUT, web.Listen {}) { _ => .Some(.ClearJoy) }
+                                v.on_click(.UnlockAudio)
 
-            if s.mode != MODE_BENCH {
-                v.button("amiga-depth", "", .FlipBack, class: "amiga-depth", label: "Flip back to Bloodbench")
-                v.div(class: "amiga-flip-hint") { v =>
-                    v.text(control_hint(s))
+                                if overlay {
+                                    let url = overlay_url(s.mode)
+                                    v.el("iframe", key: "amiga-frame", class: "amiga-frame") { v =>
+                                        v.attr("src", url)
+                                        v.attr("title", overlay_title(s.mode))
+                                        v.attr("allow", "autoplay")
+                                    }
+                                } else {
+                                    v.el("canvas", key: "amiga-cv", id: "amiga-cv", class: "amiga-canvas") { v =>
+                                        v.attr("width", "640")
+                                        v.attr("height", "512")
+                                        v.attr("data-bw-no-ctx", "1")
+                                    }
+                                }
+
+                                if s.loading {
+                                    v.div(class: "amiga-load") { v =>
+                                        v.text("Loading ${s.load_title}...")
+                                    }
+                                } else if s.load_err.len() > 0u64 {
+                                    v.div(class: "amiga-load is-error") { v =>
+                                        v.text(s.load_err.clone())
+                                    }
+                                }
+
+                                if s.mode != MODE_BENCH {
+                                    v.button("amiga-depth", "", .FlipBack, class: "amiga-depth", label: "Flip back to Bloodbench")
+                                    v.div(class: "amiga-flip-hint") { v =>
+                                        v.text(control_hint(s))
+                                    }
+                                }
+
+                                if s.fullscreen {
+                                    v.button("fs-exit", "Exit Full · F10", .ToggleFullscreen, class: "amiga-fs-exit", title: "Exit fullscreen (F10 or Alt+Enter)")
+                                }
+                            }
+                            v.div(class: "crt-glass", decorative: true) { _ => }
+                        }
+
+                        v.div(class: "crt-chin") { v =>
+                            v.div(class: "crt-brand") { v =>
+                                v.span(class: "crt-stripes", decorative: true) { v =>
+                                    v.span(class: "crt-stripe s1") { _ => }
+                                    v.span(class: "crt-stripe s2") { _ => }
+                                    v.span(class: "crt-stripe s3") { _ => }
+                                }
+                                v.span(class: "crt-brand__name") { v => v.text("AMIBLOOD") }
+                                v.span(class: "crt-brand__model") { v => v.text("1084S") }
+                            }
+
+                            v.div(class: "crt-status") { v =>
+                                v.text(monitor_status_label(s))
+                            }
+
+                            v.div(class: "crt-hw") { v =>
+                                if s.mode != MODE_BENCH {
+                                    v.button("crt-flip", "Desk", .FlipBack, class: "crt-hw__btn", title: "Flip back to Bloodbench (Esc)")
+                                }
+                                v.button("crt-full", "Full", .ToggleFullscreen, class: "crt-hw__btn", title: "Fullscreen (F10 or Alt+Enter)")
+                                v.button("crt-mute", if s.muted { "Muted" } else { "Sound" }, .ToggleMute, class: if s.muted { "crt-hw__btn is-muted" } else { "crt-hw__btn" }, title: "Toggle Paula audio")
+                                v.div(class: "crt-power", title: "Power") { v =>
+                                    v.span(class: led_cls, decorative: true) { _ => }
+                                    v.span(class: "crt-power__lbl") { v => v.text("PWR") }
+                                }
+                                v.div(class: "crt-grille", decorative: true) { v =>
+                                    v.span { _ => }
+                                    v.span { _ => }
+                                    v.span { _ => }
+                                    v.span { _ => }
+                                }
+                            }
+                        }
+                    }
+
+                    v.div(class: "crt-stand", decorative: true) { v =>
+                        v.div(class: "crt-stand__neck") { _ => }
+                        v.div(class: "crt-stand__foot") { _ => }
+                    }
                 }
             }
         }

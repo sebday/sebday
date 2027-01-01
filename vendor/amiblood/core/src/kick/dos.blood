@@ -137,6 +137,35 @@ pub fn dos_fh_slot(mut bus: Bus, addr: u32) -> u32 {
     0u32
 }
 
+priv fn dos_fh_set_buf(mut bus: Bus, slot: u32, move bytes: Vec<u8>) {
+    if slot == 0u32 { return }
+    let idx = (slot - 1u32).to_u64()
+    while bus.bk.dos_fh_bufs.len() <= idx {
+        bus.bk.dos_fh_bufs.push(Vec.new<u8>())
+    }
+    bus.bk.dos_fh_bufs[idx] = move bytes
+}
+
+priv fn dos_fh_clear_buf(mut bus: Bus, slot: u32) {
+    if slot == 0u32 { return }
+    let idx = (slot - 1u32).to_u64()
+    if idx < bus.bk.dos_fh_bufs.len() {
+        bus.bk.dos_fh_bufs[idx] = Vec.new<u8>()
+    }
+}
+
+pub fn dos_fh_read_byte(mut bus: Bus, slot: u32, data: u32, pos: u32) -> u8 {
+    if data != 0u32 { return bus.read8(data + pos) }
+    if slot == 0u32 { return 0u8 }
+    let idx = (slot - 1u32).to_u64()
+    let p = pos.to_u64()
+    if idx < bus.bk.dos_fh_bufs.len() && p < bus.bk.dos_fh_bufs[idx].len() {
+        bus.bk.dos_fh_bufs[idx][p]
+    } else {
+        0u8
+    }
+}
+
 priv fn dos_fh_new(mut bus: Bus, vol: u32, key: u32, data: u32, size: u32) -> u32 {
     let slot = 0u32
     let i = 0u32
@@ -300,6 +329,17 @@ priv fn dos_open_path(mut bus: Bus, name: str, mode: u32) -> u32 {
     if hit.0 && !hit.3 {
         let bytes = dos_read_object(mut bus, hit.1, hit.2)
         let size = bytes.len().to_u32()
+        if mode == MODE_OLDFILE {
+            let fh = dos_fh_new(mut bus, hit.1, hit.2, 0u32, size)
+            if fh == 0u32 {
+                dos_set_ioerr(mut bus, ERROR_NO_FREE_STORE)
+                return 0u32
+            }
+            let slot = dos_fh_slot(mut bus, fh << 2u32)
+            dos_fh_set_buf(mut bus, slot, move bytes)
+            dos_set_ioerr(mut bus, 0u32)
+            return fh
+        }
         let data = 0u32
         if size != 0u32 {
             data = mem_alloc(mut bus, size, MEMF_PUBLIC)
@@ -465,6 +505,7 @@ priv fn dos_close_fh(mut bus: Bus, bptr: u32) {
         }
     }
     if data != 0u32 && size != 0u32 { mem_free_pub(mut bus, data, size) }
+    dos_fh_clear_buf(mut bus, slot)
     mem_free_pub(mut bus, addr, 48u32)
     dos_ws_w32(mut bus, base, 0u32)
 }
@@ -1423,7 +1464,7 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             let n = if want < left { want } else { left }
             let i = 0u32
             while i < n {
-                bus.write8(cpu.d[2u64] + i, bus.read8(data + pos + i))
+                bus.write8(cpu.d[2u64] + i, dos_fh_read_byte(mut bus, slot, data, pos + i))
                 i += 1u32
             }
             dos_ws_w32(mut bus, base + 16u32, pos + n)
@@ -1447,7 +1488,7 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             if pos >= size {
                 cpu.d[0u64] = 0xFFFFFFFFu32
             } else {
-                cpu.d[0u64] = bus.read8(data + pos).to_u32()
+                cpu.d[0u64] = dos_fh_read_byte(mut bus, slot, data, pos).to_u32()
                 dos_ws_w32(mut bus, base + 16u32, pos + 1u32)
             }
             12u32
@@ -1492,7 +1533,7 @@ pub fn dos_trap(trap_id: u16, mut cpu: Cpu, mut bus: Bus) -> u32 {
             let n = 0u32
             let max_n = buflen - 1u32
             while n < max_n && pos < size {
-                let b = bus.read8(data + pos)
+                let b = dos_fh_read_byte(mut bus, slot, data, pos)
                 bus.write8(buf + n, b)
                 pos += 1u32
                 n += 1u32

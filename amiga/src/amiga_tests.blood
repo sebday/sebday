@@ -8,7 +8,7 @@ test "sebday_amiga SSR renders Bloodbench canvas and mobile reader fallback" {
         about: "About Seb from the site.",
     }
     let s = init(move props)
-    assert s.shader_id == amigabos.SHADER_SHARP
+    assert s.shader_id == amigabos.SHADER_CRT
     assert s.mode == MODE_BENCH
     let v = web.View.from_core<Msg>(web.ViewCore.new_ssr(4096u64))
     draw(s, mut v)
@@ -60,7 +60,7 @@ test "web desktop injects posts and personal icons into Bloodbench" {
         }
         if os.icons[i].label == "About Seb" {
             found_about = true
-            assert os.icons[i].x == 530i32
+            assert os.icons[i].x == os.fb_w.to_i32() - 110i32
         }
         if os.icons[i].label == "OctaMED" { found_octamed = true }
         if os.icons[i].label == "DeluxePaint" { found_dpaint = true }
@@ -165,7 +165,7 @@ test "web desktop injects posts and personal icons into Bloodbench" {
     assert joy1_dat(false, false, false, true) == 0x0003u16
     assert joy1_dat(false, true, false, true) == 0x0002u16
     assert joy1_dat(false, true, false, false) == 0x0001u16
-    assert os.shader_id == amigabos.SHADER_SHARP
+    assert os.shader_id == amigabos.SHADER_CRT
     assert os.palette_id == amigabos.PAL_LIGHT
     assert os.windows.len() == 0u64
 
@@ -184,7 +184,7 @@ test "web desktop injects posts and personal icons into Bloodbench" {
     for i in 0u64..os.icons.len() {
         if os.icons[i].label == "About Seb" { about_x = os.icons[i].x }
     }
-    assert about_x == 850i32
+    assert about_x == os.fb_w.to_i32() - 110i32
 }
 
 test "Bloodstart ADF insert is writable and mounts DF0 into Bloodbench" {
@@ -247,4 +247,35 @@ test "StopA1200 ejects DF0 and returns to Bloodbench" {
         return
     }
     assert !emu2.bus.floppy.drive[0u64].inserted
+}
+
+test "Monitor chrome renders swatches and theme/shader/faq handlers update state" {
+    let s = init(Props { posts: [], about: "About Seb" })
+    assert !s.dark_theme
+    assert s.faq_open == 1u8
+    let v = web.View.from_core<Msg>(web.ViewCore.new_ssr(8192u64))
+    draw(s, mut v)
+    let web.View { core, routed: _ } = v
+    let html = core.into_ssr_html()
+    assert html.contains("SEBDAY.DEV")
+    assert html.contains("crt-bezel")
+    assert html.contains("Try it out here")
+    assert html.contains("/images/demos/galaga.png")
+    assert html.contains("/images/demos/octamed.png")
+
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .SetTheme(true), mut cmds)
+    assert s.dark_theme
+    on(mut s, .SetShader(amigabos.SHADER_SHARP), mut cmds)
+    assert s.shader_id == amigabos.SHADER_SHARP
+    on(mut s, .ToggleFaq(1u8), mut cmds)
+    assert s.faq_open == 0u8
+    on(mut s, .ToggleFaq(2u8), mut cmds)
+    assert s.faq_open == 2u8
+    on(mut s, .ToggleMute, mut cmds)
+    assert s.muted
+    on(mut s, .ToggleFullscreen, mut cmds)
+    assert s.fullscreen
+    on(mut s, .ToggleFullscreen, mut cmds)
+    assert !s.fullscreen
 }

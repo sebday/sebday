@@ -717,37 +717,629 @@ html.in-stage .top-bar { display: none; }
 .hidden { display: none !important; }
 
 /* ==========================================================================
-   Bloodbench 0.1 homepage island (sebday-amiga)
+   Bloodbench 0.1 homepage island (sebday-amiga) — Tokamak-inspired CRT Stage
    ========================================================================== */
 .amiga-island {
-  width: 100vw;
-  height: 100dvh;
-  overflow: hidden;
-  background: #000;
+  width: 100%;
+  min-height: 100dvh;
+  background: #f4f1ec;
 }
+
 .amiga-shell {
+  --tk-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --tk-display: "Archivo Black", "Inter", system-ui, sans-serif;
+  /* Blood lang palette (blood-lang.org: --bs-red #dc1f3a, --rim #edece7, --bs-ground #0a0a0a) on light paper */
+  --tk-bg: #f4f1ec;
+  --tk-card: #eae5dd;
+  --tk-card-border: rgba(220, 31, 58, 0.14);
+  --tk-accent: #dc1f3a;
+  --tk-accent-hi: #ff1739;
+  --tk-ink: #0c0c0c;
+  --tk-muted: #52504c;
+  --tk-link: #860322;
+  --tk-seg-bg: #ded8ce;
+  --tk-seg-active: #ffffff;
+  --tk-seg-ink: #0c0c0c;
+  --crt-top: #e8e2d5;
+  --crt-face: #dad2c2;
+  --crt-bot: #c6beb0;
+  --crt-edge-hi: rgba(255, 253, 248, 0.85);
+  --crt-edge-lo: rgba(74, 58, 44, 0.28);
+  --crt-chin-ink: #2b2723;
+  --crt-chin-muted: #5f5951;
+  --crt-btn-bg: rgba(255, 252, 246, 0.65);
+  --crt-btn-border: rgba(65, 56, 46, 0.26);
+  --crt-shadow: 0 28px 64px -14px rgba(18, 12, 13, 0.26), 0 10px 24px -8px rgba(12, 10, 11, 0.16);
+  --crt-stand-neck: linear-gradient(180deg, #b0a899 0%, #989082 100%);
+  --crt-stand-foot: linear-gradient(180deg, #d7d0c1 0%, #bdb5a5 100%);
+  --crt-v-reserve: clamp(242px, 27.5vh, 308px);
+
   position: relative;
   width: 100%;
-  height: 100%;
-  background: #000;
+  height: 100dvh;
+  min-height: 620px;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  background: var(--tk-bg);
+  color: var(--tk-ink);
+  font-family: var(--tk-font);
+  overflow: hidden;
+  transition: background-color 0.22s ease, color 0.22s ease;
+}
+
+.amiga-shell.is-dark {
+  --tk-bg: #0a0a0a;
+  --tk-card: #141416;
+  --tk-card-border: rgba(220, 31, 58, 0.22);
+  --tk-accent: #dc1f3a;
+  --tk-accent-hi: #ff4057;
+  --tk-ink: #edece7;
+  --tk-muted: #9a9894;
+  --tk-link: #ff7c83;
+  --tk-seg-bg: #202024;
+  --tk-seg-active: #322b2e;
+  --tk-seg-ink: #edece7;
+  --crt-top: #302d32;
+  --crt-face: #222024;
+  --crt-bot: #161518;
+  --crt-edge-hi: rgba(255, 240, 242, 0.11);
+  --crt-edge-lo: rgba(0, 0, 0, 0.72);
+  --crt-chin-ink: #e2dfda;
+  --crt-chin-muted: #8a8a8a;
+  --crt-btn-bg: rgba(255, 255, 255, 0.06);
+  --crt-btn-border: rgba(255, 255, 255, 0.15);
+  --crt-shadow: 0 32px 72px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --crt-stand-neck: linear-gradient(180deg, #161418 0%, #0d0c0f 100%);
+  --crt-stand-foot: linear-gradient(180deg, #27242a 0%, #151417 100%);
+}
+
+.amiga-shell button:focus,
+.amiga-shell a:focus {
+  outline: none;
+}
+.amiga-shell button:focus-visible,
+.amiga-shell a:focus-visible {
+  outline: 2px solid var(--tk-accent);
+  outline-offset: 3px;
+  border-radius: 5px;
+}
+
+/* Monumental Tokamak-style edge-to-edge masthead */
+.amiga-masthead {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 1;
+  padding: clamp(6px, 0.9vh, 12px) clamp(14px, 2vw, 32px) 0;
+  pointer-events: none;
+  user-select: none;
   overflow: hidden;
 }
+
+.amiga-wordmark {
+  margin: 0;
+  font-family: var(--tk-display);
+  font-weight: 900;
+  font-size: clamp(36px, 13.4vw, 270px);
+  line-height: 0.84;
+  letter-spacing: -0.032em;
+  color: var(--tk-accent);
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Asymmetric 2-column hero stage */
+.amiga-layout {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(310px, 27.5vw, 430px) minmax(0, 1fr);
+  gap: clamp(20px, 2.4vw, 40px);
+  padding: 0 clamp(16px, 2.2vw, 36px) clamp(14px, 1.8vh, 22px);
+  align-items: stretch;
+}
+
+/* Left editorial sidebar */
+.amiga-sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 0;
+  padding-top: clamp(16px, 2.6vh, 32px);
+}
+
+.side-top {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(14px, 2vh, 22px);
+  padding: 0 4px;
+}
+
+.side-lead {
+  margin: 0;
+  font-size: clamp(22px, 1.85vw, 29px);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  color: var(--tk-ink);
+  max-width: 22ch;
+}
+
+.side-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.side-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 22px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--tk-accent);
+  color: #ffffff;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow: 0 4px 14px -4px rgba(220, 31, 58, 0.55);
+  transition: background-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+}
+.side-cta:hover {
+  background: var(--tk-accent-hi);
+  color: #ffffff;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px -4px rgba(220, 31, 58, 0.65);
+}
+
+.side-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 14.5px;
+  color: var(--tk-muted);
+}
+.side-meta__spec {
+  font-weight: 600;
+}
+.side-meta__link {
+  color: var(--tk-ink);
+  border-bottom: 1px solid currentColor;
+  padding-bottom: 1px;
+  font-weight: 500;
+  opacity: 0.88;
+  transition: color 0.12s ease, opacity 0.12s ease;
+}
+.side-meta__link:hover {
+  color: var(--tk-accent);
+  border-bottom-color: var(--tk-accent);
+  opacity: 1;
+}
+
+/* Collapsible FAQs */
+.side-faqs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.faq-item {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.faq-trigger {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--tk-font);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--tk-ink);
+  cursor: pointer;
+  text-align: left;
+}
+.faq-trigger:hover .faq-q {
+  color: var(--tk-accent);
+}
+.faq-chev {
+  font-size: 16px;
+  line-height: 1;
+  color: var(--tk-muted);
+  transform: translateY(-1px);
+}
+
+.faq-a {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.56;
+  color: var(--tk-muted);
+}
+.faq-link {
+  color: var(--tk-ink);
+  border-bottom: 1px solid var(--tk-muted);
+  font-weight: 500;
+}
+.faq-link:hover {
+  color: var(--tk-accent);
+  border-bottom-color: var(--tk-accent);
+}
+
+/* Bottom-left "Try it out here ->" card */
+.try-card {
+  background: var(--tk-card);
+  border: 1px solid var(--tk-card-border);
+  border-radius: 14px;
+  padding: 15px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.try-card__hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.try-card__title {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--tk-ink);
+}
+
+.try-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.try-swatch {
+  appearance: none;
+  position: relative;
+  padding: 0;
+  margin: 0;
+  aspect-ratio: 16 / 10;
+  border-radius: 7px;
+  border: 2px solid transparent;
+  background: #0d0c10;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.try-swatch:hover {
+  transform: translateY(-2px);
+  border-color: rgba(220, 31, 58, 0.6);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.24);
+}
+.try-swatch.is-active {
+  border-color: var(--tk-accent);
+  box-shadow: 0 0 0 2px rgba(220, 31, 58, 0.26), 0 4px 10px rgba(0, 0, 0, 0.25);
+}
+.try-swatch__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+}
+
+.try-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.try-seg-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.try-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--tk-seg-bg);
+}
+.try-seg__btn {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 11px;
+  background: transparent;
+  color: var(--tk-muted);
+  font-family: var(--tk-font);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+.try-seg__btn:hover {
+  color: var(--tk-ink);
+}
+.try-seg__btn.is-active {
+  background: var(--tk-seg-active);
+  color: var(--tk-seg-ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.try-reset {
+  appearance: none;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--tk-muted);
+  padding: 2px 0;
+  font-family: var(--tk-font);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tk-ink);
+  cursor: pointer;
+  opacity: 0.85;
+  transition: color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+.try-reset:hover {
+  color: var(--tk-accent);
+  border-bottom-color: var(--tk-accent);
+  opacity: 1;
+}
+
+/* ==========================================================================
+   Right Column: Commodore 1084S-inspired CRT Monitor
+   ========================================================================== */
+.monitor-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 0;
+  margin-top: calc(-1 * clamp(16px, 2.5vw, 48px));
+}
+
+.crt-chassis {
+  width: min(100%, calc((100dvh - var(--crt-v-reserve)) * 4 / 3 + 48px));
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.crt-chassis.is-wide {
+  width: min(100%, calc((100dvh - var(--crt-v-reserve)) * 16 / 9 + 48px));
+}
+
+.crt-bezel {
+  width: 100%;
+  padding: clamp(11px, 1.25vw, 18px) clamp(12px, 1.4vw, 20px) clamp(10px, 1.1vw, 15px);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--crt-top) 0%, var(--crt-face) 42%, var(--crt-bot) 100%);
+  box-shadow:
+    inset 0 2px 0 var(--crt-edge-hi),
+    inset 0 -3px 0 var(--crt-edge-lo),
+    inset 1px 0 0 rgba(255, 255, 255, 0.25),
+    inset -1px 0 0 rgba(0, 0, 0, 0.14),
+    var(--crt-shadow);
+  transition: background 0.22s ease, box-shadow 0.22s ease;
+}
+
+.crt-recess {
+  position: relative;
+  width: 100%;
+  padding: clamp(6px, 0.7vw, 10px);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #100f13 0%, #19181d 100%);
+  box-shadow:
+    inset 0 4px 12px rgba(0, 0, 0, 0.88),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 1px 0 var(--crt-edge-hi);
+}
+
 .amiga-stage {
   position: relative;
-  width: min(100vw, calc(100dvh * 4 / 3));
-  height: min(100dvh, calc(100vw * 3 / 4));
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 7px;
   background: #000;
   overflow: hidden;
   touch-action: none;
   user-select: none;
 }
 .amiga-stage.is-wide {
-  width: min(100vw, calc(100dvh * 16 / 9));
-  height: min(100dvh, calc(100vw * 9 / 16));
+  aspect-ratio: 16 / 9;
 }
+
+.crt-glass {
+  position: absolute;
+  inset: clamp(6px, 0.7vw, 10px);
+  border-radius: 7px;
+  pointer-events: none;
+  z-index: 3;
+  background:
+    linear-gradient(132deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.015) 22%, transparent 44%),
+    radial-gradient(ellipse at 50% 50%, transparent 68%, rgba(0, 0, 0, 0.22) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+/* Monitor lower chin (1084S badge, live status, audio toggle, LED, grille) */
+.crt-chin {
+  margin-top: clamp(8px, 1vh, 12px);
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 24px;
+}
+
+.crt-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.crt-stripes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+.crt-stripe {
+  display: block;
+  width: 3px;
+  height: 12px;
+  border-radius: 1px;
+  transform: skewX(-14deg);
+}
+.crt-stripe.s1 { background: #dc1f3a; }
+.crt-stripe.s2 { background: #e39a2b; }
+.crt-stripe.s3 { background: #2c78c5; }
+
+.crt-brand__name {
+  font-family: var(--tk-display);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--crt-chin-ink);
+}
+.crt-brand__model {
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--crt-chin-muted);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--crt-btn-border);
+}
+
+.crt-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-family: var(--font);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--crt-chin-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crt-hw {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.crt-hw__btn {
+  appearance: none;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--crt-btn-border);
+  background: var(--crt-btn-bg);
+  color: var(--crt-chin-ink);
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.crt-hw__btn:hover {
+  border-color: var(--tk-accent);
+  color: var(--tk-accent);
+}
+.crt-hw__btn.is-muted {
+  opacity: 0.65;
+}
+
+.crt-power {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.crt-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #33d16a;
+  box-shadow: 0 0 7px rgba(51, 209, 106, 0.85), inset 0 1px 1px rgba(255, 255, 255, 0.6);
+}
+.crt-led.is-loading {
+  background: #f5a623;
+  box-shadow: 0 0 8px rgba(245, 166, 35, 0.9);
+  animation: crt-pulse 0.7s ease-in-out infinite alternate;
+}
+@keyframes crt-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+.crt-power__lbl {
+  font-family: var(--font);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--crt-chin-muted);
+}
+
+.crt-grille {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 22px;
+  padding-left: 2px;
+}
+.crt-grille span {
+  display: block;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--crt-chin-muted);
+  opacity: 0.42;
+}
+
+/* Compact sculpted CRT pedestal stand */
+.crt-stand {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.crt-stand__neck {
+  width: 30%;
+  height: 9px;
+  background: var(--crt-stand-neck);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.32);
+}
+.crt-stand__foot {
+  width: 44%;
+  height: 8px;
+  border-radius: 6px 6px 3px 3px;
+  background: var(--crt-stand-foot);
+  box-shadow:
+    inset 0 1px 0 var(--crt-edge-hi),
+    0 6px 14px -4px rgba(48, 16, 30, 0.3);
+}
+
 .amiga-canvas {
   display: block;
   width: 100%;
@@ -775,7 +1367,7 @@ html.in-stage .top-bar { display: none; }
   background: linear-gradient(#d0d0d0, #8a8a8a);
   box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #555;
   cursor: pointer;
-  z-index: 4;
+  z-index: 5;
 }
 .amiga-depth::after {
   content: "";
@@ -791,10 +1383,11 @@ html.in-stage .top-bar { display: none; }
   position: absolute;
   left: 8px;
   bottom: 6px;
-  z-index: 4;
+  z-index: 5;
   font: 11px/1.3 var(--font);
   color: #f2f2f5;
-  background: rgba(0, 0, 0, 0.55);
+  background: rgba(0, 0, 0, 0.62);
+  border-radius: 3px;
   padding: 3px 7px;
   pointer-events: none;
 }
@@ -820,14 +1413,139 @@ html.in-stage .top-bar { display: none; }
 }
 .amiga-mobile {
   display: none;
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  z-index: 5;
+  margin: 4px auto 16px;
   font: 12px/1.2 var(--font);
-  color: #f2f2f5;
-  border-bottom-color: #666;
+  color: var(--tk-muted);
+  border-bottom-color: var(--tk-muted);
 }
+
+/* Fullscreen theater mode (F10 / F11 / Alt+Enter / Full button) */
+.amiga-fs-exit {
+  appearance: none;
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 8;
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(10, 10, 12, 0.65);
+  color: #edece7;
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  opacity: 0.35;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+.amiga-fs-exit:hover {
+  opacity: 1;
+  border-color: var(--tk-accent);
+  background: rgba(10, 10, 12, 0.9);
+}
+
+.amiga-shell.is-fullscreen {
+  background: #000;
+  height: 100dvh;
+  overflow: hidden;
+}
+.amiga-shell.is-fullscreen .amiga-masthead,
+.amiga-shell.is-fullscreen .amiga-sidebar,
+.amiga-shell.is-fullscreen .crt-chin,
+.amiga-shell.is-fullscreen .crt-stand,
+.amiga-shell.is-fullscreen .crt-glass,
+.amiga-shell.is-fullscreen .amiga-mobile {
+  display: none;
+}
+.amiga-shell.is-fullscreen .amiga-layout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  gap: 0;
+  height: 100%;
+}
+.amiga-shell.is-fullscreen .monitor-col {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  justify-content: center;
+}
+.amiga-shell.is-fullscreen .crt-chassis,
+.amiga-shell.is-fullscreen .crt-chassis.is-wide {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  justify-content: center;
+}
+.amiga-shell.is-fullscreen .crt-bezel,
+.amiga-shell.is-fullscreen .crt-recess {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 0;
+  background: #000;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.amiga-shell.is-fullscreen .amiga-stage {
+  width: min(100vw, calc(100dvh * 4 / 3));
+  height: min(100dvh, calc(100vw * 3 / 4));
+  border-radius: 0;
+}
+.amiga-shell.is-fullscreen .amiga-stage.is-wide {
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: min(100dvh, calc(100vw * 9 / 16));
+}
+
+/* Responsive stacking for tablet & mobile */
+@media (max-width: 1024px) {
+  .amiga-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .amiga-layout {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .monitor-col {
+    order: -1;
+    margin-top: calc(-1 * clamp(8px, 1.8vw, 22px));
+  }
+  .crt-chassis,
+  .crt-chassis.is-wide {
+    width: 100%;
+    max-width: 820px;
+  }
+  .amiga-sidebar {
+    padding-top: 4px;
+    gap: 16px;
+  }
+  .side-lead {
+    max-width: none;
+  }
+}
+
 @media (max-width: 639px) {
-  .amiga-mobile { display: inline; }
+  .crt-status,
+  .crt-grille,
+  .crt-brand__model {
+    display: none;
+  }
+  .crt-bezel {
+    padding: 9px 9px 8px;
+    border-radius: 13px;
+  }
+  .crt-recess {
+    padding: 5px;
+    border-radius: 9px;
+  }
+  .amiga-mobile {
+    display: inline-block;
+  }
 }

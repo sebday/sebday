@@ -74,7 +74,7 @@ pub fn render_home(
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#000000",
+        theme_color: "#f4f1ec",
         styles: css_url,
         preload: amiga_wasm_url,
         more: move more,

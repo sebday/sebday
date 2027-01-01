@@ -704,6 +704,7 @@ pub struct BloodstartState {
     pub dos_handles: Vec<u32>
     pub dos_data: Vec<u8>
     pub dos_pos: Vec<u32>
+    pub dos_fh_bufs: Vec<Vec<u8>>
     pub dos_script: Vec<u8>
     pub dos_script_at: u64
     pub td_changenum: Vec<u32>
@@ -819,6 +820,7 @@ pub fn BloodstartState.new() -> BloodstartState {
         dos_handles: [],
         dos_data: [],
         dos_pos: [],
+        dos_fh_bufs: [],
         dos_script: [],
         dos_script_at: 0u64,
         td_changenum: [],
@@ -1277,6 +1279,7 @@ priv fn bk_call_line(rec: CallTrap) -> str {
 @overflow(wrap)
 pub fn bk_log_call(mut bus: Bus, move rec_in: CallTrap, d0_ret: u32) {
     if rec_in.trap_id == TRAP_VBLANK || rec_in.trap_id == TRAP_IDLE_TICK || rec_in.trap_id == TRAP_WAIT_POLL || rec_in.trap_id == TRAP_WAITIO_POLL { return }
+    if (rec_in.trap_id == TRAP_GFX_WAITTOF || rec_in.trap_id == TRAP_GFX_WAITTOF_OLD) && bus.bk.wait_tof_active { return }
     let rec = CallTrap {
         lib_id: rec_in.lib_id,
         lvo: rec_in.lvo,
@@ -1882,6 +1885,7 @@ fn setup_libraries(mut bus: Bus) {
     install_lvo(mut bus, BK_INTUI_BASE, 354u32, TRAP_INTUI_BEGINREFRESH)
     install_lvo(mut bus, BK_INTUI_BASE, 366u32, TRAP_INTUI_ENDREFRESH)
     install_lvo(mut bus, BK_INTUI_BASE, 378u32, TRAP_INTUI_MAKESCREEN)
+    install_lvo(mut bus, BK_INTUI_BASE, 384u32, TRAP_INTUI_RETHINK)
     install_lvo(mut bus, BK_INTUI_BASE, 390u32, TRAP_INTUI_RETHINK)
     install_lvo(mut bus, BK_INTUI_BASE, 408u32, TRAP_INTUI_FREEREMEMBER)
     install_lvo(mut bus, BK_INTUI_BASE, 426u32, TRAP_INTUI_GETSCREENDATA)

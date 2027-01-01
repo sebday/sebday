@@ -3,21 +3,29 @@ namespace amigabos
 // Authentic 640x256 PAL HiRes Amiga Workbench 3.1 / MagicWB Intuition graphics & icons.
 // Stretched 1:2 vertically to 4:3 by the CRT/SDL host — exact A1200 HiRes non-interlaced geometry.
 
-pub const OS_W: u64 = 640u64
+pub const OS_W: u64 = 640u64       // Classic 3.1 4:3 PAL HiRes (640x512 effective)
 pub const OS_H: u64 = 256u64
-// Enhanced Widescreen RTG resolution (960x270 stretched 1:2 -> exact 960x540 16:9).
-// Keeps authentic Amiga HiRes 1:2 pixel proportions (Topaz 8, icons, pointer) with 50% wider desktop.
-pub const OS_WIDE_W: u64 = 960u64
-pub const OS_WIDE_H: u64 = 270u64
+// Enhanced 4:3 RTG desktop (800x300 stretched 1:2 -> exact 800x600 4:3):
+// fits a pixel-perfect 1:1 640x256 A1200 window with zero scaling blur.
+pub const OS_ENH_W: u64 = 800u64
+pub const OS_ENH_H: u64 = 300u64
+// Enhanced 16:9 Widescreen RTG desktop (1088x306 stretched 1:2 -> exact 1088x612 16:9):
+// keeps identical vertical scale to 800x300 while fitting all 3 icon columns beside a 1:1 640x256 window.
+pub const OS_WIDE_W: u64 = 1088u64
+pub const OS_WIDE_H: u64 = 306u64
 
 @inline
 pub fn fb_width_for(len: u64) -> u64 {
-    if len == OS_WIDE_W * OS_WIDE_H { OS_WIDE_W } else { OS_W }
+    if len == OS_WIDE_W * OS_WIDE_H { OS_WIDE_W }
+    else if len == OS_ENH_W * OS_ENH_H { OS_ENH_W }
+    else { OS_W }
 }
 
 @inline
 pub fn fb_height_for(len: u64) -> u64 {
-    if len == OS_WIDE_W * OS_WIDE_H { OS_WIDE_H } else { OS_H }
+    if len == OS_WIDE_W * OS_WIDE_H { OS_WIDE_H }
+    else if len == OS_ENH_W * OS_ENH_H { OS_ENH_H }
+    else { OS_H }
 }
 pub const TOPBAR_H: i32 = 11i32
 pub const WIN_TITLE_H: i32 = 11i32
@@ -421,6 +429,67 @@ pub fn draw_window_chrome(
     draw_hline(mut fb, geom.size_x + 11i32, geom.size_y + 4i32, 2i32, pal.ink)
     draw_hline(mut fb, geom.size_x + 10i32, geom.size_y + 5i32, 3i32, pal.ink)
     draw_hline(mut fb, geom.size_x + 9i32, geom.size_y + 6i32, 4i32, pal.ink)
+}
+
+/// Clean Workbench 3.1 monitor window chrome for live embedded A1200 apps & demos:
+/// full Intuition titlebar (close, zoom, depth), crisp 1px client border without wasted
+/// side scrollbars, and a slim bottom status strip with the classic sizing corner.
+pub fn draw_a1200_window_chrome(
+    mut fb: Vec<u32>,
+    x: i32, y: i32, w: i32, h: i32,
+    title: str,
+    active: bool,
+    pal: Palette,
+) {
+    let title_bg = if active { pal.blue } else { pal.bg }
+    let th = WIN_TITLE_H
+
+    draw_bevel_raised(mut fb, x, y, w, h, pal.bg, pal)
+
+    // Title bar (11px tall) with active Intuition stripes
+    fill_rect(mut fb, x + 1i32, y + 1i32, w - 2i32, th - 1i32, title_bg)
+    let dx = x + w - 22i32
+    let zx = dx - 21i32
+    if active {
+        let stripe = darken_rgb(pal.blue)
+        let sy = y + 2i32
+        while sy < y + th - 1i32 {
+            if ((sy - y) & 1i32) == 0i32 {
+                draw_hline(mut fb, x + 20i32, sy, zx - (x + 20i32), stripe)
+            }
+            sy += 1i32
+        }
+    }
+    draw_hline(mut fb, x + 1i32, y + th, w - 2i32, pal.shadow)
+
+    // Close gadget
+    let mark = if active { pal.title_ink } else { pal.ink }
+    draw_bevel_raised(mut fb, x + 1i32, y + 1i32, 18i32, th - 1i32, title_bg, pal)
+    draw_rect_outline(mut fb, x + 7i32, y + 3i32, 5i32, 5i32, mark)
+
+    // Depth gadget
+    draw_bevel_raised(mut fb, dx, y + 1i32, 21i32, th - 1i32, title_bg, pal)
+    draw_rect_outline(mut fb, dx + 3i32, y + 2i32, 10i32, 5i32, mark)
+    fill_rect(mut fb, dx + 7i32, y + 4i32, 10i32, 5i32, pal.hi)
+    draw_rect_outline(mut fb, dx + 7i32, y + 4i32, 10i32, 5i32, mark)
+
+    // Zoom gadget
+    draw_bevel_raised(mut fb, zx, y + 1i32, 21i32, th - 1i32, title_bg, pal)
+    draw_rect_outline(mut fb, zx + 4i32, y + 2i32, 12i32, 7i32, mark)
+    fill_rect(mut fb, zx + 5i32, y + 3i32, 6i32, 3i32, pal.hi)
+    draw_rect_outline(mut fb, zx + 4i32, y + 2i32, 7i32, 4i32, mark)
+
+    let title_col = if active { pal.title_ink } else { pal.ink }
+    draw_text_clipped(mut fb, x + 24i32, y + 2i32, title, title_col, zx - 4i32, y + th)
+
+    // Inner 1px recessed border around the fixed 1:1 640x256 A1200 viewport
+    let cy = y + th + 1i32
+    let ch = h - th - 3i32
+    if ch > 0i32 {
+        draw_vline(mut fb, x + 1i32, cy, ch, pal.shadow)
+        draw_vline(mut fb, x + w - 2i32, cy, ch, pal.shine)
+        draw_hline(mut fb, x + 1i32, y + h - 2i32, w - 2i32, pal.shine)
+    }
 }
 
 /// Draws an authentic 44x24 Workbench 3.1 4-colour icon + crisp black Topaz 8 label underneath.

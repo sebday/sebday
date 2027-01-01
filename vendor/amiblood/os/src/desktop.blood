@@ -11,6 +11,7 @@ pub const WIN_PREFS: u8 = 3u8
 pub const WIN_ABOUT_REQ: u8 = 4u8
 pub const WIN_INFO_REQ: u8 = 5u8
 pub const WIN_68K: u8 = 6u8
+pub const WIN_A1200: u8 = 7u8
 
 // Display shaders (shared with host)
 pub const SHADER_SHARP: u8 = 0u8
@@ -162,11 +163,21 @@ pub struct AmigaBos {
     pub last_msg: str,
     pub status_ttl: i32,
 
-    // Live A1200 hosted behind Bloodbench (screen-flip + background Paula)
+    // Live A1200 hosted behind Bloodbench (screen-flip + background Paula + Enhanced WIN_A1200)
     pub a1200_live: bool,
     pub a1200_front: bool,
     pub a1200_audio: bool,
     pub a1200_title: str,
+    pub a1200_fb: Vec<u32>,
+    pub a1200_fb_w: u64,
+    pub a1200_fb_h: u64,
+    pub a1200_has_pointer: bool,
+    pub a1200_hover: bool,
+    pub a1200_capture: bool,
+    pub a1200_rel_x: i32,
+    pub a1200_rel_y: i32,
+    pub a1200_vp_w: i32,
+    pub a1200_vp_h: i32,
     pub pending_68k_close: Vec<u32>,
 
     // AmigaDOS Shell state
@@ -349,6 +360,7 @@ fn window_min_w(kind: u8) -> i32 {
     if kind == WIN_PREFS { 340i32 }
     else if kind == WIN_ABOUT_REQ { 360i32 }
     else if kind == WIN_INFO_REQ { 240i32 }
+    else if kind == WIN_A1200 { 240i32 }
     else { WIN_MIN_W }
 }
 
@@ -356,7 +368,37 @@ fn window_min_h(kind: u8) -> i32 {
     if kind == WIN_PREFS { 186i32 }
     else if kind == WIN_ABOUT_REQ { 96i32 }
     else if kind == WIN_INFO_REQ { 132i32 }
+    else if kind == WIN_A1200 { 114i32 }
     else { WIN_MIN_H }
+}
+
+// Fixed 1:1 native A1200 PAL HiRes client dimensions inside WIN_A1200 (zero scaling blur).
+pub const A1200_WIN_CW: i32 = 640i32
+pub const A1200_WIN_CH: i32 = 256i32
+pub const A1200_WIN_W: i32 = A1200_WIN_CW + 4i32
+pub const A1200_WIN_H: i32 = A1200_WIN_CH + WIN_TITLE_H + 3i32
+
+/// Fixed 1:1 640x256 native A1200 viewport inside a WIN_A1200 window.
+pub fn a1200_viewport(win: Window) -> (i32, i32, i32, i32) {
+    (win.x + 2i32, win.y + WIN_TITLE_H + 1i32, A1200_WIN_CW, A1200_WIN_CH)
+}
+
+fn default_a1200_rect(fb_w: u64, fb_h: u64) -> (i32, i32, i32, i32) {
+    let fw = fb_w.to_i32()
+    let fh = fb_h.to_i32()
+    let x = if fb_w >= OS_WIDE_W {
+        // Sits cleanly right of all 3 desktop icon columns on 1088x306.
+        396i32
+    } else if fw >= A1200_WIN_W + 118i32 {
+        // Leaves Col 1 icons unobstructed with clean margin and no Col 2 label peeking out on 800x300.
+        118i32
+    } else {
+        let cx = (fw - A1200_WIN_W) / 2i32
+        if cx < 2i32 { 2i32 } else { cx }
+    }
+    let avail_h = fh - TOPBAR_H - A1200_WIN_H
+    let y = TOPBAR_H + (if avail_h > 0i32 { avail_h / 2i32 } else { 0i32 })
+    (x, y, A1200_WIN_W, A1200_WIN_H)
 }
 
 fn iabs32(v: i32) -> i32 {
@@ -493,11 +535,11 @@ fn default_desktop_icons(vfs: Vfs, fb_w: u64) -> Vec<DeskIcon> {
 
 pub fn AmigaBos.new() -> AmigaBos {
     let vfs = Vfs.new()
-    let icons = default_desktop_icons(vfs, OS_W)
+    let icons = default_desktop_icons(vfs, OS_ENH_W)
     AmigaBos {
-        fb: Vec.filled<u32>(OS_W * OS_H, 0xFF959595u32),
-        fb_w: OS_W,
-        fb_h: OS_H,
+        fb: Vec.filled<u32>(OS_ENH_W * OS_ENH_H, 0xFF959595u32),
+        fb_w: OS_ENH_W,
+        fb_h: OS_ENH_H,
         widescreen_pref: false,
         vfs: move vfs,
         icons: move icons,
@@ -511,8 +553,8 @@ pub fn AmigaBos.new() -> AmigaBos {
         muted: false,
         boot_frame: 0u64,
         booted: false,
-        mx: 320i32,
-        my: 128i32,
+        mx: (OS_ENH_W / 2u64).to_i32(),
+        my: (OS_ENH_H / 2u64).to_i32(),
         lmb: false,
         rmb: false,
         tick: 0u64,
@@ -555,6 +597,16 @@ pub fn AmigaBos.new() -> AmigaBos {
         a1200_front: false,
         a1200_audio: false,
         a1200_title: "",
+        a1200_fb: [],
+        a1200_fb_w: 0u64,
+        a1200_fb_h: 0u64,
+        a1200_has_pointer: false,
+        a1200_hover: false,
+        a1200_capture: false,
+        a1200_rel_x: 0i32,
+        a1200_rel_y: 0i32,
+        a1200_vp_w: 0i32,
+        a1200_vp_h: 0i32,
         pending_68k_close: [],
         shell_cwd: "RAM:",
         shell_input: "",
@@ -582,6 +634,98 @@ pub fn AmigaBos.active_kick_win(os: AmigaBos) -> u32 {
     if idx < 0i32 { return 0u32 }
     let win = os.windows[idx.to_u64()]
     if win.kind == WIN_68K { win.kick_win } else { 0u32 }
+}
+
+pub fn AmigaBos.has_a1200_window(os: AmigaBos) -> bool {
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_A1200 { return true }
+    }
+    false
+}
+
+pub fn AmigaBos.active_a1200_win(os: AmigaBos) -> bool {
+    let idx = os.window_index(os.active_win)
+    if idx < 0i32 { return false }
+    os.windows[idx.to_u64()].kind == WIN_A1200
+}
+
+pub fn AmigaBos.open_a1200_window(mut os: AmigaBos, title: str) {
+    let clean = sanitize_ascii(title)
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_A1200 {
+            os.windows[i].title = clean.clone()
+            let id = os.windows[i].id
+            os.bring_to_front(id)
+            os.update_a1200_hover()
+            return
+        }
+    }
+    let id = os.next_win_id
+    os.next_win_id += 1u32
+    let (x, y, w, h) = default_a1200_rect(os.fb_w, os.fb_h)
+    os.windows.push(Window {
+        id, kind: WIN_A1200, x, y, w, h,
+        saved_x: x, saved_y: y, saved_w: w, saved_h: h, maximized: false,
+        title: clean,
+        volume: "",
+        slug: "",
+        raw_text: "",
+        lines: [],
+        scroll: 0i32,
+        selected_item: -1i32,
+        open: true,
+    })
+    os.active_win = id
+    os.update_a1200_hover()
+}
+
+pub fn AmigaBos.close_a1200_window(mut os: AmigaBos) {
+    let out: Vec<Window> = []
+    let removed = false
+    let closed_active = false
+    for i in 0u64..os.windows.len() {
+        if os.windows[i].kind == WIN_A1200 {
+            removed = true
+            if os.windows[i].id == os.active_win { closed_active = true }
+        } else {
+            out.push(clone_window(os.windows[i]))
+        }
+    }
+    if removed {
+        os.windows = move out
+        if closed_active {
+            os.active_win = if os.windows.len() > 0u64 {
+                os.windows[os.windows.len() - 1u64].id
+            } else {
+                0u32
+            }
+        }
+    }
+    os.a1200_hover = false
+    os.a1200_capture = false
+    os.a1200_has_pointer = false
+    os.a1200_fb.clear()
+    os.a1200_fb_w = 0u64
+    os.a1200_fb_h = 0u64
+}
+
+pub fn AmigaBos.set_a1200_fb(mut os: AmigaBos, fb: [u32], w: u64, h: u64) {
+    if fb.len() == 0u64 || w == 0u64 || h == 0u64 { return }
+    if os.a1200_fb.len() != fb.len() {
+        os.a1200_fb = Vec.filled<u32>(fb.len(), 0xFF000000u32)
+    }
+    let i = 0u64
+    let n = fb.len()
+    while i < n {
+        os.a1200_fb[i] = fb[i]
+        i += 1u64
+    }
+    os.a1200_fb_w = w
+    os.a1200_fb_h = h
+}
+
+pub fn AmigaBos.set_a1200_has_pointer(mut os: AmigaBos, has: bool) {
+    os.a1200_has_pointer = has
 }
 
 fn kick_close_pending(os: AmigaBos, kick_win: u32) -> bool {
@@ -700,9 +844,8 @@ pub fn AmigaBos.set_widescreen_pref(mut os: AmigaBos, enabled: bool) {
 }
 
 pub fn AmigaBos.sync_resolution(mut os: AmigaBos) {
-    let want_wide = os.widescreen_pref
-    let nw = if want_wide { OS_WIDE_W } else { OS_W }
-    let nh = if want_wide { OS_WIDE_H } else { OS_H }
+    let nw = if os.widescreen_pref { OS_WIDE_W } else if os.ui_mode == MODE_ENHANCED { OS_ENH_W } else { OS_W }
+    let nh = if os.widescreen_pref { OS_WIDE_H } else if os.ui_mode == MODE_ENHANCED { OS_ENH_H } else { OS_H }
     if os.fb_w == nw && os.fb_h == nh && os.fb.len() == nw * nh {
         return
     }
@@ -727,6 +870,16 @@ pub fn AmigaBos.sync_resolution(mut os: AmigaBos) {
             os.windows[i].w = iw - 2i32
             os.windows[i].h = ih - TOPBAR_H
             os.reflow_window(i)
+        } else if os.windows[i].kind == WIN_A1200 {
+            let (ax, ay, aw, ah) = default_a1200_rect(nw, nh)
+            os.windows[i].x = ax
+            os.windows[i].y = ay
+            os.windows[i].w = aw
+            os.windows[i].h = ah
+            os.windows[i].saved_x = ax
+            os.windows[i].saved_y = ay
+            os.windows[i].saved_w = aw
+            os.windows[i].saved_h = ah
         } else {
             if os.windows[i].x > iw - 48i32 { os.windows[i].x = iw - 48i32 }
             if os.windows[i].y > ih - WIN_TITLE_H - 2i32 { os.windows[i].y = ih - WIN_TITLE_H - 2i32 }
@@ -807,6 +960,10 @@ fn clone_window(w: Window) -> Window {
 fn AmigaBos.toggle_maximize_window(mut os: AmigaBos, id: u32) {
     for i in 0u64..os.windows.len() {
         if os.windows[i].id != id { continue }
+        if os.windows[i].kind == WIN_A1200 {
+            os.actions.push(.FlipScreen)
+            return
+        }
         if os.windows[i].maximized {
             os.windows[i].x = os.windows[i].saved_x
             os.windows[i].y = os.windows[i].saved_y
@@ -1076,6 +1233,11 @@ fn AmigaBos.close_window(mut os: AmigaBos, id: u32) {
         } else if os.windows[i].kind == WIN_68K && os.windows[i].kick_win != 0u32 {
             os.actions.push(.Close68k(os.windows[i].kick_win))
             os.pending_68k_close.push(os.windows[i].kick_win)
+        } else if os.windows[i].kind == WIN_A1200 {
+            os.a1200_hover = false
+            os.a1200_capture = false
+            os.a1200_has_pointer = false
+            os.actions.push(.StopA1200)
         }
     }
     os.windows = move out
@@ -1154,8 +1316,8 @@ pub fn AmigaBos.open_shell(mut os: AmigaBos, x: i32, y: i32) {
         "Bloodbench 0.1 (Bloodstart 0.1) - type 'help' or 'run <game>'",
     ]
     os.windows.push(Window {
-        id, kind: WIN_SHELL, x, y, w: 468i32, h: 146i32,
-        saved_x: x, saved_y: y, saved_w: 468i32, saved_h: 146i32, maximized: false,
+        id, kind: WIN_SHELL, x, y, w: 552i32, h: 146i32,
+        saved_x: x, saved_y: y, saved_w: 552i32, saved_h: 146i32, maximized: false,
         title: "AmigaShell",
         volume: "",
         slug: "",
@@ -2178,6 +2340,7 @@ fn AmigaBos.exec_menu_item(mut os: AmigaBos, col: i32, row: i32) {
         }
         else if row == 3i32 {
             os.ui_mode = if os.ui_mode == MODE_CLASSIC { MODE_ENHANCED } else { MODE_CLASSIC }
+            os.sync_resolution()
         }
         else if row == 4i32 {
             os.set_widescreen_pref(!os.widescreen_pref)
@@ -2229,10 +2392,60 @@ pub fn AmigaBos.hover_kick_win(mut os: AmigaBos) {
     }
 }
 
+pub fn AmigaBos.update_a1200_hover(mut os: AmigaBos) {
+    os.a1200_hover = false
+    if os.menu_open || os.drag_win != 0u32 || os.resize_win != 0u32 || os.drag_knob != 0u32 || os.drag_icon >= 0i32 || os.sel_box_active {
+        return
+    }
+    if os.a1200_capture {
+        let wi = os.windows.len()
+        while wi > 0u64 {
+            wi -= 1u64
+            let win = os.windows[wi]
+            if win.kind == WIN_A1200 {
+                let (vx, vy, vw, vh) = a1200_viewport(win)
+                if vw > 0i32 && vh > 0i32 {
+                    let rx = os.mx - vx
+                    let ry = os.my - vy
+                    let crx = if rx < 0i32 { 0i32 } else if rx >= vw { vw - 1i32 } else { rx }
+                    let cry = if ry < 0i32 { 0i32 } else if ry >= vh { vh - 1i32 } else { ry }
+                    os.a1200_hover = true
+                    os.a1200_rel_x = crx
+                    os.a1200_rel_y = cry
+                    os.a1200_vp_w = vw
+                    os.a1200_vp_h = vh
+                }
+                return
+            }
+        }
+        os.a1200_capture = false
+        return
+    }
+    let wi = os.windows.len()
+    while wi > 0u64 {
+        wi -= 1u64
+        let win = os.windows[wi]
+        if os.mx >= win.x && os.mx < win.x + win.w && os.my >= win.y && os.my < win.y + win.h {
+            if win.kind == WIN_A1200 {
+                let (vx, vy, vw, vh) = a1200_viewport(win)
+                if vw > 0i32 && vh > 0i32 && os.mx >= vx && os.mx < vx + vw && os.my >= vy && os.my < vy + vh {
+                    os.a1200_hover = true
+                    os.a1200_rel_x = os.mx - vx
+                    os.a1200_rel_y = os.my - vy
+                    os.a1200_vp_w = vw
+                    os.a1200_vp_h = vh
+                }
+            }
+            return
+        }
+    }
+}
+
 pub fn AmigaBos.on_pointer_move(mut os: AmigaBos, x: i32, y: i32) {
     os.mx = if x < 0i32 { 0i32 } else if x >= os.fb_w.to_i32() { os.fb_w.to_i32() - 1i32 } else { x }
     os.my = if y < 0i32 { 0i32 } else if y >= os.fb_h.to_i32() { os.fb_h.to_i32() - 1i32 } else { y }
     os.hover_kick_win()
+    os.update_a1200_hover()
 
     if os.menu_open {
         os.update_menu_hover()
@@ -2313,8 +2526,27 @@ pub fn AmigaBos.on_pointer_down(mut os: AmigaBos, x: i32, y: i32, button: u8) {
         return
     }
 
-    // Strict Amiga Right-Click Hold opens top Workbench menu bar!
+    // Strict Amiga Right-Click Hold opens top Workbench menu bar —
+    // except inside a live WIN_A1200 client viewport where RMB goes to the Amiga app (DPaint/OctaMED)!
     if button == 2u8 {
+        let wi = os.windows.len()
+        while wi > 0u64 {
+            wi -= 1u64
+            let win = clone_window(os.windows[wi])
+            if os.mx >= win.x && os.mx < win.x + win.w && os.my >= win.y && os.my < win.y + win.h {
+                if win.kind == WIN_A1200 {
+                    let (vx, vy, vw, vh) = a1200_viewport(win)
+                    if vw > 0i32 && vh > 0i32 && os.mx >= vx && os.mx < vx + vw && os.my >= vy && os.my < vy + vh {
+                        os.bring_to_front(win.id)
+                        os.rmb = true
+                        os.a1200_capture = true
+                        os.update_a1200_hover()
+                        return
+                    }
+                }
+                break
+            }
+        }
         os.rmb = true
         os.menu_open = true
         os.update_menu_hover()
@@ -2380,6 +2612,16 @@ pub fn AmigaBos.on_pointer_down(mut os: AmigaBos, x: i32, y: i32, button: u8) {
                     os.drag_win = wid
                     os.drag_ox = os.mx - win.x
                     os.drag_oy = os.my - win.y
+                }
+                return
+            }
+
+            // WIN_A1200 is fixed at native 1:1 640x256 (no scrollbars, no resize corner).
+            if win.kind == WIN_A1200 {
+                let (vx, vy, vw, vh) = a1200_viewport(win)
+                if vw > 0i32 && vh > 0i32 && os.mx >= vx && os.mx < vx + vw && os.my >= vy && os.my < vy + vh {
+                    os.a1200_capture = true
+                    os.update_a1200_hover()
                 }
                 return
             }
@@ -2538,8 +2780,8 @@ fn AmigaBos.click_prefs(mut os: AmigaBos, win: Window) {
     let by = win.y + 16i32
     // Row 1: Mode (Classic 3.1 / Enhanced)
     if os.my >= by + 10i32 && os.my < by + 26i32 {
-        if os.mx >= bx && os.mx < bx + 150i32 { os.ui_mode = MODE_CLASSIC }
-        else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 { os.ui_mode = MODE_ENHANCED }
+        if os.mx >= bx && os.mx < bx + 150i32 { os.ui_mode = MODE_CLASSIC; os.sync_resolution() }
+        else if os.mx >= bx + 160i32 && os.mx < bx + 310i32 { os.ui_mode = MODE_ENHANCED; os.sync_resolution() }
     }
     // Row 2: Palette (Light / Dark)
     if os.my >= by + 41i32 && os.my < by + 57i32 {
@@ -2574,20 +2816,29 @@ fn AmigaBos.click_prefs(mut os: AmigaBos, win: Window) {
 
 pub fn AmigaBos.on_pointer_up(mut os: AmigaBos, button: u8) {
     if button == 2u8 {
+        if os.a1200_capture && !os.menu_open {
+            os.rmb = false
+            if !os.lmb { os.a1200_capture = false }
+            os.update_a1200_hover()
+            return
+        }
         if os.menu_open && os.menu_row >= 0i32 {
             let c = os.menu_col
             let r = os.menu_row
             os.menu_open = false
             os.rmb = false
             os.exec_menu_item(c, r)
+            os.update_a1200_hover()
             return
         }
         os.menu_open = false
         os.rmb = false
+        os.update_a1200_hover()
         return
     }
     if button == 0u8 {
         os.lmb = false
+        if !os.rmb { os.a1200_capture = false }
         os.drag_win = 0u32
         os.resize_win = 0u32
         os.drag_knob = 0u32
@@ -2621,6 +2872,7 @@ pub fn AmigaBos.on_pointer_up(mut os: AmigaBos, button: u8) {
         }
         os.drag_icon = -1i32
         os.drag_multi = false
+        os.update_a1200_hover()
     }
 }
 
@@ -2847,8 +3099,12 @@ pub fn AmigaBos.render(mut os: AmigaBos) {
     for i in 0u64..os.windows.len() {
         let win = os.windows[i]
         let is_active = win.id == os.active_win
-        let smax = os.scroll_max_for(i)
-        draw_window_chrome(mut os.fb, win.x, win.y, win.w, win.h, win.title, is_active, win.scroll, smax, pal)
+        if win.kind == WIN_A1200 {
+            draw_a1200_window_chrome(mut os.fb, win.x, win.y, win.w, win.h, win.title, is_active, pal)
+        } else {
+            let smax = os.scroll_max_for(i)
+            draw_window_chrome(mut os.fb, win.x, win.y, win.w, win.h, win.title, is_active, win.scroll, smax, pal)
+        }
         os.render_window_body(win, pal)
     }
 
@@ -2918,7 +3174,11 @@ pub fn AmigaBos.render(mut os: AmigaBos) {
     }
 
     // 5. Iconic Amiga hardware sprite arrow mouse pointer
-    draw_pointer(mut os.fb, os.mx, os.my, pal)
+    // Hidden while inside an active Intuition A1200 app viewport so DPaint/OctaMED's own cursor shows cleanly.
+    let hide_ptr = os.a1200_hover && os.a1200_has_pointer && !os.menu_open && os.active_a1200_win()
+    if !hide_ptr {
+        draw_pointer(mut os.fb, os.mx, os.my, pal)
+    }
 }
 
 fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
@@ -2928,6 +3188,40 @@ fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
     let ch = win.h - WIN_TITLE_H - 13i32
     let x1 = cx + cw
     let y1 = cy + ch
+
+    if win.kind == WIN_A1200 {
+        let (vx, vy, vw, vh) = a1200_viewport(win)
+        let sw = os.a1200_fb_w.to_i32()
+        let sh = os.a1200_fb_h.to_i32()
+        if os.a1200_fb.len() == 0u64 || sw <= 0i32 || sh <= 0i32 {
+            fill_rect(mut os.fb, vx, vy, vw, vh, 0xFF000000u32)
+            return
+        }
+        // Pixel-perfect 1:1 native blit (zero scaling / zero blur).
+        let fb_wi = os.fb_w.to_i32()
+        let fb_hi = os.fb_h.to_i32()
+        let sw_u = os.a1200_fb_w
+        let copy_w = if sw < vw { sw } else { vw }
+        let copy_h = if sh < vh { sh } else { vh }
+        let dy = 0i32
+        while dy < copy_h {
+            let py = vy + dy
+            if py >= 0i32 && py < fb_hi {
+                let dst_row = py.to_u64() * os.fb_w
+                let src_row = dy.to_u64() * sw_u
+                let dx = 0i32
+                while dx < copy_w {
+                    let px = vx + dx
+                    if px >= 0i32 && px < fb_wi {
+                        os.fb[dst_row + px.to_u64()] = os.a1200_fb[src_row + dx.to_u64()]
+                    }
+                    dx += 1i32
+                }
+            }
+            dy += 1i32
+        }
+        return
+    }
 
     if win.kind == WIN_68K {
         let stride = if win.kick_w > 0i32 { win.kick_w } else { win.w }
@@ -3070,11 +3364,11 @@ fn AmigaBos.render_window_body(mut os: AmigaBos, win: Window, pal: Palette) {
     }
 }
 
-test "amigabos boots, renders 640x256 WB 3.1, runs shell commands, and handles RMB menu" {
+test "amigabos boots, renders 800x300 Enhanced WB, runs shell commands, and handles RMB menu" {
     let os = AmigaBos.new()
     assert !os.booted
     os.render()
-    assert os.fb.len() == OS_W * OS_H
+    assert os.fb.len() == OS_ENH_W * OS_ENH_H
 
     for _ in 0u64..80u64 {
         os.step()
@@ -3132,7 +3426,7 @@ test "amigabos removes Boing icon and maximizes/restores on titlebar double-clic
     os.on_pointer_up(0u8)
     let ti2 = os.windows.len() - 1u64
     assert os.windows[ti2].maximized
-    assert os.windows[ti2].w == OS_W.to_i32() - 2i32
+    assert os.windows[ti2].w == os.fb_w.to_i32() - 2i32
     // Double-click again restores original size
     os.step()
     os.on_pointer_down(120i32, TOPBAR_H + 4i32, 0u8)
@@ -3205,7 +3499,7 @@ test "amigabos Light MagicWB and Dark palettes keep paper, topbar, and title con
     let tw_y = os.windows[os.windows.len() - 1u64].y
     let px = (tw_x + 8i32).to_u64()
     let py = (tw_y + WIN_TITLE_H + 6i32).to_u64()
-    assert os.fb[py * OS_W + px] == dark.paper
+    assert os.fb[py * os.fb_w + px] == dark.paper
 }
 
 fn shell_lines_contain(os: AmigaBos, needle: str) -> bool {
@@ -3356,8 +3650,8 @@ test "amigabos active titlebar stripes and drawer resize reflow columns" {
     let stripe_y = (prefs.y + 2i32).to_u64()
     let title_y = (prefs.y + 3i32).to_u64()
     let pal = make_palette(PAL_LIGHT)
-    assert os.fb[stripe_y * OS_W + stripe_x] == darken_rgb(pal.blue)
-    assert os.fb[title_y * OS_W + stripe_x] == pal.blue
+    assert os.fb[stripe_y * os.fb_w + stripe_x] == darken_rgb(pal.blue)
+    assert os.fb[title_y * os.fb_w + stripe_x] == pal.blue
 
     for n in 0u64..8u64 {
         let title = "Item ${n}"
@@ -3415,11 +3709,13 @@ test "amigabos Classic 3.1 mode keeps palette independent and disables enhanced 
 
     // Switch back to Enhanced -> history returns and palette stays as chosen
     os.ui_mode = MODE_ENHANCED
+    os.sync_resolution()
+    assert os.fb_w == OS_ENH_W && os.fb_h == OS_ENH_H
     os.on_key_ascii(1u8)
     assert os.shell_input == "echo classic"
     os.palette_id = PAL_LIGHT
     os.render()
-    assert os.fb[20u64 * OS_W + 4i32.to_u64()] == make_palette(PAL_LIGHT).bg
+    assert os.fb[20u64 * os.fb_w + 4i32.to_u64()] == make_palette(PAL_LIGHT).bg
 }
 
 test "amigabos mouse wheel scrolls MultiView, hovered windows, and drawers in Enhanced mode" {
@@ -3678,11 +3974,12 @@ test "amigabos desktop icons launch freeware ADFs including Deluxe Galaga" {
 test "amigabos screen depth gadget flips a live A1200 and Stop A1200 halts it" {
     let os = AmigaBos.new()
     os.skip_boot()
-    os.on_pointer_down(628i32, 4i32, 0u8)
+    let gx = os.fb_w.to_i32() - 12i32
+    os.on_pointer_down(gx, 4i32, 0u8)
     let idle = os.take_actions()
     assert !actions_have_flip(idle.view_of())
     os.set_a1200_view(true, false, "Deluxe Galaga", true)
-    os.on_pointer_down(628i32, 4i32, 0u8)
+    os.on_pointer_down(gx, 4i32, 0u8)
     let flipped = os.take_actions()
     assert actions_have_flip(flipped.view_of())
     os.exec_menu_item(3i32, 2i32)
@@ -3731,7 +4028,7 @@ test "amigabos WIN_68K windows blit client pixels and route close plus mouse" {
     let win = clone_window(os.windows[0u64])
     let cx = win.x + 4i32
     let cy = win.y + WIN_TITLE_H + 3i32
-    assert os.fb[cy.to_u64() * OS_W + cx.to_u64()] == 0xFFAABBCCu32
+    assert os.fb[cy.to_u64() * os.fb_w + cx.to_u64()] == 0xFFAABBCCu32
     os.on_pointer_move(cx + 1i32, cy + 1i32)
     os.on_pointer_down(cx + 1i32, cy + 1i32, 0u8)
     assert os.kick_hit
@@ -3751,6 +4048,8 @@ test "amigabos shell lists types and runs mounted DF0 files" {
     os.vfs.add_df0_dir("Libs")
     os.refresh_desktop_icons()
     os.open_shell(86i32, 84i32)
+    assert os.windows[os.windows.len() - 1u64].kind == WIN_SHELL
+    assert os.windows[os.windows.len() - 1u64].w == 552i32
     os.exec_shell_cmd("dir DF0:")
     assert shell_lines_contain(os, "Startup-Sequence")
     assert shell_lines_contain(os, "GALAGA")
@@ -3766,36 +4065,104 @@ test "amigabos shell lists types and runs mounted DF0 files" {
     assert shell_lines_contain(os, "DF0 [Mounted]")
 }
 
-test "amigabos Enhanced mode switches cleanly between 16:9 widescreen and 4:3 Classic" {
+test "amigabos Enhanced mode switches cleanly between 16:9 widescreen, 4:3 RTG, and Classic 640x256" {
     let os = AmigaBos.new()
     os.skip_boot()
-    assert os.fb_w == OS_W && os.fb_h == OS_H
-    assert os.fb.len() == OS_W * OS_H
+    assert os.fb_w == OS_ENH_W && os.fb_h == OS_ENH_H
+    assert os.fb.len() == OS_ENH_W * OS_ENH_H
 
     os.set_widescreen_pref(true)
     assert os.fb_w == OS_WIDE_W && os.fb_h == OS_WIDE_H
     assert os.fb.len() == OS_WIDE_W * OS_WIDE_H
     os.render()
 
-    // Maximizing a window fills the full 960x270 widescreen desktop
+    // Maximizing a window fills the full 1088x306 widescreen desktop
     os.open_text("ReadMe", "", default_readme_text())
     let wid = os.active_win
     os.toggle_maximize_window(wid)
     assert os.windows[0u64].w == OS_WIDE_W.to_i32() - 2i32
     assert os.windows[0u64].h == OS_WIDE_H.to_i32() - TOPBAR_H
 
-    // Top-right depth gadget tracks the right edge at 960 - 12
+    // Top-right depth gadget tracks the right edge at 1088 - 12
     os.set_a1200_view(true, false, "Deluxe Galaga", true)
     os.on_pointer_down(OS_WIDE_W.to_i32() - 12i32, 4i32, 0u8)
     let flipped = os.take_actions()
     assert actions_have_flip(flipped.view_of())
 
-    // Switching Screen back to 4:3 via Display menu row 4 drops cleanly back to 640x256
+    // Switching Screen back to 4:3 via Display menu row 4 drops cleanly back to 800x300 Enhanced 4:3
     os.exec_menu_item(4i32, 4i32)
     assert !os.widescreen_pref
+    assert os.fb_w == OS_ENH_W && os.fb_h == OS_ENH_H
+    assert os.fb.len() == OS_ENH_W * OS_ENH_H
+    assert os.windows[0u64].w == OS_ENH_W.to_i32() - 2i32
+    assert os.windows[0u64].h == OS_ENH_H.to_i32() - TOPBAR_H
+
+    // Switching Mode to Classic 3.1 via Display menu row 3 drops cleanly to authentic 640x256 PAL
+    os.exec_menu_item(4i32, 3i32)
+    assert os.ui_mode == MODE_CLASSIC
     assert os.fb_w == OS_W && os.fb_h == OS_H
     assert os.fb.len() == OS_W * OS_H
-    assert os.windows[0u64].w == OS_W.to_i32() - 2i32
-    assert os.windows[0u64].h == OS_H.to_i32() - TOPBAR_H
     os.render()
+}
+
+test "amigabos WIN_A1200 renders 1:1 native 640x256, routes RMB, flips on zoom, and stops on close" {
+    let os = AmigaBos.new()
+    os.skip_boot()
+    os.open_a1200_window("DeluxePaint")
+    assert os.has_a1200_window()
+    assert os.active_a1200_win()
+    assert os.windows.len() == 1u64
+    let win = os.windows[0u64]
+    let (vx, vy, vw, vh) = a1200_viewport(win)
+    assert vw == 640i32 && vh == 256i32
+
+    // Fill a test A1200 framebuffer with unique corner pixels and verify exact 1:1 blit.
+    let src = Vec.filled<u32>(OS_W * OS_H, 0xFFFF2211u32)
+    src[10u64 * OS_W + 10u64] = 0xFF11EE44u32
+    os.set_a1200_fb(src.view_of(), OS_W, OS_H)
+    os.set_a1200_has_pointer(true)
+    os.on_pointer_move(vx + 50i32, vy + 40i32)
+    assert os.a1200_hover
+    assert os.a1200_rel_x == 50i32 && os.a1200_rel_y == 40i32
+    os.render()
+    let sample_px = os.fb[(vy + 10i32).to_u64() * os.fb_w + (vx + 10i32).to_u64()]
+    assert sample_px == 0xFF11EE44u32
+
+    // RMB inside WIN_A1200 viewport goes to the app rather than opening Bloodbench's top menu.
+    os.on_pointer_down(vx + 50i32, vy + 40i32, 2u8)
+    assert !os.menu_open
+    assert os.a1200_capture
+    os.on_pointer_up(2u8)
+    assert !os.a1200_capture
+
+    // RMB on the desktop topbar still opens Bloodbench's Workbench menu bar.
+    os.on_pointer_down(12i32, 4i32, 2u8)
+    assert os.menu_open
+    os.on_pointer_up(2u8)
+    assert !os.menu_open
+
+    // Switching to 16:9 widescreen keeps WIN_A1200 fixed at 1:1 640x256 beside all 3 icon columns.
+    os.set_widescreen_pref(true)
+    let wwide = clone_window(os.windows[0u64])
+    let (_, _, wvw, wvh) = a1200_viewport(wwide)
+    assert wvw == 640i32 && wvh == 256i32
+    assert wwide.x >= 350i32
+    os.render()
+
+    // Clicking the WIN_A1200 zoom gadget flips to fullscreen without distorting window size.
+    os.on_pointer_down(wwide.x + wwide.w - 32i32, wwide.y + 4i32, 0u8)
+    os.on_pointer_up(0u8)
+    assert actions_have_flip(os.take_actions().view_of())
+    assert os.windows[0u64].w == A1200_WIN_W && os.windows[0u64].h == A1200_WIN_H
+
+    // Clicking the WIN_A1200 close gadget closes the window and emits StopA1200.
+    os.on_pointer_down(wwide.x + 8i32, wwide.y + 4i32, 0u8)
+    os.on_pointer_up(0u8)
+    assert !os.has_a1200_window()
+    let acts = os.take_actions()
+    let saw_stop = false
+    for a in acts {
+        if a is .StopA1200 { saw_stop = true }
+    }
+    assert saw_stop
 }

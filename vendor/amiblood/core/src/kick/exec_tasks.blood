@@ -384,6 +384,11 @@ pub fn tasks_on_signal(mut cpu: Cpu, mut bus: Bus, task: u32) {
         let recvd = bus.read32(task + TC_SIGRECVD)
         let wait = bus.read32(task + TC_SIGWAIT)
         if (recvd & wait) != 0u32 {
+            // A task switch here would drop the live interrupt frame, and the
+            // following RTE would return in user mode.
+            if bus.bk.irq_depth > 0u32 || bus.bk.input_active {
+                return
+            }
             tasks_wake_waiters(mut bus)
             let ret = cpu.pc
             let _ = tasks_reschedule(mut cpu, mut bus, ret)

@@ -66,7 +66,7 @@ priv fn iff_dos_read(mut bus: Bus, fh: u32, dst: u32, len: u32) -> u32 {
     let n = if len < left { len } else { left }
     let i = 0u32
     while i < n {
-        bus.write8(dst + i, bus.read8(data + pos + i))
+        bus.write8(dst + i, dos_fh_read_byte(mut bus, slot, data, pos + i))
         i += 1u32
     }
     dos_ws_w32(mut bus, base + 16u32, pos + n)
@@ -82,10 +82,10 @@ priv fn iff_dos_read32(mut bus: Bus, fh: u32) -> (bool, u32) {
     let size = dos_ws_r32(mut bus, base + 20u32)
     let data = dos_ws_r32(mut bus, base + 24u32)
     if pos + 4u32 > size { return (false, 0u32) }
-    let b0 = bus.read8(data + pos).to_u32()
-    let b1 = bus.read8(data + pos + 1u32).to_u32()
-    let b2 = bus.read8(data + pos + 2u32).to_u32()
-    let b3 = bus.read8(data + pos + 3u32).to_u32()
+    let b0 = dos_fh_read_byte(mut bus, slot, data, pos).to_u32()
+    let b1 = dos_fh_read_byte(mut bus, slot, data, pos + 1u32).to_u32()
+    let b2 = dos_fh_read_byte(mut bus, slot, data, pos + 2u32).to_u32()
+    let b3 = dos_fh_read_byte(mut bus, slot, data, pos + 3u32).to_u32()
     dos_ws_w32(mut bus, base + 16u32, pos + 4u32)
     (true, (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3)
 }
