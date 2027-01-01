@@ -1,5 +1,0 @@
-/// Pure Blood Amiga A1200 hardware emulation core (zero FFI, zero Fs/Stdio).
-/// Shared between `amiga` native SDL2 runner and `sebday.dev` WASM island.
-Package {
-    name: "amiga_core"
-}

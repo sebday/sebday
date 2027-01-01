@@ -1,0 +1,13 @@
+[Unit]
+Description=Publish evoplayer now-playing to sebday
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/Projects/sebday/scripts/publish-nowplaying.sh
+Restart=always
+RestartSec=5
+WorkingDirectory=%h/Projects/sebday
+
+[Install]
+WantedBy=default.target

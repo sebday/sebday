@@ -47,45 +47,41 @@ priv fn format_hash_tags(tags: [str]) -> str {
 
 pub fn render_home(
     posts: [Post],
-    about_md: str,
     css_url: str,
-    amiga_wasm_url: str,
-    gpu_js_url: str,
-    audio_js_url: str,
+    launcher_wasm_url: str,
     canonical: str,
 ) -> str {
-    let title = "sebday.dev — Bloodbench 0.1"
-    let desc = "Bloodbench 0.1 and Bloodstart 0.1, booting straight into a pure Blood Amiga A1200 desktop."
-    let docs: Vec<sebday_amiga.PostDoc> = []
+    let title = "sebday.dev"
+    let desc = "Sebastien Day — projects, writing & pure-Blood experiments."
+    let items: Vec<sebday_launcher.PostItem> = []
     for p in posts {
-        docs.push(sebday_amiga.PostDoc {
+        items.push(sebday_launcher.PostItem {
             title: p.title.clone(),
             url: p.url_path.clone(),
-            body: p.body_md.clone(),
+            date: p.date.clone(),
+            tags: format_hash_tags(p.tags.view_of()),
+            summary: make_excerpt(p.description, p.body_md),
         })
     }
-    let about = about_md.clone()
-    let props = sebday_amiga.Props { posts: move docs, about: move about }
+    let props = sebday_launcher.Props { posts: move items }
     let more = font_head_tags(title, desc, canonical)
-    more.push(web.Tag.script(gpu_js_url, true))
-    more.push(web.Tag.script(audio_js_url, true))
     let head = web.Head {
         title,
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#f4f1ec",
+        theme_color: "#0b0708",
         styles: css_url,
-        preload: amiga_wasm_url,
+        preload: launcher_wasm_url,
         more: move more,
     }
     web.page(head) { v =>
         v.island(
-            sebday_amiga.part_with(props.clone()),
-            src: amiga_wasm_url,
+            sebday_launcher.part_with(props.clone()),
+            src: launcher_wasm_url,
             build_id: "1",
             boot: .Eager,
-            class: "amiga-island",
+            class: "launcher-island",
         )
     }
 }
@@ -311,7 +307,7 @@ priv fn build_about_body() -> str {
     out.push_str("    <p>Given an Amiga A600 at 8 by my <a href=\"https://www.bcu.ac.uk/conservatoire/about-us/news/meet-the-rbc-leadership-team-tim-english\" target=\"_blank\" rel=\"noreferrer\">Uncle Tim</a>. Not stopped since.</p>\n")
     out.push_str("    <p>20 years building a £30m+ ARR business at <a href=\"https://www.sgs-engineering.com/\" target=\"_blank\" rel=\"noreferrer\">SGS Engineering</a>. 4 years working for myself at <a href=\"https://day.marketing\" target=\"_blank\" rel=\"noreferrer\">Day Marketing</a>.</p>\n")
     out.push_str("    <p style=\"color:var(--muted)\">${escape_html(std.text.join(about_setup(), " · "))}</p>\n  </div>\n</div>\n")
-    out.push_str("<h2 style=\"color:var(--hi);font-size:15px;margin:28px 0 8px;\">History (08 → 42)</h2>\n<ol class=\"timeline\">\n")
+    out.push_str("<h2 class=\"about-subhd\">History (08 → 42)</h2>\n<ol class=\"timeline\">\n")
     for h in about_history() {
         out.push_str("  <li><span class=\"age\">${h.age}</span><span>")
         if h.href.len() > 0u64 {
@@ -324,6 +320,7 @@ priv fn build_about_body() -> str {
     out.push_str("</ol>\n<div class=\"prose\">\n  <h2>Enjoy</h2>\n")
     out.push_str("  <p>Pratchett and Iain M Banks · <a href=\"https://soundcloud.com/seb-day/sets/drum-bass\" target=\"_blank\" rel=\"noreferrer\">Drum &amp; bass</a>, <a href=\"https://soundcloud.com/seb-day/sets/dubstep\" target=\"_blank\" rel=\"noreferrer\">dubstep</a> · Motorsport · <a href=\"/2026/03/08-sheds/\">Sheds</a> · Dogs · Linux · Big racks</p>\n")
     out.push_str("  <h2>Heroes</h2>\n  <p>${escape_html(std.text.join(about_heroes(), " · "))}</p>\n")
+    out.push_str("  <h2>I Like Big Racks</h2>\n")
     out.push_str("  <img src=\"/images/blog/2022/06/2022-06-about-2.jpg\" alt=\"Three server racks\" loading=\"lazy\" />\n</div>\n")
     try { out.to_str()? } catch { _ => "" }
 }

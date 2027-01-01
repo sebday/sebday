@@ -1,0 +1,742 @@
+namespace sebday_launcher
+
+// Minimal SSH MOTD / Neofetch homepage for sebday.dev (pure Blood + WASM).
+// Full SSR HTML with zero white flash, self-hosted fonts, live CLI commands,
+// inline math evaluator, and blog post search.
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct PostItem {
+    pub title: str = ""
+    pub url: str = ""
+    pub date: str = ""
+    pub tags: str = ""
+    pub summary: str = ""
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Props {
+    pub posts: Vec<PostItem> = []
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct HitLink {
+    pub label: str = ""
+    pub meta: str = ""
+    pub url: str = ""
+    pub external: bool = false
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct State {
+    pub posts: Vec<PostItem> = []
+    pub query: str = ""
+    pub out_line: str = ""
+    pub hits: Vec<HitLink> = []
+    pub sel: u8 = 0u8
+    pub theme_mode: u8 = 0u8 // 0 = auto (OS media query), 1 = light, 2 = dark
+    pub sys_dark: bool = true
+    pub now_seq: u32 = 0u32
+    pub now_state: str = ""
+    pub now_artist: str = ""
+    pub now_title: str = ""
+}
+
+pub enum Msg {
+    Query(str)
+    Key(str)
+    PickSuggest(u8)
+    ToggleTheme
+    PollNow
+    NowPlaying(Result<web.Reply, web.FetchErr>)
+    SysTheme(Result<web.Reply, web.FetchErr>)
+}
+
+// ── Inline math evaluator ────────────────────────────────────────────────────
+
+struct MathParser {
+    s: str
+    pos: u64
+    ok: bool
+    has_op: bool
+}
+
+fn MathParser.skip_ws(mut p: MathParser) {
+    while p.pos < p.s.len() && p.s.byte(p.pos) == 32u8 { p.pos += 1u64 }
+}
+
+fn MathParser.peek(mut p: MathParser) -> u8 {
+    p.skip_ws()
+    if p.pos < p.s.len() { p.s.byte(p.pos) } else { 0u8 }
+}
+
+fn MathParser.parse_expr(mut p: MathParser) -> f64 {
+    let v = p.parse_term()
+    while p.ok {
+        let c = p.peek()
+        if c == 43u8 { p.pos += 1u64; p.has_op = true; v = v + p.parse_term() }
+        else if c == 45u8 { p.pos += 1u64; p.has_op = true; v = v - p.parse_term() }
+        else { break }
+    }
+    v
+}
+
+fn MathParser.parse_term(mut p: MathParser) -> f64 {
+    let v = p.parse_factor()
+    while p.ok {
+        let c = p.peek()
+        if c == 42u8 || c == 120u8 || c == 88u8 { p.pos += 1u64; p.has_op = true; v = v * p.parse_factor() }
+        else if c == 47u8 {
+            p.pos += 1u64
+            p.has_op = true
+            let rhs = p.parse_factor()
+            if rhs == 0.0f64 { p.ok = false; return 0.0f64 }
+            v = v / rhs
+        } else { break }
+    }
+    v
+}
+
+fn MathParser.parse_factor(mut p: MathParser) -> f64 {
+    let c = p.peek()
+    if c == 45u8 { p.pos += 1u64; return 0.0f64 - p.parse_factor() }
+    if c == 43u8 { p.pos += 1u64; return p.parse_factor() }
+    if c == 40u8 {
+        p.pos += 1u64
+        p.has_op = true
+        let v = p.parse_expr()
+        if p.peek() != 41u8 { p.ok = false; return 0.0f64 }
+        p.pos += 1u64
+        return v
+    }
+    p.parse_number()
+}
+
+fn MathParser.parse_number(mut p: MathParser) -> f64 {
+    p.skip_ws()
+    let start = p.pos
+    let val = 0.0f64
+    let digits = 0u64
+    while p.pos < p.s.len() {
+        let b = p.s.byte(p.pos)
+        if b >= 48u8 && b <= 57u8 {
+            val = val * 10.0f64 + (b - 48u8).to_f64()
+            digits += 1u64
+            p.pos += 1u64
+        } else { break }
+    }
+    if p.pos < p.s.len() && p.s.byte(p.pos) == 46u8 {
+        p.pos += 1u64
+        let frac = 0.1f64
+        while p.pos < p.s.len() {
+            let b = p.s.byte(p.pos)
+            if b >= 48u8 && b <= 57u8 {
+                val = val + (b - 48u8).to_f64() * frac
+                frac = frac * 0.1f64
+                digits += 1u64
+                p.pos += 1u64
+            } else { break }
+        }
+    }
+    if digits == 0u64 || p.pos == start { p.ok = false; return 0.0f64 }
+    val
+}
+
+pub fn eval_math(q: str) -> (bool, str) {
+    let trimmed = q.trim()
+    if trimmed.len() < 3u64 { return (false, "") }
+    let p = MathParser { s: trimmed.clone(), pos: 0u64, ok: true, has_op: false }
+    let val = p.parse_expr()
+    p.skip_ws()
+    if !p.ok || !p.has_op || p.pos != p.s.len() { return (false, "") }
+    let neg = val < 0.0f64
+    let av = if neg { 0.0f64 - val } else { val }
+    if av > 1000000000000.0f64 { return (false, "") }
+    let scaled = (av * 10000.0f64 + 0.5f64).to_u64()
+    let whole = scaled / 10000u64
+    let frac = scaled % 10000u64
+    let sign = if neg && scaled > 0u64 { "-" } else { "" }
+    if frac == 0u64 { return (true, "${sign}${whole}") }
+    let f = frac
+    let digits = 4u64
+    while digits > 0u64 && (f % 10u64) == 0u64 { f = f / 10u64; digits -= 1u64 }
+    let f_str = "${f}"
+    let pad = ""
+    while pad.len() + f_str.len() < digits { pad = "${pad}0" }
+    (true, "${sign}${whole}.${pad}${f_str}")
+}
+
+// ── String helpers ───────────────────────────────────────────────────────────
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn to_lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        out.push_byte(ascii_lower(s.byte(i)))
+    }
+    try { out.to_str()? } catch { _ => s.clone() }
+}
+
+priv fn contains_ci(hay: str, needle: str) -> bool {
+    let n = needle.len()
+    let h = hay.len()
+    if n == 0u64 { return true }
+    if n > h { return false }
+    let i = 0u64
+    while i + n <= h {
+        let j = 0u64
+        let ok = true
+        while j < n {
+            if ascii_lower(hay.byte(i + j)) != ascii_lower(needle.byte(j)) {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+// ── State & CLI execution ────────────────────────────────────────────────────
+
+pub fn init(move p: Props) -> State {
+    State {
+        posts: move p.posts,
+        query: "",
+        out_line: "",
+        hits: [],
+        sel: 0u8,
+        theme_mode: 0u8,
+        sys_dark: true,
+        now_seq: 0u32,
+        now_state: "",
+        now_artist: "",
+        now_title: "",
+    }
+}
+
+@derive(Default, std.Json)
+priv struct NowPayload {
+    state: str = ""
+    artist: str = ""
+    title: str = ""
+}
+
+priv fn parse_now_json(raw: str) -> (str, str, str) {
+    let p = try { std.json.decode<NowPayload>(raw)? } catch { _ => return ("", "", "") }
+    (p.state.clone(), p.artist.clone(), p.title.clone())
+}
+
+priv fn suggest_for(s: State) -> Vec<HitLink> {
+    let trimmed = s.query.trim()
+    let out: Vec<HitLink> = []
+    if trimmed.len() == 0u64 { return out }
+    let cmds_all: Vec<HitLink> = [
+        HitLink { label: "./amiblood", meta: "amiblood.dev ↗", url: "https://amiblood.dev", external: true },
+        HitLink { label: "./evoshell", meta: "evoshell.dev ↗", url: "https://evoshell.dev", external: true },
+        HitLink { label: "./3d-shed", meta: "/3d/shed/", url: "/3d/shed/", external: false },
+        HitLink { label: "posts", meta: "${s.posts.len()} articles", url: "/posts/", external: false },
+        HitLink { label: "about", meta: "bio & setup", url: "/about/", external: false },
+        HitLink { label: "archives", meta: "all posts by year", url: "/archives/", external: false },
+        HitLink { label: "tags", meta: "topics", url: "/tags/", external: false },
+        HitLink { label: "github", meta: "github.com/sebday ↗", url: "https://github.com/sebday", external: true },
+        HitLink { label: "x", meta: "@sebday_ ↗", url: "https://x.com/sebday_", external: true },
+        HitLink { label: "theme", meta: "toggle light / dark", url: "", external: false },
+        HitLink { label: "ls", meta: "list projects & routes", url: "", external: false },
+        HitLink { label: "help", meta: "show commands", url: "", external: false },
+        HitLink { label: "clear", meta: "clear output", url: "", external: false },
+    ]
+    for i in 0u64..cmds_all.len() {
+        let it = cmds_all[i]
+        if contains_ci(it.label, trimmed) || contains_ci(it.meta, trimmed) {
+            if out.len() < 6u64 {
+                out.push(HitLink {
+                    label: it.label.clone(),
+                    meta: it.meta.clone(),
+                    url: it.url.clone(),
+                    external: it.external,
+                })
+            }
+        }
+    }
+    for i in 0u64..s.posts.len() {
+        let p = s.posts[i]
+        if contains_ci(p.title, trimmed) || contains_ci(p.tags, trimmed) || contains_ci(p.summary, trimmed) {
+            if out.len() < 6u64 {
+                out.push(HitLink {
+                    label: p.title.clone(),
+                    meta: p.date.clone(),
+                    url: p.url.clone(),
+                    external: false,
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn exec_suggestion(mut s: State, h: HitLink, mut cmds: web.Cmds<Msg>) {
+    if h.url.len() > 0u64 {
+        s.query = ""
+        s.sel = 0u8
+        s.hits = []
+        s.out_line = "opening ${h.label}…"
+        cmds.navigate(h.url)
+    } else {
+        let lbl = h.label.clone()
+        run_cmd(mut s, lbl, mut cmds)
+    }
+}
+
+priv fn is_dark(s: State) -> bool {
+    if s.theme_mode == 1u8 { return false }
+    if s.theme_mode == 2u8 { return true }
+    s.sys_dark
+}
+
+priv fn run_cmd(mut s: State, raw: str, mut cmds: web.Cmds<Msg>) {
+    let trimmed = raw.trim()
+    let c = to_lower_ascii(trimmed)
+    s.query = ""
+    s.hits = []
+    if c.len() == 0u64 {
+        s.out_line = ""
+        return
+    }
+    if c == "clear" || c == "cls" {
+        s.out_line = ""
+        return
+    }
+    if c == "help" || c == "?" {
+        s.out_line = "commands: ./amiblood · ./evoshell · ./3d-shed · posts · about · archives · tags · github · x · theme · clear · or type a post keyword / math"
+        return
+    }
+    if c == "ls" {
+        s.out_line = "projects & routes:"
+        s.hits.push(HitLink { label: "./amiblood", meta: "amiblood.dev ↗", url: "https://amiblood.dev", external: true })
+        s.hits.push(HitLink { label: "./evoshell", meta: "evoshell.dev ↗", url: "https://evoshell.dev", external: true })
+        s.hits.push(HitLink { label: "./3d-shed", meta: "/3d/shed/", url: "/3d/shed/", external: false })
+        s.hits.push(HitLink { label: "/posts/", meta: "${s.posts.len()} articles", url: "/posts/", external: false })
+        s.hits.push(HitLink { label: "/about/", meta: "bio & setup", url: "/about/", external: false })
+        return
+    }
+    if c == "./amiblood" || c == "amiblood" || c == "amiga" {
+        cmds.navigate("https://amiblood.dev")
+        s.out_line = "launching https://amiblood.dev…"
+        return
+    }
+    if c == "./evoshell" || c == "evoshell" || c == "evorun" {
+        cmds.navigate("https://evoshell.dev")
+        s.out_line = "launching https://evoshell.dev…"
+        return
+    }
+    if c == "./3d-shed" || c == "3d-shed" || c == "shed" {
+        cmds.navigate("/3d/shed/")
+        s.out_line = "launching /3d/shed/…"
+        return
+    }
+    if c == "posts" || c == "blog" || c == "writing" {
+        cmds.navigate("/posts/")
+        return
+    }
+    if c == "about" || c == "whoami" {
+        cmds.navigate("/about/")
+        return
+    }
+    if c == "archives" {
+        cmds.navigate("/archives/")
+        return
+    }
+    if c == "tags" {
+        cmds.navigate("/tags/")
+        return
+    }
+    if c == "github" || c == "gh" {
+        cmds.navigate("https://github.com/sebday")
+        return
+    }
+    if c == "x" || c == "twitter" {
+        cmds.navigate("https://x.com/sebday_")
+        return
+    }
+    if c == "theme" || c == "dark" || c == "light" {
+        if c == "light" {
+            s.theme_mode = 1u8
+        } else if c == "dark" {
+            s.theme_mode = 2u8
+        } else {
+            s.theme_mode = if is_dark(s) { 1u8 } else { 2u8 }
+        }
+        s.out_line = if is_dark(s) { "theme: dark (EvoShell Blood)" } else { "theme: light (EvoShell Blood)" }
+        return
+    }
+
+    // Inline math?
+    let (ok, ans) = eval_math(trimmed)
+    if ok {
+        s.out_line = "${trimmed} = ${ans}"
+        return
+    }
+
+    // Search blog posts by title / tag / summary
+    for i in 0u64..s.posts.len() {
+        let p = s.posts[i]
+        if contains_ci(p.title, trimmed) || contains_ci(p.tags, trimmed) || contains_ci(p.summary, trimmed) {
+            if s.hits.len() < 6u64 {
+                s.hits.push(HitLink {
+                    label: p.title.clone(),
+                    meta: p.date.clone(),
+                    url: p.url.clone(),
+                    external: false,
+                })
+            }
+        }
+    }
+    if s.hits.len() > 0u64 {
+        s.out_line = "matching posts for \"${trimmed}\":"
+    } else {
+        s.out_line = "command not found: ${trimmed} — try help"
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    match msg {
+        .Query(q) => {
+            s.query = move q
+            s.sel = 0u8
+            s.out_line = ""
+            s.hits = []
+        },
+        .Key(k) => {
+            if k == "ArrowDown" {
+                let sug = suggest_for(s)
+                if sug.len() > 0u64 {
+                    s.sel = ((s.sel.to_u64() + 1u64) % sug.len()).to_u8()
+                }
+            } else if k == "ArrowUp" {
+                let sug = suggest_for(s)
+                if sug.len() > 0u64 {
+                    s.sel = if s.sel == 0u8 { (sug.len() - 1u64).to_u8() } else { s.sel - 1u8 }
+                }
+            } else if k == "Tab" {
+                let sug = suggest_for(s)
+                if sug.len() > 0u64 {
+                    let idx = if s.sel.to_u64() < sug.len() { s.sel.to_u64() } else { 0u64 }
+                    s.query = sug[idx].label.clone()
+                    s.sel = 0u8
+                }
+            } else if k == "Enter" {
+                let q = s.query.clone()
+                let (is_math, _) = eval_math(q)
+                if is_math {
+                    run_cmd(mut s, q, mut cmds)
+                } else {
+                    let sug = suggest_for(s)
+                    if sug.len() > 0u64 {
+                        let idx = if s.sel.to_u64() < sug.len() { s.sel.to_u64() } else { 0u64 }
+                        let pick = HitLink {
+                            label: sug[idx].label.clone(),
+                            meta: sug[idx].meta.clone(),
+                            url: sug[idx].url.clone(),
+                            external: sug[idx].external,
+                        }
+                        exec_suggestion(mut s, pick, mut cmds)
+                    } else {
+                        run_cmd(mut s, q, mut cmds)
+                    }
+                }
+            } else if k == "Escape" {
+                s.query = ""
+                s.out_line = ""
+                s.hits = []
+                s.sel = 0u8
+            }
+        },
+        .PickSuggest(idx) => {
+            let sug = suggest_for(s)
+            if idx.to_u64() < sug.len() {
+                let pick = HitLink {
+                    label: sug[idx.to_u64()].label.clone(),
+                    meta: sug[idx.to_u64()].meta.clone(),
+                    url: sug[idx.to_u64()].url.clone(),
+                    external: sug[idx.to_u64()].external,
+                }
+                exec_suggestion(mut s, pick, mut cmds)
+            }
+        },
+        .ToggleTheme => {
+            s.theme_mode = if is_dark(s) { 1u8 } else { 2u8 }
+        },
+        .PollNow => {
+            s.now_seq += 1u32
+            cmds.fetch("now-playing", "https://now.sebday.dev/now")
+        },
+        .NowPlaying(res) => {
+            if res is .Ok(reply) {
+                if reply.status == 200u16 {
+                    let body = try { std.text.from_utf8(reply.body)? } catch { _ => "" }
+                    let (st, artist, title) = parse_now_json(body)
+                    s.now_state = move st
+                    s.now_artist = move artist
+                    s.now_title = move title
+                }
+            }
+        },
+        .SysTheme(res) => {
+            if res is .Ok(reply) {
+                let body = try { std.text.from_utf8(reply.body)? } catch { _ => "" }
+                s.sys_dark = body == "dark"
+            }
+        },
+    }
+}
+
+// ── View ─────────────────────────────────────────────────────────────────────
+
+priv fn draw_stripe_row(mut v: web.View<Msg>) {
+    v.div(class: "motd-srow") { v =>
+        v.span(class: "motd-sr") { v => v.text("///") }
+        v.span(class: "motd-sy") { v => v.text("///") }
+        v.span(class: "motd-sg") { v => v.text("///") }
+    }
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    let shell_cls = if s.theme_mode == 2u8 {
+        "motd-shell is-dark"
+    } else if s.theme_mode == 1u8 {
+        "motd-shell is-light"
+    } else {
+        "motd-shell"
+    }
+
+    v.on_fetch("sys-theme") { move res => .SysTheme(move res) }
+    v.on_fetch("now-playing") { move res => .NowPlaying(move res) }
+    let poll_key = "now-poll-${s.now_seq}"
+    let poll_ms: i64 = if s.now_seq == 0u32 { 20i64 } else { 45000i64 }
+    v.after(poll_key, std.time.millis(poll_ms), .PollNow)
+    v.div(class: shell_cls) { v =>
+        v.main_el(class: "motd") { v =>
+            // 1. Neofetch header: tall full-height centered logo box + specs readout
+            v.section(class: "motd-fetch") { v =>
+                v.div(class: "motd-logo", decorative: true) { v =>
+                    v.div(class: "motd-stripes") { v =>
+                        draw_stripe_row(mut v)
+                        draw_stripe_row(mut v)
+                        draw_stripe_row(mut v)
+                        draw_stripe_row(mut v)
+                    }
+                }
+
+                v.div(class: "motd-specs") { v =>
+                    v.div(class: "motd-hdr") { v =>
+                        v.span(class: "motd-user") { v =>
+                            v.el("b") { v => v.text("seb") }
+                            v.text("@sebday.dev")
+                        }
+                        v.button("motd-theme", "theme", .ToggleTheme, class: "motd-theme-btn", title: "Toggle Light / Dark theme")
+                    }
+                    v.div(class: "motd-rule", decorative: true) { _ => }
+                    v.div(class: "motd-sp") { v =>
+                        v.span(class: "motd-k") { v => v.text("about") }
+                        v.span(class: "motd-v") { v => v.text("Amiga emulators, Linux shells & web experiments") }
+                    }
+                    v.div(class: "motd-sp") { v =>
+                        v.span(class: "motd-k") { v => v.text("lang") }
+                        v.span(class: "motd-v") { v => v.text("Blood · WebAssembly · WebGL2") }
+                    }
+                    v.div(class: "motd-sp") { v =>
+                        v.span(class: "motd-k") { v => v.text("writing") }
+                        v.span(class: "motd-v") { v =>
+                            v.link("/posts/", class: "motd-a") { v => v.text("/posts/") }
+                            v.text(" (${s.posts.len()} articles) · ")
+                            v.link("/about/", class: "motd-a") { v => v.text("/about/") }
+                        }
+                    }
+                    v.div(class: "motd-sp") { v =>
+                        v.span(class: "motd-k") { v => v.text("links") }
+                        v.span(class: "motd-v") { v =>
+                            v.link("https://github.com/sebday", class: "motd-a") { v =>
+                                v.attr("target", "_blank")
+                                v.attr("rel", "noreferrer")
+                                v.text("github.com/sebday")
+                            }
+                            v.text(" · ")
+                            v.link("https://x.com/sebday_", class: "motd-a") { v =>
+                                v.attr("target", "_blank")
+                                v.attr("rel", "noreferrer")
+                                v.text("@sebday_")
+                            }
+                        }
+                    }
+                    v.div(class: "motd-sp") { v =>
+                        v.span(class: "motd-k") { v => v.text("playing") }
+                        v.span(class: "motd-v motd-np") { v =>
+                            if s.now_title.len() > 0u64 && (s.now_state == "playing" || s.now_state == "paused") {
+                                let is_live = s.now_state == "playing"
+                                v.span(class: if is_live { "motd-np__dot is-live" } else { "motd-np__dot" }, decorative: true) { _ => }
+                                v.span(class: "motd-np__txt") { v =>
+                                    if s.now_artist.len() > 0u64 {
+                                        v.text("${s.now_artist} — ${s.now_title}")
+                                    } else {
+                                        v.text(s.now_title)
+                                    }
+                                }
+                                if !is_live {
+                                    v.span(class: "motd-np__st") { v => v.text("(paused)") }
+                                }
+                            } else {
+                                v.span(class: "motd-np__idle") { v => v.text("—") }
+                            }
+                        }
+                    }
+                    v.div(class: "motd-swatches", decorative: true) { v =>
+                        v.span(class: "motd-sw sw1") { _ => }
+                        v.span(class: "motd-sw sw2") { _ => }
+                        v.span(class: "motd-sw sw3") { _ => }
+                        v.span(class: "motd-sw sw4") { _ => }
+                        v.span(class: "motd-sw sw5") { _ => }
+                    }
+                }
+            }
+
+            // 2. Highlighted executable project cards
+            v.section(class: "motd-bins") { v =>
+                v.link("https://amiblood.dev", class: "motd-bin") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.div(class: "motd-bin__cmd") { v =>
+                        v.span() { v => v.text("./amiblood") }
+                        v.span(class: "motd-bin__arr", decorative: true) { v => v.text("↗") }
+                    }
+                    v.p(class: "motd-bin__desc") { v =>
+                        v.text("Amiga A1200 emulator, Bloodstart ROM & Bloodbench live in WASM.")
+                    }
+                }
+                v.link("https://evoshell.dev", class: "motd-bin") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.div(class: "motd-bin__cmd") { v =>
+                        v.span() { v => v.text("./evoshell") }
+                        v.span(class: "motd-bin__arr", decorative: true) { v => v.text("↗") }
+                    }
+                    v.p(class: "motd-bin__desc") { v =>
+                        v.text("Wayland desktop shell, bar, TUI dashboard & runner in Blood.")
+                    }
+                }
+                v.link("/3d/shed/", class: "motd-bin") { v =>
+                    v.div(class: "motd-bin__cmd") { v =>
+                        v.span() { v => v.text("./3d-shed") }
+                        v.span(class: "motd-bin__arr", decorative: true) { v => v.text("→") }
+                    }
+                    v.p(class: "motd-bin__desc") { v =>
+                        v.text("Interactive 3D wooden shed in pure Blood + WebGL2.")
+                    }
+                }
+            }
+
+            // 3. Interactive CLI prompt with live autosuggest (no placeholder text)
+            let sug = suggest_for(s)
+            let (has_math, math_ans) = eval_math(s.query)
+            v.div(class: "motd-prompt") { v =>
+                v.span(class: "motd-ps1", decorative: true) { v => v.text("❯") }
+                v.el("input", key: "motd-in", class: "motd-input", label: "Run a command or search posts") { v =>
+                    v.attr("type", "text")
+                    v.attr("autocomplete", "off")
+                    v.attr("spellcheck", "false")
+                    v.attr("autofocus", "")
+                    v.value(s.query)
+                    v.on(web.INPUT, web.Listen {}) { ev => .Some(.Query(ev.value.clone())) }
+                    v.on(web.KEY_DOWN, web.Listen {}) { ev =>
+                        if ev.key == "Enter" || ev.key == "Escape" || ev.key == "ArrowDown" || ev.key == "ArrowUp" || ev.key == "Tab" {
+                            .Some(.Key(ev.key.clone()))
+                        } else {
+                            .None
+                        }
+                    }
+                }
+            }
+
+            if has_math || sug.len() > 0u64 {
+                v.div(class: "motd-out") { v =>
+                    if has_math {
+                        v.div(class: "motd-math") { v =>
+                            v.span(class: "motd-math__ans") { v => v.text("= ${math_ans}") }
+                            v.span(class: "motd-hit__meta") { v => v.text("calc") }
+                        }
+                    }
+                    if sug.len() > 0u64 {
+                        v.div(class: "motd-hits") { v =>
+                            for i in 0u64..sug.len() {
+                                let h = sug[i]
+                                let is_sel = s.sel.to_u64() == i
+                                let hcls = if is_sel { "motd-hit is-sel" } else { "motd-hit" }
+                                let hkey = "sg-${i}"
+                                if h.url.len() > 0u64 {
+                                    v.link(h.url, key: hkey, class: hcls) { v =>
+                                        if h.external {
+                                            v.attr("target", "_blank")
+                                            v.attr("rel", "noreferrer")
+                                        }
+                                        v.span(class: "motd-hit__lbl") { v => v.text(h.label) }
+                                        v.span(class: "motd-hit__meta") { v => v.text(h.meta) }
+                                    }
+                                } else {
+                                    v.el("button", key: hkey, class: hcls) { v =>
+                                        v.attr("type", "button")
+                                        v.on_click(.PickSuggest(i.to_u8()))
+                                        v.span(class: "motd-hit__lbl") { v => v.text(h.label) }
+                                        v.span(class: "motd-hit__meta") { v => v.text(h.meta) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if s.out_line.len() > 0u64 || s.hits.len() > 0u64 {
+                v.div(class: "motd-out") { v =>
+                    if s.out_line.len() > 0u64 {
+                        v.p(class: "motd-out__line") { v => v.text(s.out_line) }
+                    }
+                    if s.hits.len() > 0u64 {
+                        v.div(class: "motd-hits") { v =>
+                            for i in 0u64..s.hits.len() {
+                                let h = s.hits[i]
+                                let hkey = "h-${i}"
+                                v.link(h.url, key: hkey, class: "motd-hit") { v =>
+                                    if h.external {
+                                        v.attr("target", "_blank")
+                                        v.attr("rel", "noreferrer")
+                                    }
+                                    v.span(class: "motd-hit__lbl") { v => v.text(h.label) }
+                                    v.span(class: "motd-hit__meta") { v => v.text(h.meta) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn part() -> web.Part<State, Msg, Props> {
+    web.Part.from("sebday-launcher", init, draw, on)
+}
+
+pub fn part_with(move props: Props) -> web.Part<State, Msg, Props> {
+    web.Part.with(part(), move props)
+}
+
+fn register_islands(mut b: web.Bundle) {
+    b.add(part())
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.abi.serve(register_islands, op, h, arg, input, mut out)
+}

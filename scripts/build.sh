@@ -4,19 +4,11 @@ cd "$(dirname "$0")/.."
 
 BLOOD="${BLOOD:-$HOME/.blood/bin/blood}"
 unset BLOOD_CC
-mkdir -p .build vendor/amiblood
+mkdir -p .build
 
-# Blood path deps must live inside this checkout, so refresh copies from the
-# sibling amiblood tree when it is present. Do not write back into amiblood.
-AMIBLOOD="${AMIBLOOD:-$HOME/Projects/amiblood}"
-if [ -d "$AMIBLOOD/core" ] && [ -d "$AMIBLOOD/os" ]; then
-    rsync -a --delete "$AMIBLOOD/core/" vendor/amiblood/core/
-    rsync -a --delete "$AMIBLOOD/os/" vendor/amiblood/os/
-fi
-
-echo "Building blood-web islands (3D shed, Bloodbench amiga)..."
+echo "Building blood-web islands (Launcher, 3D shed)..."
+"$BLOOD" build sebday_launcher.bw_call -o .build/sebday-launcher.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
 "$BLOOD" build sebday_shed.bw_call -o .build/sebday-shed.wasm --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
-"$BLOOD" build sebday_amiga.bw_call -o .build/sebday-amiga.wasm --emit cdylib --target wasm32-unknown-unknown --opt 3 --lto full
 
 echo "Building blood-web SSG..."
 "$BLOOD" build ssg.main -o .build/sebday-ssg --release

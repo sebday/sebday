@@ -1,0 +1,48 @@
+namespace sebday_launcher
+
+test "MOTD homepage SSR renders fetch header, projects, and handles CLI commands" {
+    let posts: Vec<PostItem> = [
+        PostItem { title: "I love AI", url: "/2026/12/26-ai/", date: "2026-12-17", tags: "#fun", summary: "Agents and coding." },
+        PostItem { title: "Omarchy", url: "/2026/08/25-omarchy/", date: "2026-08-21", tags: "#linux", summary: "Arch desktop." },
+    ]
+    let s = init(Props { posts })
+    let v = web.View.from_core<Msg>(web.ViewCore.new_ssr(8192u64))
+    draw(s, mut v)
+    let web.View { core, routed: _ } = v
+    let html = core.into_ssr_html()
+    assert html.contains("@sebday.dev")
+    assert html.contains("./amiblood")
+    assert html.contains("https://amiblood.dev")
+    assert html.contains("./evoshell")
+    assert html.contains("./3d-shed")
+    assert html.contains("2 articles")
+
+    let cmds = web.Cmds.new<Msg>()
+    // Live math evaluation & Enter commit
+    on(mut s, .Query("640 * 256"), mut cmds)
+    on(mut s, .Key("Enter"), mut cmds)
+    assert s.out_line == "640 * 256 = 163840"
+
+    // Live autosuggest on partial prefix ("evo" -> ./evoshell -> https://evoshell.dev)
+    on(mut s, .Query("evo"), mut cmds)
+    on(mut s, .Key("Enter"), mut cmds)
+    assert cmds.host.len() == 1u64
+    assert cmds.host[0u64].url == "https://evoshell.dev"
+
+    // Live autosuggest on blog post keyword ("linux" -> Omarchy post)
+    on(mut s, .Query("linux"), mut cmds)
+    on(mut s, .Key("Enter"), mut cmds)
+    assert cmds.host.len() == 2u64
+    assert cmds.host[1u64].url == "/2026/08/25-omarchy/"
+
+    on(mut s, .Key("Escape"), mut cmds)
+    assert s.out_line == ""
+    assert s.hits.len() == 0u64
+
+    // Now-playing JSON payload parsing
+    let np_json = "{\"state\":\"playing\",\"title\":\"Future Beats Volume 1\",\"artist\":\"Doc Scott\"}"
+    on(mut s, .NowPlaying(.Ok(web.Reply { status: 200u16, body: std.bytes.of_str(np_json) })), mut cmds)
+    assert s.now_state == "playing"
+    assert s.now_artist == "Doc Scott"
+    assert s.now_title == "Future Beats Volume 1"
+}

@@ -1,0 +1,11 @@
+/// Pure Blood WebAssembly Switchblade / EvoShell Runner launcher for sebday.dev.
+Package {
+    name: "sebday_launcher"
+    entry: "sebday_launcher.bw_call"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "web" }
+    ]
+}

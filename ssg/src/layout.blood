@@ -1,8 +1,15 @@
 namespace ssg
 
+priv fn preload_font(href: str) -> web.Tag {
+    let t = web.Tag.link("preload", href)
+    let t = web.Tag.attr(move t, "as", "font")
+    let t = web.Tag.attr(move t, "type", "font/woff2")
+    web.Tag.attr(move t, "crossorigin", "")
+}
+
 pub fn font_head_tags(title: str, desc: str, canonical: str) -> Vec<web.Tag> {
     let more: Vec<web.Tag> = []
-    more.push(web.Tag.meta("color-scheme", "dark"))
+    more.push(web.Tag.meta("color-scheme", "dark light"))
     more.push(web.Tag.meta("author", SITE_AUTHOR))
     more.push(web.Tag.meta("og:site_name", "sebday.dev"))
     more.push(web.Tag.meta("og:title", title))
@@ -11,33 +18,42 @@ pub fn font_head_tags(title: str, desc: str, canonical: str) -> Vec<web.Tag> {
         more.push(web.Tag.link("canonical", canonical))
         more.push(web.Tag.meta("og:url", canonical))
     }
-    more.push(web.Tag.link("preconnect", "https://fonts.googleapis.com"))
-    let gs = web.Tag.link("preconnect", "https://fonts.gstatic.com")
-    more.push(web.Tag.attr(move gs, "crossorigin", ""))
-    more.push(web.Tag.link("stylesheet", "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Google+Sans+Code:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700;800;900&display=swap"))
+    more.push(preload_font("/fonts/orbitron.woff2"))
+    more.push(preload_font("/fonts/space-grotesk.woff2"))
+    more.push(preload_font("/fonts/google-sans-code.woff2"))
     more
 }
 
 pub fn draw_static_topbar(active: str, mut v: web.View<web.Empty>) {
     v.header(class: "top-bar") { v =>
-        v.link("/", class: "brand") { v =>
-            v.span(class: "brand-dot", decorative: true) { _ => }
-            v.text("SEBDAY.DEV")
-        }
-        v.nav(class: "top-nav", label: "Primary") { v =>
-            v.link("/", class: if active == "games" { "is-active" } else { "" }) { v => v.text("games") }
-            v.link("/3d/shed/") { v => v.text("3d shed") }
-            v.link("/posts/", class: if active == "posts" { "is-active" } else { "" }) { v => v.text("posts") }
-            v.link("/about/", class: if active == "about" { "is-active" } else { "" }) { v => v.text("about") }
-            v.link("https://github.com/sebday") { v =>
-                v.attr("target", "_blank")
-                v.attr("rel", "noreferrer")
-                v.text("gh")
+        v.div(class: "top-bar__inner") { v =>
+            v.link("/", class: "brand") { v =>
+                v.span(class: "brand-dot", decorative: true) { _ => }
+                v.text("sebday.dev")
             }
-            v.link("https://x.com/sebday_") { v =>
-                v.attr("target", "_blank")
-                v.attr("rel", "noreferrer")
-                v.text("x")
+            v.nav(class: "top-nav", label: "Primary") { v =>
+                v.link("/posts/", class: if active == "posts" { "is-active" } else { "" }) { v => v.text("Posts") }
+                v.link("/about/", class: if active == "about" { "is-active" } else { "" }) { v => v.text("About") }
+                v.link("https://amiblood.dev") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.text("AmiBlood ↗")
+                }
+                v.link("https://evoshell.dev") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.text("EvoShell ↗")
+                }
+                v.link("https://github.com/sebday") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.text("GitHub ↗")
+                }
+                v.link("https://x.com/sebday_") { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noreferrer")
+                    v.text("X")
+                }
             }
         }
     }
