@@ -148,9 +148,10 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
         g.create_frag_program(3u32, SHED_COMPOSITE_FRAG)
         // Texture 1: 256x6 NEAREST 16-bit scene primitive buffer
         g.create_texture_rgba(1u32, TEX_PRIMS_W.to_u32(), TEX_PRIMS_H.to_u32(), eng.scene.tex_rgba.view_of(), false, false)
-        // Texture 2 + FBO 1: crisp full-res HDR scene render (NEAREST for zero blur)
+        // Texture 2 + FBO 1: full-res HDR scene render (LINEAR so FXAA + bloom downsample filter smoothly;
+        // the composite still reads the centre texel with an exact texelFetch, so the image stays crisp)
         let empty: Vec<u8> = []
-        g.create_texture_rgba(2u32, VIEW_W.to_u32(), VIEW_H.to_u32(), empty.view_of(), false, false)
+        g.create_texture_rgba(2u32, VIEW_W.to_u32(), VIEW_H.to_u32(), empty.view_of(), true, false)
         g.create_fbo(1u32, 2u32)
         // Texture 4 + FBO 3: half-res separable Gaussian bloom horizontal buffer
         g.create_texture_rgba(4u32, BLOOM_W.to_u32(), BLOOM_H.to_u32(), empty.view_of(), true, false)
