@@ -8,7 +8,7 @@ pub fn render_shed_page(
     canonical: str,
 ) -> str {
     let title = "3D Office Studio — sebday.dev"
-    let desc = "Pure Blood 3D Office Studio & Workshop configurator (zero Three.js, zero user JS)."
+    let desc = "Pure Blood 3D Office Studio (zero Three.js, WebGL2 PBR raytracer)."
     let more = font_head_tags(title, desc, canonical)
     more.push(web.Tag.script(gpu_js_url, true))
     let head = web.Head {

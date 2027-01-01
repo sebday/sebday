@@ -10,18 +10,29 @@ Given an Amiga A600 at 8 by my Uncle Tim and never really stopped. Tinkering wit
 
 ## Written in Blood
 
-This repository powers **[sebday.dev](https://sebday.dev)** — built end-to-end in **Blood (`0.0.26`)** on [blood-web](https://github.com/anomalyco/blood-web) and hosted on **Cloudflare Pages**.
+This repository powers **[sebday.dev](https://sebday.dev)** — built end-to-end in **Blood (`0.0.29`)** on [blood-web](https://github.com/anomalyco/blood-web) and hosted on **Cloudflare Pages**.
 
-- **Zero `node_modules`**, zero JS build tools, and **`0 B` JS** on all 34 blog posts and static pages.
-- **Single Blood WASM shell** — SSR-hydrated interactive shell with a 3D depth posts carousel, interactive 3D studio viewer, and 3 playable Amiga WASM remakes.
+- **Zero `node_modules`**, zero JS build tools, and **`0 B` JS** on all 34 blog posts, `/posts/`, `/about/`, `/tags/`, and `/archives/`.
+- **Two pure-Blood WASM islands** — the interactive terminal homepage and the WebGL2 3D shed configurator.
+- **Native Blood SSG** (`ssg/`) — compiles Markdown posts from `content/blog/` and static pages straight into `dist/`.
 
-### Playable Blood WASM Arcade
+### What's in this repo
 
-| [**01 Skidmarks**](https://sebday.dev/skidmarks/) | [**02 Deluxe Galaga**](https://sebday.dev/galaga/) | [**03 Zeewolf**](https://sebday.dev/zeewolf/) |
-| :---: | :---: | :---: |
-| [![Skidmarks](public/images/games/skidmarks.png)](https://sebday.dev/skidmarks/) | [![Deluxe Galaga](public/images/games/galaga.png)](https://sebday.dev/galaga/) | [![Zeewolf](public/images/games/zeewolf.png)](https://sebday.dev/zeewolf/) |
-| Isometric 2.5D drift racer · `640×400` | Vertical wave shooter · `384×480` | Flat-shaded 3D heli combat · `480×300` |
+- **`launcher/`** — Pure-Blood WASM terminal / MOTD homepage for [sebday.dev](https://sebday.dev) with live `now playing` status (synced from EvoPlayer via `scripts/publish-nowplaying.mjs`), theme switcher, and an interactive `❯` prompt with live autosuggest and inline math.
+- **`shed/`** — **[sebday.dev/3d/shed](https://sebday.dev/3d/shed/)**: interactive 3D Office Studio with zero Three.js — rendered via a pure-Blood WebGL2 PBR raytracer (grounded shadows, glossy reflections, beveled geometry, live stove fire, and separable Gaussian bloom).
+- **`ssg/`** — Native Blood static site generator.
+- **`scripts/`** — Build (`build.sh`), Cloudflare Pages deploy (`deploy.sh`), asset cache-busting, and the systemd user service for live `now playing` updates.
 
-### Interactive 3D Studio
+### Companion Projects
 
-- **[sebday.dev/3d/shed](https://sebday.dev/3d/shed/)** — Pure Blood 3D Office Studio & Workshop configurator (zero Three.js, Blood WebGL2 PBR raytracer with bump-mapped brick, oak reflections, shadows, and bloom).
+- **[AmiBlood](https://amiblood.dev)** — Amiga A1200 emulator, clean-room Bloodstart ROM & Bloodbench desktop running live in WASM.
+- **[EvoShell](https://evoshell.dev)** — Arch Linux + Hyprland desktop shell, bar, TUI dashboard, audio player & runner written in Blood.
+
+---
+
+## Build & Deploy
+
+```bash
+./scripts/build.sh   # builds launcher & shed WASM islands + native SSG -> dist/
+./scripts/deploy.sh  # deploys dist/ to Cloudflare Pages
+```

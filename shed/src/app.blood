@@ -1,7 +1,9 @@
 namespace sebday_shed
 
-pub const VIEW_W: u64 = 1280u64
-pub const VIEW_H: u64 = 720u64
+pub const VIEW_W: u64 = 1600u64
+pub const VIEW_H: u64 = 900u64
+pub const BLOOM_W: u64 = 800u64
+pub const BLOOM_H: u64 = 450u64
 
 const KEY_FWD: u32 = 1u32
 const KEY_BACK: u32 = 2u32
@@ -23,7 +25,6 @@ pub struct Props {
 @derive(Eq, Show, Default, web.Wire)
 pub struct State {
     pub standalone: bool = true
-    pub layout: u8 = 0u8
     pub view_id: u8 = 0u8
     pub hide_ceil: bool = false
     pub eng_handle: u64 = 0u64
@@ -49,9 +50,9 @@ pub struct State {
 
 pub enum Msg {
     Tick
-    SetLayout(u8)
     SetView(u8)
     Zoom(f32)
+    Wheel(Result<web.Reply, web.FetchErr>)
     PtrDown(f32, f32)
     PtrMove(f32, f32)
     PtrUp
@@ -82,26 +83,18 @@ fn look_from(mut s: State, cam: Vec3, tgt: Vec3, instant: bool) {
 fn apply_view(mut s: State, vid: u8, instant: bool) {
     s.view_id = vid
     if vid == 0u8 {
-        // Default Kitchen cutaway hero view
         look_from(mut s, v3(-0.66f32, 1.67f32, 0.06f32), v3(2.09f32, 0.69f32, -2.15f32), instant)
         s.hide_ceil = false
     } else if vid == 1u8 {
-        // Desk alcove / RC bench
         look_from(mut s, v3(1.62f32, 1.44f32, -2.28f32), v3(2.78f32, 1.10f32, -4.05f32), instant)
         s.hide_ceil = false
     } else if vid == 2u8 {
-        // From desk looking back
         look_from(mut s, v3(2.42f32, 1.46f32, -3.55f32), v3(1.15f32, 0.92f32, -1.05f32), instant)
         s.hide_ceil = false
     } else if vid == 3u8 {
-        if s.layout == 1u8 {
-            look_from(mut s, v3(0.78f32, 1.38f32, -1.25f32), v3(2.45f32, 1.24f32, -1.10f32), instant)
-        } else {
-            look_from(mut s, v3(1.88f32, 0.78f32, -0.45f32), v3(0.85f32, 1.15f32, -2.10f32), instant)
-        }
+        look_from(mut s, v3(1.88f32, 0.78f32, -0.45f32), v3(0.85f32, 1.15f32, -2.10f32), instant)
         s.hide_ceil = false
     } else {
-        // Top cutaway view (ceiling hidden)
         s.g_tx = 1.55f32
         s.g_ty = 0.20f32
         s.g_tz = -2.20f32
@@ -123,7 +116,7 @@ fn apply_view(mut s: State, vid: u8, instant: bool) {
 fn ensure_engine(mut s: State) {
     if s.eng_handle == 0u64 {
         let eng = ShedEngine {
-            scene: build_gpu_scene(s.layout),
+            scene: build_gpu_scene(),
         }
         s.eng_handle = match std.hot.try_box_new(move eng) {
             .Ok(h) => h,
@@ -136,11 +129,6 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
     ensure_engine(mut s)
     if s.eng_handle == 0u64 { return }
     let .Some(eng) = std.hot.try_box_take<ShedEngine>(s.eng_handle) else { return }
-
-    let layout_changed = eng.scene.layout != s.layout
-    if layout_changed {
-        eng.scene = build_gpu_scene(s.layout)
-    }
 
     let sin_phi = std.f32.sin(s.phi)
     let cam_pos = v3(
@@ -156,18 +144,20 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
         s.gpu_inited = true
         g.resize(VIEW_W.to_f32(), VIEW_H.to_f32(), 1.0f32)
         g.create_frag_program(1u32, SHED_RAY_FRAG)
-        g.create_frag_program(2u32, SHED_BLOOM_FRAG)
+        g.create_frag_program(2u32, SHED_BLOOM_H_FRAG)
+        g.create_frag_program(3u32, SHED_COMPOSITE_FRAG)
         // Texture 1: 256x6 NEAREST 16-bit scene primitive buffer
         g.create_texture_rgba(1u32, TEX_PRIMS_W.to_u32(), TEX_PRIMS_H.to_u32(), eng.scene.tex_rgba.view_of(), false, false)
-        // Texture 2 + FBO 1: 1600x900 LINEAR offscreen render target for bloom pass
+        // Texture 2 + FBO 1: crisp full-res HDR scene render (NEAREST for zero blur)
         let empty: Vec<u8> = []
-        g.create_texture_rgba(2u32, VIEW_W.to_u32(), VIEW_H.to_u32(), empty.view_of(), true, false)
+        g.create_texture_rgba(2u32, VIEW_W.to_u32(), VIEW_H.to_u32(), empty.view_of(), false, false)
         g.create_fbo(1u32, 2u32)
-    } else if layout_changed {
-        g.update_texture_rgba(1u32, TEX_PRIMS_W.to_u32(), TEX_PRIMS_H.to_u32(), eng.scene.tex_rgba.view_of())
+        // Texture 4 + FBO 3: half-res separable Gaussian bloom horizontal buffer
+        g.create_texture_rgba(4u32, BLOOM_W.to_u32(), BLOOM_H.to_u32(), empty.view_of(), true, false)
+        g.create_fbo(3u32, 4u32)
     }
 
-    // Pass 1: WebGL2 PBR Raytracer -> FBO 1
+    // Pass 1: Crisp Deterministic WebGL2 PBR Raytracer -> FBO 1
     g.bind_fbo(1u32)
     g.viewport(0u32, 0u32, VIEW_W.to_u32(), VIEW_H.to_u32())
     g.use_program(1u32)
@@ -176,10 +166,10 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_3f("u_cam_fwd", cam.fwd.x, cam.fwd.y, cam.fwd.z)
     g.uniform_3f("u_cam_right", cam.right.x, cam.right.y, cam.right.z)
     g.uniform_3f("u_cam_up", cam.up.x, cam.up.y, cam.up.z)
+    g.uniform_2f("u_res", VIEW_W.to_f32(), VIEW_H.to_f32())
     g.uniform_1f("u_aspect", VIEW_W.to_f32() / VIEW_H.to_f32())
     g.uniform_1f("u_time", time)
     g.uniform_1i("u_hide_mask", compute_hide_mask(cam.pos, s.hide_ceil))
-    g.uniform_1f("u_layout", s.layout.to_f32())
     g.uniform_4fv("u_cmin", eng.scene.cmin.view_of())
     g.uniform_4fv("u_cmax", eng.scene.cmax.view_of())
     g.uniform_4fv("u_strips_xz", eng.scene.strips_xz.view_of())
@@ -187,12 +177,21 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
     g.uniform_1i("u_strip_count", eng.scene.strip_count.to_i32())
     g.draw_fullscreen()
 
-    // Pass 2: Soft warm bloom composite -> Screen FBO 0
+    // Pass 2: HDR Bright-Pass + Wide Horizontal Gaussian Blur -> Half-Res FBO 3
+    g.bind_fbo(3u32)
+    g.viewport(0u32, 0u32, BLOOM_W.to_u32(), BLOOM_H.to_u32())
+    g.use_program(2u32)
+    g.bind_texture(0u32, 2u32, "u_accum_tex")
+    g.uniform_2f("u_inv_res", 1.0f32 / BLOOM_W.to_f32(), 1.0f32 / BLOOM_H.to_f32())
+    g.draw_fullscreen()
+
+    // Pass 3: Wide Vertical Gaussian Blur + ACES Filmic Composite -> Screen FBO 0
     g.bind_fbo(0u32)
     g.viewport(0u32, 0u32, VIEW_W.to_u32(), VIEW_H.to_u32())
-    g.use_program(2u32)
-    g.bind_texture(0u32, 2u32, "u_tex")
-    g.uniform_2f("u_inv_res", 1.0f32 / VIEW_W.to_f32(), 1.0f32 / VIEW_H.to_f32())
+    g.use_program(3u32)
+    g.bind_texture(0u32, 2u32, "u_accum_tex")
+    g.bind_texture(1u32, 4u32, "u_bloom_tex")
+    g.uniform_2f("u_inv_bloom_res", 1.0f32 / BLOOM_W.to_f32(), 1.0f32 / BLOOM_H.to_f32())
     g.draw_fullscreen()
 
     cmds.gpu("#shed-cv", g.to_vec())
@@ -203,7 +202,6 @@ fn render_and_present(mut s: State, mut cmds: web.Cmds<Msg>) {
 pub fn init(move p: Props) -> State {
     let s = State {
         standalone: p.standalone,
-        layout: 0u8,
         view_id: 0u8,
         hide_ceil: false,
         eng_handle: 0u64,
@@ -253,16 +251,30 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
 
             render_and_present(mut s, mut cmds)
         },
-        .SetLayout(lay) => {
-            s.layout = if lay > 1u8 { 0u8 } else { lay }
-            render_and_present(mut s, mut cmds)
-        },
         .SetView(vid) => {
             apply_view(mut s, vid, false)
             render_and_present(mut s, mut cmds)
         },
         .Zoom(delta) => {
             s.g_radius = clamp_f32(s.g_radius + delta, 0.75f32, 8.5f32)
+        },
+        .Wheel(res) => {
+            match move res {
+                .Ok(rep) => {
+                    if rep.body.len() > 0u64 {
+                        let dir: f32 = if rep.body[0u64] == 1u8 { 1.0f32 } else { -1.0f32 }
+                        let sin_phi = std.f32.sin(s.phi)
+                        let fx = -sin_phi * std.f32.sin(s.theta)
+                        let fy = -std.f32.cos(s.phi)
+                        let fz = -sin_phi * std.f32.cos(s.theta)
+                        let step = 0.36f32 * dir
+                        s.g_tx += fx * step
+                        s.g_ty = clamp_f32(s.g_ty + fy * step, -0.4f32, 3.5f32)
+                        s.g_tz += fz * step
+                    }
+                },
+                .Err(_) => {},
+            }
         },
         .PtrDown(x, y) => {
             s.dragging = true
@@ -313,13 +325,8 @@ fn is_camera_moving(s: State) -> bool {
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
     let tk_key = if (s.tick & 1u64) == 0u64 { "sh0" } else { "sh1" }
-    let moving = is_camera_moving(s)
-    if moving {
-        v.after(tk_key, std.time.millis(33i64), .Tick)
-    } else if s.layout == 0u8 {
-        // Gentle wood-stove fire flicker when camera is settled (low GPU load)
-        v.after(tk_key, std.time.millis(140i64), .Tick)
-    }
+    let delay = if is_camera_moving(s) { 33i64 } else { 55i64 }
+    v.after(tk_key, std.time.millis(delay), .Tick)
 
     bind_shed_key("su", "ArrowUp", KEY_FWD, mut v)
     bind_shed_key("sd", "ArrowDown", KEY_BACK, mut v)
@@ -331,10 +338,12 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
     bind_shed_key("ss", "s", KEY_DOWN, mut v)
     v.on_shortcut("sz-in", "=", web.ShortcutOptions { prevent: true }) { move _ => .Zoom(-0.45f32) }
     v.on_shortcut("sz-out", "-", web.ShortcutOptions { prevent: true }) { move _ => .Zoom(0.45f32) }
+    v.on_fetch("wheel") { move res => .Wheel(move res) }
 
     let shell_cls = if s.standalone { "shed-shell is-standalone" } else { "shed-shell" }
     v.div(class: shell_cls) { v =>
         v.div(class: "shed-vp") { v =>
+            v.attr("data-bw-drop", "1")
             v.on(web.POINTER_DOWN) { ev => .Some(.PtrDown(ev.x, ev.y)) }
             v.on(web.POINTER_MOVE) { ev => .Some(.PtrMove(ev.x, ev.y)) }
             v.on(web.POINTER_UP) { _ => .Some(.PtrUp) }
@@ -347,14 +356,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
 
         v.div(class: "shed-panel") { v =>
             v.div(class: "stage-ft__left") { v =>
-                v.div(class: "stage-ft__btns") { v =>
-                    let l0 = if s.layout == 0u8 { "act-btn is-active" } else { "act-btn" }
-                    let l1 = if s.layout == 1u8 { "act-btn is-active" } else { "act-btn" }
-                    v.button("cfg-0", "Office Studio", .SetLayout(0u8), class: l0)
-                    v.button("cfg-1", "Workshop", .SetLayout(1u8), class: l1)
-                }
-                v.span(class: "stage-ft__sep", decorative: true) { _ => }
-                v.span(class: "stage-ft__keys") { v => v.text("drag orbit · arrows/wasd move · ± zoom · Blood WebGL2 PBR") }
+                v.span(class: "stage-ft__keys") { v => v.text("drag orbit · wheel/wasd move · ± zoom · Blood WebGL2 PBR Raytracer") }
             }
 
             v.div(class: "stage-ft__btns") { v =>
@@ -364,9 +366,9 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 let v3 = if s.view_id == 3u8 { "act-btn is-active" } else { "act-btn" }
                 let v4 = if s.view_id == 4u8 { "act-btn is-active" } else { "act-btn" }
                 v.button("vw-0", "Kitchen", .SetView(0u8), class: v0)
-                v.button("vw-1", if s.layout == 1u8 { "RC Bench" } else { "Desk alcove" }, .SetView(1u8), class: v1)
-                v.button("vw-2", if s.layout == 1u8 { "From alcove" } else { "Desk" }, .SetView(2u8), class: v2)
-                v.button("vw-3", if s.layout == 1u8 { "Workbench" } else { "Daybed" }, .SetView(3u8), class: v3)
+                v.button("vw-1", "Desk alcove", .SetView(1u8), class: v1)
+                v.button("vw-2", "Desk", .SetView(2u8), class: v2)
+                v.button("vw-3", "Daybed", .SetView(3u8), class: v3)
                 v.button("vw-4", "Top", .SetView(4u8), class: v4)
                 v.span(class: "stage-ft__sep", decorative: true) { _ => }
                 v.button("zm-out", "−", .Zoom(0.45f32), class: "act-btn", label: "Zoom out")
@@ -402,26 +404,19 @@ pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
     web.abi.serve(register_islands, op, h, arg, input, mut out)
 }
 
-test "pure blood WebGL2 PBR shed builds packed GPU scenes for both configs" {
-    let s0 = build_gpu_scene(0u8)
-    let s1 = build_gpu_scene(1u8)
+test "pure blood WebGL2 PBR shed builds packed GPU scene" {
+    let s0 = build_gpu_scene()
     assert s0.prim_count > 60u32
     assert s0.strip_count == 7u32
     assert s0.tex_rgba.len() == TEX_PRIMS_W * TEX_PRIMS_H * 4u64
     assert s0.cmin.len() == MAX_CLUSTERS * 4u64
-    assert s1.prim_count > 30u32
-    assert s1.strip_count == 2u32
-    // Inside room: nothing hidden
     assert compute_hide_mask(v3(0.24f32, 1.48f32, -0.48f32), false) == 0i32
-    // Outside right wall: right + angled wall-mounted items culled
     let m_right = compute_hide_mask(v3(3.4f32, 1.4f32, -1.2f32), false)
     assert (m_right & 8i32) != 0i32
     assert (m_right & 16i32) != 0i32
     assert (m_right & 32i32) == 0i32
-    // Outside left wall: left wall-mounted items culled
     let m_left = compute_hide_mask(v3(-0.8f32, 1.4f32, -1.5f32), false)
     assert (m_left & 32i32) != 0i32
     assert (m_left & 8i32) == 0i32
-    // Top cutaway: ceiling hidden, walls kept visible
     assert compute_hide_mask(v3(1.55f32, 6.1f32, -1.24f32), true) == 2i32
 }

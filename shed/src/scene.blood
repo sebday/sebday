@@ -26,8 +26,6 @@ pub const MAT_FIREBOX: u8 = 9u8
 pub const MAT_RACK: u8 = 10u8
 pub const MAT_SPEAKER: u8 = 11u8
 pub const MAT_FABRIC: u8 = 12u8
-pub const MAT_CHEST: u8 = 13u8
-pub const MAT_PEGBOARD: u8 = 14u8
 
 // Primitive flags (bit 0 = emissive, bit 1 = ceiling, bit 2 = no-shadow, bits 3..7 = wall-mounted cutaway groups)
 pub const PFLAG_EMISSIVE: u8 = 1u8
@@ -121,7 +119,6 @@ pub struct ShelfStrip {
 }
 
 pub struct GpuScene {
-    pub layout: u8,
     pub prim_count: u32,
     pub tex_rgba: Vec<u8>,
     pub cmin: Vec<f32>,
@@ -307,7 +304,7 @@ fn add_tower_speaker(mut prims: Vec<Prim>, x: f32, y_floor: f32, rot: f32, with_
     }
 }
 
-pub fn build_gpu_scene(layout: u8) -> GpuScene {
+pub fn build_gpu_scene() -> GpuScene {
     let raw: Vec<Prim> = Vec.with_capacity<Prim>(160u64)
     let strips: Vec<ShelfStrip> = []
 
@@ -330,9 +327,8 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
     // Shared vertical-column radiator on left wall
     add_radiator(mut raw, 0.105f32, 1.989f32, 0.373f32, HALF_PI, PFLAG_WALL_LEFT)
 
-    if layout == 0u8 {
-        // ======================= OFFICE STUDIO =======================
-        let arot: f32 = -0.414f32
+    // ======================= OFFICE STUDIO =======================
+    let arot: f32 = -0.414f32
 
         // --- CLUSTER 1: DESK ALCOVE ---
         // Honey oak desk + steel box legs + dark matte desk mat + mechanical keyboard + PC tower
@@ -460,45 +456,6 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
         // --- CLUSTER 7: FLOORSTANDING TOWER SPEAKERS ---
         add_tower_speaker(mut raw, 0.407f32, 1.417f32, 2.365f32, false)
         add_tower_speaker(mut raw, 2.363f32, 0.840f32, 3.057f32, true)
-    } else {
-        // ======================= PURE WORKSHOP =======================
-        let arot: f32 = -0.414f32
-
-        // --- CLUSTER 1: ALCOVE RC & WERA PRECISION BENCH ---
-        push_box(mut raw, 1u8, 2.755f32, 0.88f32, -3.944f32, 1.16f32, 0.05f32, 0.66f32, arot, 0.72f32, 0.52f32, 0.34f32, 0.40f32, 0.0f32, MAT_OAK, 0u8)
-        push_box(mut raw, 1u8, 2.755f32, 0.44f32, -3.944f32, 1.06f32, 0.84f32, 0.56f32, arot, 0.13f32, 0.14f32, 0.17f32, 0.50f32, 0.40f32, MAT_SOLID, 0u8)
-        // Ken Block RC car + stool
-        push_box(mut raw, 1u8, 2.74f32, 0.96f32, -3.93f32, 0.36f32, 0.09f32, 0.18f32, arot + 0.15f32, 0.09f32, 0.10f32, 0.12f32, 0.25f32, 0.30f32, MAT_SOLID, 0u8)
-        push_box(mut raw, 1u8, 2.74f32, 1.02f32, -3.93f32, 0.18f32, 0.05f32, 0.15f32, arot + 0.15f32, 0.14f32, 0.16f32, 0.20f32, 0.15f32, 0.20f32, MAT_SOLID, 0u8)
-        push_cyl(mut raw, 1u8, 2.40f32, 0.62f32, -3.16f32, 0.17f32, 0.055f32, 0.13f32, 0.14f32, 0.16f32, 0.55f32, 0.1f32, MAT_SOLID, 0u8)
-        push_cyl(mut raw, 1u8, 2.40f32, 0.30f32, -3.16f32, 0.032f32, 0.58f32, 0.24f32, 0.26f32, 0.29f32, 0.25f32, 0.85f32, MAT_SOLID, 0u8)
-        push_cyl(mut raw, 1u8, 2.40f32, 0.03f32, -3.16f32, 0.19f32, 0.03f32, 0.16f32, 0.17f32, 0.20f32, 0.35f32, 0.70f32, MAT_SOLID, 0u8)
-
-        add_shelf_with_led(mut raw, mut strips, 1u8, 2.860f32, 4.185f32, 1.66f32, 1.10f32, 0.22f32, arot, PFLAG_WALL_ALCOVE)
-        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.66f32, arot, -0.26f32, 0.11f32, 0.01f32, 0.26f32, 0.18f32, 0.08f32, 0.10f32, 0.66f32, 0.28f32, 0.42f32, 0.1f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
-        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.66f32, arot,  0.28f32, 0.08f32, 0.01f32, 0.22f32, 0.12f32, 0.14f32, 0.76f32, 0.10f32, 0.13f32, 0.35f32, 0.2f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
-        add_shelf_with_led(mut raw, mut strips, 1u8, 2.860f32, 4.185f32, 1.94f32, 1.10f32, 0.22f32, arot, PFLAG_WALL_ALCOVE)
-        add_shelf_prop(mut raw, 1u8, 2.860f32, 4.185f32, 1.94f32, arot,  0.18f32, 0.08f32, 0.01f32, 0.28f32, 0.12f32, 0.16f32, 0.76f32, 0.10f32, 0.13f32, 0.35f32, 0.2f32, MAT_SOLID, PFLAG_WALL_ALCOVE)
-
-        // --- CLUSTER 2: MAIN WORKBENCH + RED TOOL CHEST + VICE + PARTS WALL ---
-        push_box(mut raw, 2u8, 2.21f32, 0.88f32, -1.10f32, 0.67f32, 0.055f32, 1.88f32, 0.0f32, 0.74f32, 0.53f32, 0.34f32, 0.38f32, 0.0f32, MAT_OAK, 0u8)
-        push_box(mut raw, 2u8, 2.21f32, 0.44f32, -1.10f32, 0.60f32, 0.82f32, 1.78f32, 0.0f32, 0.13f32, 0.14f32, 0.17f32, 0.48f32, 0.45f32, MAT_SOLID, 0u8)
-        // Red glossy steel mechanic tool chest with chrome drawer handles (MAT_CHEST facing -X)
-        push_box(mut raw, 2u8, 2.26f32, 1.08f32, -1.62f32, 0.52f32, 0.35f32, 0.34f32, -HALF_PI, 0.76f32, 0.10f32, 0.13f32, 0.26f32, 0.45f32, MAT_CHEST, 0u8)
-        // Blue cast-iron bench vice
-        push_box(mut raw, 2u8, 1.98f32, 0.98f32, -0.45f32, 0.18f32, 0.16f32, 0.22f32, 0.0f32, 0.18f32, 0.30f32, 0.52f32, 0.38f32, 0.65f32, MAT_SOLID, 0u8)
-        // Red parts drawer organizer on right wall
-        push_box(mut raw, 2u8, 2.52f32, 1.48f32, -1.10f32, 1.32f32, 0.68f32, 0.14f32, -HALF_PI, 0.72f32, 0.11f32, 0.14f32, 0.35f32, 0.35f32, MAT_CHEST, PFLAG_WALL_RIGHT)
-
-        // --- CLUSTER 5: LEFT WALL PEGBOARD & SKATEBOARD ---
-        push_box(mut raw, 5u8, 0.07f32, 1.44f32, -1.64f32, 1.28f32, 0.72f32, 0.03f32, HALF_PI, 0.14f32, 0.16f32, 0.19f32, 0.42f32, 0.50f32, MAT_PEGBOARD, PFLAG_WALL_LEFT)
-        push_box(mut raw, 5u8, 0.08f32, 1.42f32, -2.52f32, 0.20f32, 0.78f32, 0.022f32, HALF_PI, 0.84f32, 0.22f32, 0.48f32, 0.32f32, 0.05f32, MAT_SOLID, PFLAG_WALL_LEFT)
-
-        // --- CLUSTER 6: MILWAUKEE PACKOUT STACKS ---
-        push_box(mut raw, 6u8, 1.44f32, 0.42f32, -3.02f32, 0.54f32, 0.82f32, 0.40f32, 0.08f32, 0.76f32, 0.10f32, 0.13f32, 0.34f32, 0.20f32, MAT_CHEST, 0u8)
-        push_box(mut raw, 6u8, 1.44f32, 0.86f32, -3.02f32, 0.52f32, 0.07f32, 0.38f32, 0.08f32, 0.10f32, 0.11f32, 0.13f32, 0.42f32, 0.15f32, MAT_SOLID, 0u8)
-        push_box(mut raw, 6u8, 2.94f32, 0.32f32, -2.96f32, 0.48f32, 0.62f32, 0.38f32, -1.98f32, 0.76f32, 0.10f32, 0.13f32, 0.34f32, 0.20f32, MAT_CHEST, 0u8)
-    }
 
     // Sort primitives by cluster 0..7 and build exact cluster AABBs for fast GPU BVH culling!
     let sorted: Vec<Prim> = Vec.with_capacity<Prim>(raw.len())
@@ -624,7 +581,6 @@ pub fn build_gpu_scene(layout: u8) -> GpuScene {
     }
 
     GpuScene {
-        layout,
         prim_count: n.to_u32(),
         tex_rgba: move tex_rgba,
         cmin: move cmin,
