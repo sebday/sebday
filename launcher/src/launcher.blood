@@ -259,7 +259,20 @@ priv fn suggest_for(s: State) -> Vec<HitLink> {
     }
     for i in 0u64..s.posts.len() {
         let p = s.posts[i]
-        if contains_ci(p.title, trimmed) || contains_ci(p.tags, trimmed) || contains_ci(p.summary, trimmed) {
+        if contains_ci(p.title, trimmed) {
+            if out.len() < 6u64 {
+                out.push(HitLink {
+                    label: p.title.clone(),
+                    meta: p.date.clone(),
+                    url: p.url.clone(),
+                    external: false,
+                })
+            }
+        }
+    }
+    for i in 0u64..s.posts.len() {
+        let p = s.posts[i]
+        if !contains_ci(p.title, trimmed) && (contains_ci(p.tags, trimmed) || contains_ci(p.summary, trimmed)) {
             if out.len() < 6u64 {
                 out.push(HitLink {
                     label: p.title.clone(),
@@ -641,8 +654,8 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                                 let h = sug[i]
                                 let is_sel = s.sel.to_u64() == i
                                 let hcls = if is_sel { "motd-hit is-sel" } else { "motd-hit" }
-                                let hkey = "sg-${i}"
                                 if h.url.len() > 0u64 {
+                                    let hkey = "sga-${h.url}"
                                     v.link(h.url, key: hkey, class: hcls) { v =>
                                         if h.external {
                                             v.attr("target", "_blank")
@@ -652,6 +665,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                                         v.span(class: "motd-hit__meta") { v => v.text(h.meta) }
                                     }
                                 } else {
+                                    let hkey = "sgb-${h.label}"
                                     v.el("button", key: hkey, class: hcls) { v =>
                                         v.attr("type", "button")
                                         v.on_click(.PickSuggest(i.to_u8()))

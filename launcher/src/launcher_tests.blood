@@ -4,6 +4,8 @@ test "MOTD homepage SSR renders fetch header, projects, and handles CLI commands
     let posts: Vec<PostItem> = [
         PostItem { title: "I love AI", url: "/2026/12/26-ai/", date: "2026-12-17", tags: "#fun", summary: "Agents and coding." },
         PostItem { title: "Omarchy", url: "/2026/08/25-omarchy/", date: "2026-08-21", tags: "#linux", summary: "Arch desktop." },
+        PostItem { title: "Fun TUI tools", url: "/2026/01/01-fun-tui-tools/", date: "2026-01-01", tags: "#linux", summary: "A git client." },
+        PostItem { title: "Create a Git Submodule", url: "/2022/06/23-git-submodule/", date: "2022-06-23", tags: "#devops", summary: "Repo submodules." },
     ]
     let s = init(Props { posts })
     let v = web.View.from_core<Msg>(web.ViewCore.new_ssr(8192u64))
@@ -15,7 +17,7 @@ test "MOTD homepage SSR renders fetch header, projects, and handles CLI commands
     assert html.contains("https://amiblood.dev")
     assert html.contains("./evoshell")
     assert html.contains("./3d-shed")
-    assert html.contains("2 articles")
+    assert html.contains("4 articles")
     assert html.contains("motd-caret")
     assert !html.contains("motd-theme-btn")
 
@@ -36,6 +38,14 @@ test "MOTD homepage SSR renders fetch header, projects, and handles CLI commands
     on(mut s, .Key("Enter"), mut cmds)
     assert cmds.host.len() == 2u64
     assert cmds.host[1u64].url == "/2026/08/25-omarchy/"
+
+    // ArrowDown selection on "git": [github, Create a Git Submodule (title match), Fun TUI tools (summary match)]
+    on(mut s, .Query("git"), mut cmds)
+    on(mut s, .Key("ArrowDown"), mut cmds)
+    on(mut s, .Key("Enter"), mut cmds)
+    assert cmds.host.len() == 3u64
+    assert cmds.host[2u64].url == "/2022/06/23-git-submodule/"
+    assert s.out_line == "opening Create a Git Submodule…"
 
     on(mut s, .Key("Escape"), mut cmds)
     assert s.out_line == ""
