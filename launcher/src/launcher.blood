@@ -604,22 +604,26 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             // 3. Interactive CLI prompt with live autosuggest (no placeholder text)
             let sug = suggest_for(s)
             let (has_math, math_ans) = eval_math(s.query)
-            v.div(class: "motd-prompt") { v =>
+            v.label(class: "motd-prompt") { v =>
                 v.span(class: "motd-ps1", decorative: true) { v => v.text("❯") }
-                v.el("input", key: "motd-in", class: "motd-input", label: "Run a command or search posts") { v =>
-                    v.attr("type", "text")
-                    v.attr("autocomplete", "off")
-                    v.attr("spellcheck", "false")
-                    v.attr("autofocus", "")
-                    v.value(s.query)
-                    v.on(web.INPUT, web.Listen {}) { ev => .Some(.Query(ev.value.clone())) }
-                    v.on(web.KEY_DOWN, web.Listen {}) { ev =>
-                        if ev.key == "Enter" || ev.key == "Escape" || ev.key == "ArrowDown" || ev.key == "ArrowUp" || ev.key == "Tab" {
-                            .Some(.Key(ev.key.clone()))
-                        } else {
-                            .None
+                v.span(class: "motd-input-wrap") { v =>
+                    v.el("input", key: "motd-in", class: "motd-input", label: "Run a command or search posts") { v =>
+                        v.attr("type", "text")
+                        v.attr("placeholder", " ")
+                        v.attr("autocomplete", "off")
+                        v.attr("spellcheck", "false")
+                        v.attr("autofocus", "")
+                        v.value(s.query)
+                        v.on(web.INPUT, web.Listen {}) { ev => .Some(.Query(ev.value.clone())) }
+                        v.on(web.KEY_DOWN, web.Listen {}) { ev =>
+                            if ev.key == "Enter" || ev.key == "Escape" || ev.key == "ArrowDown" || ev.key == "ArrowUp" || ev.key == "Tab" {
+                                .Some(.Key(ev.key.clone()))
+                            } else {
+                                .None
+                            }
                         }
                     }
+                    v.span(class: "motd-caret", decorative: true) { _ => }
                 }
             }
 

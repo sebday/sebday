@@ -1447,6 +1447,7 @@ h2.page-title {
   border-radius: 10px;
   background: var(--m-surface);
   border: 1px solid var(--m-border-sub);
+  cursor: text;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 .motd-prompt:focus-within {
@@ -1462,8 +1463,17 @@ h2.page-title {
   user-select: none;
 }
 
+.motd-input-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
 .motd-input {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   border: 0;
   outline: none;
@@ -1475,7 +1485,37 @@ h2.page-title {
   caret-color: var(--m-accent-hi);
 }
 .motd-input::placeholder {
-  color: var(--m-faint);
+  color: transparent;
+}
+
+@keyframes motd-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.motd-caret {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 2px;
+  height: 1.15em;
+  border-radius: 1px;
+  background: var(--m-accent-hi);
+  transform: translateY(-50%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.motd-prompt:not(:focus-within) .motd-input:placeholder-shown + .motd-caret {
+  opacity: 1;
+  animation: motd-blink 1.05s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motd-prompt:not(:focus-within) .motd-input:placeholder-shown + .motd-caret {
+    animation: none;
+    opacity: 0.85;
+  }
 }
 
 .motd-out {

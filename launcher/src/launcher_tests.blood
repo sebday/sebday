@@ -16,6 +16,7 @@ test "MOTD homepage SSR renders fetch header, projects, and handles CLI commands
     assert html.contains("./evoshell")
     assert html.contains("./3d-shed")
     assert html.contains("2 articles")
+    assert html.contains("motd-caret")
     assert !html.contains("motd-theme-btn")
 
     let cmds = web.Cmds.new<Msg>()
