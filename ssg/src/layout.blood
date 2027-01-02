@@ -1,5 +1,30 @@
 namespace ssg
 
+priv struct ThemeOption {
+    slug: str
+    label: str
+}
+
+priv fn evo_themes() -> [ThemeOption; 10] {
+    [
+        ThemeOption { slug: "blood", label: "Blood" },
+        ThemeOption { slug: "catppuccin", label: "Catppuccin" },
+        ThemeOption { slug: "darkula", label: "Darkula" },
+        ThemeOption { slug: "everforest", label: "Everforest" },
+        ThemeOption { slug: "gruvbox", label: "Gruvbox" },
+        ThemeOption { slug: "lumon", label: "Lumon" },
+        ThemeOption { slug: "matte-black", label: "Matte Black" },
+        ThemeOption { slug: "nord", label: "Nord" },
+        ThemeOption { slug: "osaka-jade", label: "Osaka Jade" },
+        ThemeOption { slug: "rose-pink", label: "Rose Pink" },
+    ]
+}
+
+priv fn theme_init_script() -> web.Tag {
+    let body = "(function(){var K=\"evoshell-theme\",B={blood:\"#0b0708\",catppuccin:\"#1e1e2e\",darkula:\"#0a0e19\",everforest:\"#2d353b\",gruvbox:\"#282828\",lumon:\"#16242d\",\"matte-black\":\"#121212\",nord:\"#2e3440\",\"osaka-jade\":\"#111c18\",\"rose-pink\":\"#fdf5f7\"},mq=window.matchMedia?window.matchMedia(\"(prefers-color-scheme: light)\"):null;function saved(){try{var s=localStorage.getItem(K);return s&&B[s]?s:\"\"}catch(e){return\"\"}}function def(){return mq&&mq.matches?\"rose-pink\":\"blood\"}function sync(t){var bs=document.querySelectorAll(\"[data-evo-theme]\");for(var i=0;i<bs.length;i++)bs[i].setAttribute(\"aria-pressed\",bs[i].getAttribute(\"data-evo-theme\")===t?\"true\":\"false\")}function apply(t,save){if(!B[t])t=def();document.documentElement.setAttribute(\"data-theme\",t);var m=document.querySelector('meta[name=\"theme-color\"]');if(m)m.setAttribute(\"content\",B[t]);if(save)try{localStorage.setItem(K,t)}catch(e){}sync(t)}apply(saved()||def(),false);document.addEventListener(\"DOMContentLoaded\",function(){sync(document.documentElement.getAttribute(\"data-theme\")||def())});document.addEventListener(\"click\",function(e){var b=e.target&&e.target.closest?e.target.closest(\"[data-evo-theme]\"):null;if(b)apply(b.getAttribute(\"data-evo-theme\"),true)});document.addEventListener(\"keydown\",function(e){var b=e.target&&e.target.closest?e.target.closest(\"[data-evo-theme]\"):null;if(!b||(e.key!==\"ArrowLeft\"&&e.key!==\"ArrowRight\"))return;var bs=[].slice.call(document.querySelectorAll(\"[data-evo-theme]\")),i=bs.indexOf(b);if(i<0)return;e.preventDefault();var n=bs[(i+(e.key===\"ArrowRight\"?1:-1)+bs.length)%bs.length];n.focus();apply(n.getAttribute(\"data-evo-theme\"),true)});if(mq&&mq.addEventListener)mq.addEventListener(\"change\",function(){if(!saved())apply(def(),false)});window.addEventListener(\"storage\",function(e){if(e.key===K)apply(saved()||def(),false)})})();"
+    web.Tag { kind: "script", attrs: [], body }
+}
+
 priv fn preload_font(href: str) -> web.Tag {
     let t = web.Tag.link("preload", href)
     let t = web.Tag.attr(move t, "as", "font")
@@ -21,7 +46,24 @@ pub fn font_head_tags(title: str, desc: str, canonical: str) -> Vec<web.Tag> {
     more.push(preload_font("/fonts/orbitron.woff2"))
     more.push(preload_font("/fonts/space-grotesk.woff2"))
     more.push(preload_font("/fonts/google-sans-code.woff2"))
+    more.push(theme_init_script())
     more
+}
+
+pub fn draw_theme_dock(mut v: web.View<web.Empty>) {
+    let themes = evo_themes()
+    v.footer(class: "theme-dock", label: "Theme switcher") { v =>
+        v.div(class: "theme-dots", role: "group", label: "EvoShell themes") { v =>
+            for i in 0u64..themes.len() {
+                let t = themes[i]
+                v.el("button", class: "theme-dot", label: t.label, title: t.label) { v =>
+                    v.attr("type", "button")
+                    v.attr("data-evo-theme", t.slug)
+                    v.attr("aria-pressed", "false")
+                }
+            }
+        }
+    }
 }
 
 pub fn draw_static_topbar(active: str, mut v: web.View<web.Empty>) {

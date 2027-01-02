@@ -33,8 +33,6 @@ pub struct State {
     pub out_line: str = ""
     pub hits: Vec<HitLink> = []
     pub sel: u8 = 0u8
-    pub theme_mode: u8 = 0u8 // 0 = auto (OS media query), 1 = light, 2 = dark
-    pub sys_dark: bool = true
     pub now_seq: u32 = 0u32
     pub now_state: str = ""
     pub now_artist: str = ""
@@ -45,10 +43,8 @@ pub enum Msg {
     Query(str)
     Key(str)
     PickSuggest(u8)
-    ToggleTheme
     PollNow
     NowPlaying(Result<web.Reply, web.FetchErr>)
-    SysTheme(Result<web.Reply, web.FetchErr>)
 }
 
 // ── Inline math evaluator ────────────────────────────────────────────────────
@@ -210,8 +206,6 @@ pub fn init(move p: Props) -> State {
         out_line: "",
         hits: [],
         sel: 0u8,
-        theme_mode: 0u8,
-        sys_dark: true,
         now_seq: 0u32,
         now_state: "",
         now_artist: "",
@@ -245,7 +239,7 @@ priv fn suggest_for(s: State) -> Vec<HitLink> {
         HitLink { label: "tags", meta: "topics", url: "/tags/", external: false },
         HitLink { label: "github", meta: "github.com/sebday ↗", url: "https://github.com/sebday", external: true },
         HitLink { label: "x", meta: "@sebday_ ↗", url: "https://x.com/sebday_", external: true },
-        HitLink { label: "theme", meta: "toggle light / dark", url: "", external: false },
+        HitLink { label: "theme", meta: "10 EvoShell palettes", url: "", external: false },
         HitLink { label: "ls", meta: "list projects & routes", url: "", external: false },
         HitLink { label: "help", meta: "show commands", url: "", external: false },
         HitLink { label: "clear", meta: "clear output", url: "", external: false },
@@ -290,12 +284,6 @@ priv fn exec_suggestion(mut s: State, h: HitLink, mut cmds: web.Cmds<Msg>) {
         let lbl = h.label.clone()
         run_cmd(mut s, lbl, mut cmds)
     }
-}
-
-priv fn is_dark(s: State) -> bool {
-    if s.theme_mode == 1u8 { return false }
-    if s.theme_mode == 2u8 { return true }
-    s.sys_dark
 }
 
 priv fn run_cmd(mut s: State, raw: str, mut cmds: web.Cmds<Msg>) {
@@ -363,15 +351,8 @@ priv fn run_cmd(mut s: State, raw: str, mut cmds: web.Cmds<Msg>) {
         cmds.navigate("https://x.com/sebday_")
         return
     }
-    if c == "theme" || c == "dark" || c == "light" {
-        if c == "light" {
-            s.theme_mode = 1u8
-        } else if c == "dark" {
-            s.theme_mode = 2u8
-        } else {
-            s.theme_mode = if is_dark(s) { 1u8 } else { 2u8 }
-        }
-        s.out_line = if is_dark(s) { "theme: dark (EvoShell Blood)" } else { "theme: light (EvoShell Blood)" }
+    if c == "theme" || c == "themes" {
+        s.out_line = "themes: blood · catppuccin · darkula · everforest · gruvbox · lumon · matte-black · nord · osaka-jade · rose-pink — pick a dot below"
         return
     }
 
@@ -468,9 +449,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
                 exec_suggestion(mut s, pick, mut cmds)
             }
         },
-        .ToggleTheme => {
-            s.theme_mode = if is_dark(s) { 1u8 } else { 2u8 }
-        },
         .PollNow => {
             s.now_seq += 1u32
             cmds.fetch("now-playing", "https://now.sebday.dev/now")
@@ -484,12 +462,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
                     s.now_artist = move artist
                     s.now_title = move title
                 }
-            }
-        },
-        .SysTheme(res) => {
-            if res is .Ok(reply) {
-                let body = try { std.text.from_utf8(reply.body)? } catch { _ => "" }
-                s.sys_dark = body == "dark"
             }
         },
     }
@@ -506,20 +478,11 @@ priv fn draw_stripe_row(mut v: web.View<Msg>) {
 }
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
-    let shell_cls = if s.theme_mode == 2u8 {
-        "motd-shell is-dark"
-    } else if s.theme_mode == 1u8 {
-        "motd-shell is-light"
-    } else {
-        "motd-shell"
-    }
-
-    v.on_fetch("sys-theme") { move res => .SysTheme(move res) }
     v.on_fetch("now-playing") { move res => .NowPlaying(move res) }
     let poll_key = "now-poll-${s.now_seq}"
     let poll_ms: i64 = if s.now_seq == 0u32 { 20i64 } else { 45000i64 }
     v.after(poll_key, std.time.millis(poll_ms), .PollNow)
-    v.div(class: shell_cls) { v =>
+    v.div(class: "motd-shell") { v =>
         v.main_el(class: "motd") { v =>
             // 1. Neofetch header: tall full-height centered logo box + specs readout
             v.section(class: "motd-fetch") { v =>
@@ -538,7 +501,6 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                             v.el("b") { v => v.text("seb") }
                             v.text("@sebday.dev")
                         }
-                        v.button("motd-theme", "theme", .ToggleTheme, class: "motd-theme-btn", title: "Toggle Light / Dark theme")
                     }
                     v.div(class: "motd-rule", decorative: true) { _ => }
                     v.div(class: "motd-sp") { v =>

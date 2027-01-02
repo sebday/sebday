@@ -1,0 +1,40 @@
+namespace ssg
+
+test "theme dock renders all 10 EvoShell themes in order and head script prevents FOUC" {
+    let posts: Vec<Post> = []
+    let home = render_home(posts.view_of(), "/assets/minimal.css", "/assets/launcher.wasm", "https://sebday.dev/")
+    assert home.contains("evoshell-theme")
+    assert home.contains("prefers-color-scheme: light")
+    assert home.contains("rose-pink")
+    assert home.contains("class=\"theme-dock\"")
+    assert !home.contains("motd-theme-btn")
+
+    let expected: [str; 10] = [
+        "data-evo-theme=\"blood\"",
+        "data-evo-theme=\"catppuccin\"",
+        "data-evo-theme=\"darkula\"",
+        "data-evo-theme=\"everforest\"",
+        "data-evo-theme=\"gruvbox\"",
+        "data-evo-theme=\"lumon\"",
+        "data-evo-theme=\"matte-black\"",
+        "data-evo-theme=\"nord\"",
+        "data-evo-theme=\"osaka-jade\"",
+        "data-evo-theme=\"rose-pink\"",
+    ]
+    let prev_pos: u64 = 0u64
+    for i in 0u64..expected.len() {
+        let needle = expected[i]
+        let pos = home.find(needle) ?? 0u64
+        assert pos > prev_pos
+        prev_pos = pos
+    }
+
+    let posts_html = render_posts_index(posts.view_of(), "/assets/minimal.css", "https://sebday.dev/posts/")
+    assert posts_html.contains("class=\"theme-dock\"")
+    assert posts_html.contains("aria-label=\"Rose Pink\"")
+    assert posts_html.contains("aria-pressed=\"false\"")
+
+    let about_embed = render_about("/assets/minimal.css", "https://sebday.dev/about/", true)
+    assert about_embed.contains("evoshell-theme")
+    assert !about_embed.contains("class=\"theme-dock\"")
+}

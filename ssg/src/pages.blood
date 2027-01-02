@@ -83,6 +83,7 @@ pub fn render_home(
             boot: .Eager,
             class: "launcher-island",
         )
+        draw_theme_dock(mut v)
     }
 }
 
@@ -95,7 +96,7 @@ pub fn render_post_page(posts: [Post], idx: u64, css_url: str, canonical: str, e
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         noindex: embed,
         more: font_head_tags(title, desc, canonical),
@@ -128,6 +129,7 @@ pub fn render_post_page(posts: [Post], idx: u64, css_url: str, canonical: str, e
                 }
             }
         }
+        if !embed { draw_theme_dock(mut v) }
     }
 }
 
@@ -139,7 +141,7 @@ pub fn render_posts_index(posts: [Post], css_url: str, canonical: str) -> str {
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         more: font_head_tags(title, desc, canonical),
     }
@@ -164,6 +166,7 @@ pub fn render_posts_index(posts: [Post], css_url: str, canonical: str) -> str {
                 }
             }
         }
+        draw_theme_dock(mut v)
     }
 }
 
@@ -175,7 +178,7 @@ pub fn render_tags_index(tags: [str], css_url: str, canonical: str) -> str {
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         more: font_head_tags(title, desc, canonical),
     }
@@ -193,6 +196,7 @@ pub fn render_tags_index(tags: [str], css_url: str, canonical: str) -> str {
                 }
             }
         }
+        draw_theme_dock(mut v)
     }
 }
 
@@ -205,7 +209,7 @@ pub fn render_tag_page(tag: str, posts: [Post], css_url: str, canonical: str) ->
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         more: font_head_tags(title, desc, canonical),
     }
@@ -231,6 +235,7 @@ pub fn render_tag_page(tag: str, posts: [Post], css_url: str, canonical: str) ->
                 }
             }
         }
+        draw_theme_dock(mut v)
     }
 }
 
@@ -242,7 +247,7 @@ pub fn render_archives(posts: [Post], css_url: str, canonical: str) -> str {
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         more: font_head_tags(title, desc, canonical),
     }
@@ -275,6 +280,7 @@ pub fn render_archives(posts: [Post], css_url: str, canonical: str) -> str {
                 }
             }
         }
+        draw_theme_dock(mut v)
     }
 }
 
@@ -286,7 +292,7 @@ pub fn render_about(css_url: str, canonical: str, embed: bool) -> str {
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         noindex: embed,
         more: font_head_tags(title, desc, canonical),
@@ -298,6 +304,7 @@ pub fn render_about(css_url: str, canonical: str, embed: bool) -> str {
             v.h1(class: "page-title") { v => v.text("Sebastien Day") }
             v.html(web.Html.trusted(build_about_body()))
         }
+        if !embed { draw_theme_dock(mut v) }
     }
 }
 
@@ -332,7 +339,7 @@ pub fn render_404(css_url: str) -> str {
         title,
         description: desc,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         noindex: true,
         more: font_head_tags(title, desc, ""),
@@ -344,5 +351,6 @@ pub fn render_404(css_url: str) -> str {
             v.h1(class: "page-title") { v => v.text("Not found") }
             v.p { v => v.link("/") { v => v.text("← back to sebday.dev") } }
         }
+        draw_theme_dock(mut v)
     }
 }

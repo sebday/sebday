@@ -16,7 +16,7 @@ pub fn render_shed_page(
         description: desc,
         canonical,
         icon: "/favicon.svg",
-        theme_color: "#0b0b0d",
+        theme_color: "#0b0708",
         styles: css_url,
         preload: shed_wasm_url,
         noindex: !standalone,
